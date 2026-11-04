@@ -88,6 +88,29 @@ struct TextBoxOptions {
     double internal_margin_pt = 7.2;     // Внутренний отступ текста от границ (в пт)
 };
 
+// Ориентация водяного знака (подложки)
+enum class WatermarkLayout {
+    Diagonal,   // По диагонали (под углом -45° / rotation 315)
+    Horizontal  // Горизонтально по центру страницы
+};
+
+// Параметры текстовой подложки
+struct WatermarkOptions {
+    std::string text = "ЧЕРНОВИК";
+    std::string font_family = "Calibri";
+    std::string color_hex = "D9D9D9"; // Цвет подложки в HEX
+    double opacity = 0.5;             // Прозрачность (0.0 .. 1.0)
+    WatermarkLayout layout = WatermarkLayout::Diagonal;
+    double width_pt = 480.0;          // Ширина надписи в пунктах
+    double height_pt = 120.0;         // Высота надписи в пунктах
+};
+
+// Базовая точка отсчета отступа границ страницы
+enum class PageBorderOffset {
+    Page, // От края страницы
+    Text  // От текста
+};
+
 enum class Alignment {
     Left,
     Center,
@@ -515,6 +538,8 @@ class TableCell {
 public:
     explicit TableCell(pugi::xml_node node) noexcept : m_node(node) {}
 
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+
     [[nodiscard]] std::string text() const;
     void set_text(std::string_view text, const TextStyle& style = {});
 
@@ -528,6 +553,8 @@ class TableRow {
 
 public:
     explicit TableRow(pugi::xml_node node) noexcept : m_node(node) {}
+
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
@@ -652,6 +679,23 @@ public:
 
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
+
+    // Управление цветом фона страницы (Page Background)
+    void set_page_color(std::string_view hex_color);
+    [[nodiscard]] std::string page_color() const;
+    void clear_page_color();
+
+    // Управление границами всей страницы (Page Borders)
+    void set_page_borders(const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
+    void set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
+    void clear_page_borders();
+
+    // Водяной знак (подложка / Watermark)
+    void set_watermark(const WatermarkOptions& options);
+    void set_watermark(std::string_view text, std::string_view color_hex = "D9D9D9",
+                       WatermarkLayout layout = WatermarkLayout::Diagonal);
+    void clear_watermark();
+    [[nodiscard]] bool has_watermark() const;
 
     // Работа с верхними и нижними колонтитулами
     Header header(HeaderFooterType type = HeaderFooterType::Default);
