@@ -6,9 +6,87 @@
 #include <cstdint>
 #include <filesystem>
 #include <unordered_map>
+#include <memory>
 #include "pugixml.hpp"
 
 namespace docxlite {
+
+// Детализированные коды ошибок для точной диагностики
+enum class ErrorCode {
+    Success = 0,
+    FileNotFound,               // Файл не найден по указанному пути
+    FileAccessDenied,           // Доступ запрещен (файл открыт в Word или нет прав)
+    InvalidZipArchive,          // Файл поврежден или не является ZIP-контейнером
+    MissingDocumentXml,         // В архиве отсутствует обязательный файл word/document.xml
+    XmlParseError,              // Ошибка синтаксического разбора XML pugixml
+    InvalidDocumentStructure,   // Отсутствует узел w:document/w:body
+    ZipExtractionFailed,        // Ошибка распаковки потока данных miniz в память
+    ZipCompressionFailed,       // Ошибка компрессии данных miniz при записи
+    ZipFinalizationFailed,      // Ошибка закрытия центрального каталога ZIP
+    TempFileRenameFailed,       // Не удалось переименовать временный .tmp в целевой файл
+    RelationshipNotFound,       // Не найдена связь rId в word/_rels/document.xml.rels
+    MediaReadFailed,            // Не удалось прочитать внешний файл картинки
+    UnknownError                // Непредвиденная внутренняя ошибка
+};
+
+// Расширенная информация о возникшей ошибке
+struct ErrorInfo {
+    ErrorCode code = ErrorCode::Success;
+    std::string message;
+    std::string target_path;
+    int system_code = 0; // Код ошибки операционной системы (errno)
+};
+
+// Набор типовых символов для математики, верстки и типографики
+enum class Symbol {
+    Degree,             // °
+    PlusMinus,          // ±
+    Micro,              // µ
+    Multiplication,     // ×
+    Division,           // ÷
+    Infinity,           // ∞
+    SquareRoot,         // √
+    AlmostEqual,        // ≈
+    NotEqual,           // ≠
+    LessOrEqual,        // ≤
+    GreaterOrEqual,     // ≥
+    ArrowRight,         // →
+    ArrowLeft,          // ←
+    ArrowUpDown,        // ↕
+    Checkmark,          // ✓
+    BallotBoxCheck,     // ☑
+    BallotBoxCross,     // ☒
+    Copyright,          // ©
+    Registered,         // ®
+    Trademark,          // ™
+    Euro,               // €
+    Pound,              // £
+    Yen,                // ¥
+    Ruble,              // ₽
+    EmDash,             // —
+    EnDash,             // –
+    NonBreakingSpace,   // Неразрывный пробел
+    Pilcrow,            // ¶
+    Section,            // §
+    Bullet,             // •
+    GreekAlpha,         // α
+    GreekBeta,          // β
+    GreekPi,            // π
+    GreekDelta,         // Δ
+    GreekSigma,         // Σ
+    GreekOmega          // Ω
+};
+
+// Параметры внешнего вида текстового поля
+struct TextBoxOptions {
+    double width_pt = 220.0;             // Ширина в пунктах
+    double height_pt = 90.0;             // Высота в пунктах
+    std::string fill_color_hex = "F2F4F8"; // Фоновая заливка
+    std::string border_color_hex = "1F4E79"; // Цвет границы
+    double border_size_pt = 1.0;         // Толщина рамки в пунктах
+    bool rounded_corners = false;        // Скругленные углы
+    double internal_margin_pt = 7.2;     // Внутренний отступ текста от границ (в пт)
+};
 
 enum class Alignment {
     Left,
@@ -246,6 +324,12 @@ public:
     void add_break();
     void add_tab();
 
+    // Поддержка специальных символов шрифтов OpenXML (<w:sym>)
+    [[nodiscard]] bool is_symbol() const noexcept;
+    [[nodiscard]] std::string symbol_font() const noexcept;
+    [[nodiscard]] std::string symbol_char() const noexcept;
+    void set_symbol(std::string_view font_name, std::string_view char_hex);
+
     // Проверка и чтение картинки/фигуры внутри этого прогона <w:r>
     [[nodiscard]] bool has_image() const noexcept;
     [[nodiscard]] ImageInfo image_info() const noexcept;
@@ -256,6 +340,82 @@ public:
     // Проверка и метаданные диаграммы внутри прогона
     [[nodiscard]] bool has_chart() const noexcept;
     [[nodiscard]] ChartInfo chart_info() const noexcept;
+};
+
+class Paragraph;
+class Table;
+
+// Полноценный контейнер текстового поля (TextBox), внутри которого можно размещать
+// форматированные абзацы, списки и таблицы
+class TextBox {
+    pugi::xml_node m_shape_node;
+    pugi::xml_node m_content_node; // <w:txbxContent>
+
+public:
+    TextBox() noexcept = default;
+    TextBox(pugi::xml_node shape, pugi::xml_node content) noexcept
+        : m_shape_node(shape), m_content_node(content) {}
+
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_shape_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_content_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
+
+    [[nodiscard]] std::string text() const;
+
+    [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+
+    [[nodiscard]] std::vector<Table> tables() const;
+    Table add_table(size_t rows, size_t cols);
+};
+
+// Полноценная работа с математическими уравнениями Office Math ML (<m:oMath>)
+class Equation {
+    pugi::xml_node m_node; // <m:oMath>
+
+public:
+    Equation() noexcept = default;
+    explicit Equation(pugi::xml_node node) noexcept : m_node(node) {}
+
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
+
+    // Добавление обычного математического текста/переменных (x, y, sin, cos)
+    Equation& add_text(std::string_view text);
+
+    // Дробь вида: числитель / знаменатель
+    Equation& add_fraction(std::string_view numerator, std::string_view denominator);
+
+    // Корень n-й степени (если degree пустое — квадратный корень)
+    Equation& add_radical(std::string_view base, std::string_view degree = "");
+
+    // Верхний индекс (степень: x^2)
+    Equation& add_superscript(std::string_view base, std::string_view exponent);
+
+    // Нижний индекс (x_i)
+    Equation& add_subscript(std::string_view base, std::string_view subscript);
+
+    // Одновременный нижний и верхний индексы (x_i^2)
+    Equation& add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent);
+
+    // Скобки вокруг выражения (автоматически растягиваются по высоте)
+    Equation& add_parentheses(std::string_view expression);
+
+    // Определенный интеграл от lower до upper
+    Equation& add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand);
+
+    // Сумма от lower до upper
+    Equation& add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term);
+
+    // Матрица размерности rows x cols
+    Equation& add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells);
+
+    // Текстовое представление формулы
+    [[nodiscard]] std::string to_text() const;
+
+    // Сырой XML-код уравнения
+    [[nodiscard]] std::string raw_xml() const;
 };
 
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
@@ -297,6 +457,20 @@ public:
 
     // Вставка векторной фигуры в абзац
     TextRun add_shape(const ShapeInfo& shape);
+
+    // Вставка независимого текстового поля в абзац
+    TextBox add_text_box(const TextBoxOptions& options = {});
+    [[nodiscard]] std::vector<TextBox> text_boxes() const;
+
+    // Вставка математического уравнения Office Math ML
+    Equation add_equation();
+    [[nodiscard]] std::vector<Equation> equations() const;
+
+    // Вставка специального типографического или математического символа
+    TextRun add_symbol(Symbol sym, const TextStyle& style = {});
+
+    // Вставка символа из специфического шрифта OpenXML (Wingdings, Symbol, Webdings)
+    TextRun add_symbol(std::string_view font_name, std::string_view char_hex, const TextStyle& style = {});
 
     // Возвращает все фигуры и изображения внутри абзаца
     [[nodiscard]] std::vector<ImageInfo> images() const;
@@ -415,7 +589,7 @@ class Document {
     pugi::xml_document m_doc;
     pugi::xml_node m_body;
     std::filesystem::path m_source_path;
-    mutable std::string m_last_error;
+    mutable ErrorInfo m_last_error_info;
 
     struct EmbeddedMedia {
         std::string rel_id;
@@ -455,12 +629,15 @@ class Document {
     std::size_t m_next_docpr_id = 100;
 
     void ensure_namespaces();
+    void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 
 public:
     Document() = default;
 
     // Получение описания последней ошибки при открытии или сохранении
-    [[nodiscard]] std::string last_error() const noexcept { return m_last_error; }
+    [[nodiscard]] std::string last_error() const noexcept { return m_last_error_info.message; }
+    [[nodiscard]] ErrorCode last_error_code() const noexcept { return m_last_error_info.code; }
+    [[nodiscard]] const ErrorInfo& last_error_info() const noexcept { return m_last_error_info; }
 
     // Открывает существующий .docx или создает базовую структуру нового документа в памяти
     bool open(const std::filesystem::path& file_path);
@@ -525,6 +702,15 @@ public:
 
     // Добавление отдельного абзаца с векторной фигурой
     Paragraph add_shape(const ShapeInfo& shape, Alignment align = Alignment::Center);
+
+    // Добавление текстового поля отдельным блоком
+    TextBox add_text_box(const TextBoxOptions& options = {}, Alignment align = Alignment::Center);
+
+    // Добавление математического уравнения в отдельный абзац
+    Equation add_equation(Alignment align = Alignment::Center);
+
+    // Быстрое добавление символа в новый абзац
+    Paragraph add_symbol(Symbol sym, const TextStyle& style = {}, Alignment align = Alignment::Left);
 
     // Работа с диаграммами и графиками
     bool add_chart(Paragraph target_paragraph, const ChartData& chart);

@@ -21,6 +21,48 @@ constexpr mz_uint kZipCompression = MZ_DEFAULT_LEVEL;
 constexpr mz_uint kZipCompression = 6;
 #endif
 
+std::string_view symbol_to_utf8(Symbol sym) noexcept {
+    switch (sym) {
+        case Symbol::Degree:           return "°";
+        case Symbol::PlusMinus:        return "±";
+        case Symbol::Micro:            return "µ";
+        case Symbol::Multiplication:   return "×";
+        case Symbol::Division:         return "÷";
+        case Symbol::Infinity:         return "∞";
+        case Symbol::SquareRoot:       return "√";
+        case Symbol::AlmostEqual:      return "≈";
+        case Symbol::NotEqual:         return "≠";
+        case Symbol::LessOrEqual:      return "≤";
+        case Symbol::GreaterOrEqual:   return "≥";
+        case Symbol::ArrowRight:       return "→";
+        case Symbol::ArrowLeft:        return "←";
+        case Symbol::ArrowUpDown:      return "↕";
+        case Symbol::Checkmark:        return "✓";
+        case Symbol::BallotBoxCheck:   return "☑";
+        case Symbol::BallotBoxCross:   return "☒";
+        case Symbol::Copyright:        return "©";
+        case Symbol::Registered:       return "®";
+        case Symbol::Trademark:        return "™";
+        case Symbol::Euro:             return "€";
+        case Symbol::Pound:            return "£";
+        case Symbol::Yen:              return "¥";
+        case Symbol::Ruble:            return "₽";
+        case Symbol::EmDash:           return "—";
+        case Symbol::EnDash:           return "–";
+        case Symbol::NonBreakingSpace: return "\xC2\xA0";
+        case Symbol::Pilcrow:          return "¶";
+        case Symbol::Section:          return "§";
+        case Symbol::Bullet:           return "•";
+        case Symbol::GreekAlpha:       return "α";
+        case Symbol::GreekBeta:        return "β";
+        case Symbol::GreekPi:          return "π";
+        case Symbol::GreekDelta:       return "Δ";
+        case Symbol::GreekSigma:       return "Σ";
+        case Symbol::GreekOmega:       return "Ω";
+    }
+    return "";
+}
+
 const char* theme_color_to_string(ThemeColor color) noexcept {
     switch (color) {
         case ThemeColor::Dark1: return "dark1";
@@ -429,6 +471,28 @@ void TextRun::set_text(std::string_view new_text) {
     t.text().set(std::string(new_text).c_str());
 }
 
+bool TextRun::is_symbol() const noexcept {
+    return static_cast<bool>(m_node.child("w:sym"));
+}
+
+std::string TextRun::symbol_font() const noexcept {
+    pugi::xml_node s = m_node.child("w:sym");
+    return s ? std::string(s.attribute("w:font").value()) : std::string{};
+}
+
+std::string TextRun::symbol_char() const noexcept {
+    pugi::xml_node s = m_node.child("w:sym");
+    return s ? std::string(s.attribute("w:char").value()) : std::string{};
+}
+
+void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) {
+    m_node.remove_child("w:t");
+    pugi::xml_node s = m_node.child("w:sym");
+    if (!s) s = m_node.append_child("w:sym");
+    ensure_attr(s, "w:font").set_value(std::string(font_name).c_str());
+    ensure_attr(s, "w:char").set_value(std::string(char_hex).c_str());
+}
+
 bool TextRun::is_bold() const noexcept {
     return check_openxml_toggle(m_node.child("w:rPr"), "w:b");
 }
@@ -742,6 +806,213 @@ void TextRun::set_style(const TextStyle& style) {
 }
 
 // ============================================================================
+// Реализация TextBox
+// ============================================================================
+
+std::string TextBox::text() const {
+    if (!m_content_node) return {};
+    std::string result;
+    bool first = true;
+    for (pugi::xml_node p : m_content_node.children("w:p")) {
+        if (!first) result += '\n';
+        result += Paragraph(p).text();
+        first = false;
+    }
+    return result;
+}
+
+std::vector<Paragraph> TextBox::paragraphs() const {
+    std::vector<Paragraph> result;
+    if (!m_content_node) return result;
+    for (pugi::xml_node p : m_content_node.children("w:p")) {
+        result.emplace_back(p);
+    }
+    return result;
+}
+
+Paragraph TextBox::add_paragraph(std::string_view text, const TextStyle& style) {
+    if (!m_content_node) return Paragraph(pugi::xml_node{});
+    pugi::xml_node p = m_content_node.append_child("w:p");
+    Paragraph para(p);
+    if (!text.empty()) {
+        para.add_run(text, style);
+    }
+    return para;
+}
+
+std::vector<Table> TextBox::tables() const {
+    std::vector<Table> result;
+    if (!m_content_node) return result;
+    for (pugi::xml_node tbl : m_content_node.children("w:tbl")) {
+        result.emplace_back(tbl);
+    }
+    return result;
+}
+
+Table TextBox::add_table(size_t rows, size_t cols) {
+    if (!m_content_node) return Table(pugi::xml_node{});
+    pugi::xml_node tbl_node = m_content_node.append_child("w:tbl");
+    pugi::xml_node tblPr = tbl_node.append_child("w:tblPr");
+    pugi::xml_node tblBorders = tblPr.append_child("w:tblBorders");
+    for (const char* border_name : {"w:top", "w:left", "w:bottom", "w:right", "w:insideH", "w:insideV"}) {
+        pugi::xml_node b = tblBorders.append_child(border_name);
+        b.append_attribute("w:val") = "single";
+        b.append_attribute("w:sz") = "4";
+        b.append_attribute("w:space") = "0";
+        b.append_attribute("w:color") = "auto";
+    }
+
+    Table tbl(tbl_node);
+    for (size_t r = 0; r < rows; ++r) {
+        TableRow row = tbl.add_row();
+        for (size_t c = 0; c < cols; ++c) {
+            row.add_cell();
+        }
+    }
+    return tbl;
+}
+
+// ============================================================================
+// Реализация Equation (Office Math ML)
+// ============================================================================
+
+Equation& Equation::add_text(std::string_view text) {
+    if (!m_node) return *this;
+    pugi::xml_node r = m_node.append_child("m:r");
+    pugi::xml_node t = r.append_child("m:t");
+    t.text().set(std::string(text).c_str());
+    return *this;
+}
+
+Equation& Equation::add_fraction(std::string_view numerator, std::string_view denominator) {
+    if (!m_node) return *this;
+    pugi::xml_node f = m_node.append_child("m:f");
+    f.append_child("m:fPr");
+
+    pugi::xml_node num = f.append_child("m:num");
+    num.append_child("m:r").append_child("m:t").text().set(std::string(numerator).c_str());
+
+    pugi::xml_node den = f.append_child("m:den");
+    den.append_child("m:r").append_child("m:t").text().set(std::string(denominator).c_str());
+    return *this;
+}
+
+Equation& Equation::add_radical(std::string_view base, std::string_view degree) {
+    if (!m_node) return *this;
+    pugi::xml_node rad = m_node.append_child("m:rad");
+    pugi::xml_node radPr = rad.append_child("m:radPr");
+
+    pugi::xml_node deg = rad.append_child("m:deg");
+    if (degree.empty()) {
+        radPr.append_child("m:degHide").append_attribute("m:val") = "1";
+    } else {
+        deg.append_child("m:r").append_child("m:t").text().set(std::string(degree).c_str());
+    }
+
+    pugi::xml_node e = rad.append_child("m:e");
+    e.append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
+    return *this;
+}
+
+Equation& Equation::add_superscript(std::string_view base, std::string_view exponent) {
+    if (!m_node) return *this;
+    pugi::xml_node sSup = m_node.append_child("m:sSup");
+    sSup.append_child("m:sSupPr");
+    sSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
+    sSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(exponent).c_str());
+    return *this;
+}
+
+Equation& Equation::add_subscript(std::string_view base, std::string_view subscript) {
+    if (!m_node) return *this;
+    pugi::xml_node sSub = m_node.append_child("m:sSub");
+    sSub.append_child("m:sSubPr");
+    sSub.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
+    sSub.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(subscript).c_str());
+    return *this;
+}
+
+Equation& Equation::add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent) {
+    if (!m_node) return *this;
+    pugi::xml_node sSubSup = m_node.append_child("m:sSubSup");
+    sSubSup.append_child("m:sSubSupPr");
+    sSubSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
+    sSubSup.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(subscript).c_str());
+    sSubSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(exponent).c_str());
+    return *this;
+}
+
+Equation& Equation::add_parentheses(std::string_view expression) {
+    if (!m_node) return *this;
+    pugi::xml_node d = m_node.append_child("m:d");
+    pugi::xml_node dPr = d.append_child("m:dPr");
+    dPr.append_child("m:begChr").append_attribute("m:val") = "(";
+    dPr.append_child("m:endChr").append_attribute("m:val") = ")";
+    d.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(expression).c_str());
+    return *this;
+}
+
+Equation& Equation::add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand) {
+    if (!m_node) return *this;
+    pugi::xml_node nary = m_node.append_child("m:nary");
+    pugi::xml_node naryPr = nary.append_child("m:naryPr");
+    naryPr.append_child("m:chr").append_attribute("m:val") = "∫";
+    naryPr.append_child("m:limLoc").append_attribute("m:val") = "subSup";
+
+    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(lower_limit).c_str());
+    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(upper_limit).c_str());
+    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(integrand).c_str());
+    return *this;
+}
+
+Equation& Equation::add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term) {
+    if (!m_node) return *this;
+    pugi::xml_node nary = m_node.append_child("m:nary");
+    pugi::xml_node naryPr = nary.append_child("m:naryPr");
+    naryPr.append_child("m:chr").append_attribute("m:val") = "∑";
+    naryPr.append_child("m:limLoc").append_attribute("m:val") = "undOvr";
+
+    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(lower_limit).c_str());
+    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(upper_limit).c_str());
+    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(term).c_str());
+    return *this;
+}
+
+Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells) {
+    if (!m_node || rows == 0 || cols == 0) return *this;
+    pugi::xml_node m = m_node.append_child("m:m");
+    m.append_child("m:mPr");
+
+    size_t idx = 0;
+    for (size_t r = 0; r < rows; ++r) {
+        pugi::xml_node mr = m.append_child("m:mr");
+        for (size_t c = 0; c < cols; ++c) {
+            pugi::xml_node e = mr.append_child("m:e");
+            std::string val = (idx < cells.size()) ? cells[idx] : "";
+            e.append_child("m:r").append_child("m:t").text().set(val.c_str());
+            ++idx;
+        }
+    }
+    return *this;
+}
+
+std::string Equation::to_text() const {
+    if (!m_node) return {};
+    std::string result;
+    for (auto xpath_t : m_node.select_nodes(".//m:t")) {
+        result += xpath_t.node().child_value();
+    }
+    return result;
+}
+
+std::string Equation::raw_xml() const {
+    if (!m_node) return {};
+    XmlMemoryWriter writer;
+    m_node.print(writer, "", pugi::format_raw, pugi::encoding_utf8);
+    return std::string(writer.buffer.data(), writer.buffer.size());
+}
+
+// ============================================================================
 // Реализация Paragraph
 // ============================================================================
 
@@ -756,6 +1027,8 @@ std::string Paragraph::text() const {
                 result += '\t';
             } else if (name == "w:br" || name == "w:cr") {
                 result += '\n';
+            } else if (name == "w:sym") {
+                result += "[sym]";
             }
         }
     };
@@ -767,6 +1040,12 @@ std::string Paragraph::text() const {
         } else if (name == "w:hyperlink" || name == "w:fldSimple") {
             for (pugi::xml_node r : child.children("w:r")) {
                 append_run(r);
+            }
+        } else if (name == "m:oMath") {
+            result += Equation(child).to_text();
+        } else if (name == "m:oMathPara") {
+            for (pugi::xml_node eq : child.children("m:oMath")) {
+                result += Equation(eq).to_text();
             }
         }
     }
@@ -936,6 +1215,80 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     }
 
     return TextRun(r);
+}
+
+TextBox Paragraph::add_text_box(const TextBoxOptions& options) {
+    pugi::xml_node r = m_node.append_child("w:r");
+    pugi::xml_node pict = r.append_child("w:pict");
+
+    const char* tag_name = options.rounded_corners ? "v:roundrect" : "v:rect";
+    pugi::xml_node shape = pict.append_child(tag_name);
+
+    std::string style_str = "width:" + std::to_string(static_cast<int>(std::lround(options.width_pt))) +
+                            "pt;height:" + std::to_string(static_cast<int>(std::lround(options.height_pt))) +
+                            "pt;mso-position-horizontal:center";
+    shape.append_attribute("style") = style_str.c_str();
+
+    std::string fill = options.fill_color_hex;
+    if (!fill.empty() && fill.front() != '#') fill = "#" + fill;
+    shape.append_attribute("fillcolor") = fill.c_str();
+
+    std::string stroke = options.border_color_hex;
+    if (!stroke.empty() && stroke.front() != '#') stroke = "#" + stroke;
+    shape.append_attribute("strokecolor") = stroke.c_str();
+
+    std::string w = std::to_string(options.border_size_pt) + "pt";
+    shape.append_attribute("strokeweight") = w.c_str();
+
+    pugi::xml_node textbox = shape.append_child("v:textbox");
+    if (options.internal_margin_pt > 0.0) {
+        std::string m = std::to_string(options.internal_margin_pt) + "pt";
+        textbox.append_attribute("inset") = (m + "," + m + "," + m + "," + m).c_str();
+    }
+    pugi::xml_node content = textbox.append_child("w:txbxContent");
+    return TextBox(shape, content);
+}
+
+std::vector<TextBox> Paragraph::text_boxes() const {
+    std::vector<TextBox> list;
+    for (auto shape_xpath : m_node.select_nodes(".//w:pict//v:textbox/..")) {
+        pugi::xml_node shape = shape_xpath.node();
+        pugi::xml_node content = shape.child("v:textbox").child("w:txbxContent");
+        if (content) {
+            list.emplace_back(shape, content);
+        }
+    }
+    return list;
+}
+
+Equation Paragraph::add_equation() {
+    pugi::xml_node oMath = m_node.append_child("m:oMath");
+    return Equation(oMath);
+}
+
+std::vector<Equation> Paragraph::equations() const {
+    std::vector<Equation> list;
+    for (pugi::xml_node eq : m_node.children("m:oMath")) {
+        list.emplace_back(eq);
+    }
+    for (pugi::xml_node para : m_node.children("m:oMathPara")) {
+        for (pugi::xml_node eq : para.children("m:oMath")) {
+            list.emplace_back(eq);
+        }
+    }
+    return list;
+}
+
+TextRun Paragraph::add_symbol(Symbol sym, const TextStyle& style) {
+    return add_run(symbol_to_utf8(sym), style);
+}
+
+TextRun Paragraph::add_symbol(std::string_view font_name, std::string_view char_hex, const TextStyle& style) {
+    pugi::xml_node r = m_node.append_child("w:r");
+    TextRun run(r);
+    run.set_style(style);
+    run.set_symbol(font_name, char_hex);
+    return run;
 }
 
 std::vector<ImageInfo> Paragraph::images() const {
@@ -1316,6 +1669,13 @@ Paragraph HeaderFooter::add_page_number(Alignment align,
 // Реализация Document
 // ============================================================================
 
+void Document::set_error(ErrorCode code, std::string_view msg, std::string_view target, int sys_code) const {
+    m_last_error_info.code = code;
+    m_last_error_info.message = std::string(msg);
+    m_last_error_info.target_path = std::string(target);
+    m_last_error_info.system_code = sys_code;
+}
+
 void Document::ensure_namespaces() {
     pugi::xml_node doc_node = m_doc.child("w:document");
     if (!doc_node) return;
@@ -1326,6 +1686,7 @@ void Document::ensure_namespaces() {
     ensure_attr(doc_node, "xmlns:pic").set_value("http://schemas.openxmlformats.org/drawingml/2006/picture");
     ensure_attr(doc_node, "xmlns:c").set_value("http://schemas.openxmlformats.org/drawingml/2006/chart");
     ensure_attr(doc_node, "xmlns:v").set_value("urn:schemas-microsoft-com:vml");
+    ensure_attr(doc_node, "xmlns:m").set_value("http://schemas.openxmlformats.org/officeDocument/2006/math");
 }
 
 void Document::create_empty() {
@@ -1337,7 +1698,7 @@ void Document::create_empty() {
     m_header_footers.clear();
     m_known_rels.clear();
     m_next_docpr_id = 100;
-    m_last_error.clear();
+    m_last_error_info = {};
 
     auto decl = m_doc.prepend_child(pugi::node_declaration);
     decl.append_attribute("version") = "1.0";
@@ -1617,35 +1978,41 @@ void Document::add_cover_page(const CoverPageData& data) {
 }
 
 bool Document::open(const std::filesystem::path& file_path) {
-    m_last_error.clear();
+    m_last_error_info = {};
+    std::error_code ec;
+    if (!std::filesystem::exists(file_path, ec)) {
+        set_error(ErrorCode::FileNotFound, "Файл не найден: " + file_path.string(), file_path.string());
+        return false;
+    }
+
     ZipReaderGuard reader(file_path);
     if (!reader.is_valid()) {
-        m_last_error = "Не удалось открыть ZIP-архив: " + file_path.string();
+        set_error(ErrorCode::InvalidZipArchive, "Не удалось открыть архив DOCX (поврежден или неверный формат)", file_path.string());
         return false;
     }
 
     int index = mz_zip_reader_locate_file(reader.get(), "word/document.xml", nullptr, 0);
     if (index < 0) {
-        m_last_error = "В архиве отсутствует файл word/document.xml";
+        set_error(ErrorCode::MissingDocumentXml, "В архиве отсутствует файл word/document.xml", file_path.string());
         return false;
     }
 
     size_t uncompressed_size = 0;
     MzHeapBuffer buffer(mz_zip_reader_extract_to_heap(reader.get(), index, &uncompressed_size, 0));
     if (!buffer) {
-        m_last_error = "Ошибка распаковки word/document.xml в память";
+        set_error(ErrorCode::ZipExtractionFailed, "Ошибка распаковки word/document.xml в оперативную память", file_path.string());
         return false;
     }
 
     pugi::xml_parse_result result = m_doc.load_buffer(buffer.get(), uncompressed_size);
     if (!result) {
-        m_last_error = "Ошибка синтаксического разбора XML word/document.xml: " + std::string(result.description());
+        set_error(ErrorCode::XmlParseError, "Ошибка разбора XML word/document.xml: " + std::string(result.description()), file_path.string());
         return false;
     }
 
     m_body = m_doc.child("w:document").child("w:body");
     if (!m_body) {
-        m_last_error = "Не найден узел w:document/w:body";
+        set_error(ErrorCode::InvalidDocumentStructure, "Не найден обязательный узел w:document/w:body", file_path.string());
         return false;
     }
 
@@ -1906,15 +2273,15 @@ bool Document::different_odd_even_pages() const noexcept {
 }
 
 bool Document::save(const std::filesystem::path& file_path) const {
-    m_last_error.clear();
+    m_last_error_info = {};
     if (!m_body) {
-        m_last_error = "Документ не инициализирован (отсутствует узел w:body)";
+        set_error(ErrorCode::InvalidDocumentStructure, "Документ не инициализирован (отсутствует w:body)");
         return false;
     }
 
     std::filesystem::path target_path = file_path.empty() ? m_source_path : file_path;
     if (target_path.empty()) {
-        m_last_error = "Не указан путь для сохранения файла";
+        set_error(ErrorCode::FileNotFound, "Не указан путь для сохранения файла");
         return false;
     }
 
@@ -1922,7 +2289,6 @@ bool Document::save(const std::filesystem::path& file_path) const {
     xml_writer.buffer.reserve(16384);
     m_doc.save(xml_writer, "", pugi::format_raw, pugi::encoding_utf8);
 
-    // Всегда пишем во временный файл, чтобы исключить блокировки и повреждение оригинала
     std::filesystem::path temp_path = target_path;
     temp_path += ".tmp";
 
@@ -1932,8 +2298,8 @@ bool Document::save(const std::filesystem::path& file_path) const {
     {
         ZipWriterGuard writer(temp_path);
         if (!writer.is_valid()) {
-            m_last_error = "Не удалось создать выходной файл: '" + temp_path.string() +
-                           "'. Проверьте права на запись или закройте файл в других программах.";
+            set_error(ErrorCode::FileAccessDenied, "Не удалось создать временный файл: '" + temp_path.string() +
+                      "'. Проверьте права доступа к директории.", temp_path.string());
             return false;
         }
 
@@ -1945,7 +2311,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         if (!m_source_path.empty()) {
             ZipReaderGuard reader(m_source_path);
             if (!reader.is_valid()) {
-                m_last_error = "Не удалось прочитать исходный архив: " + m_source_path.string();
+                set_error(ErrorCode::InvalidZipArchive, "Не удалось прочитать исходный архив: " + m_source_path.string(), m_source_path.string());
                 return false;
             }
 
@@ -1953,7 +2319,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             for (mz_uint i = 0; i < num_files; ++i) {
                 mz_zip_archive_file_stat stat{};
                 if (!mz_zip_reader_file_stat(reader.get(), i, &stat)) {
-                    m_last_error = "Ошибка чтения метаданных файла в архиве";
+                    set_error(ErrorCode::InvalidZipArchive, "Ошибка чтения метаданных архива");
                     return false;
                 }
 
@@ -1988,7 +2354,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
                 if (replaced_by_new) continue;
 
                 if (!mz_zip_writer_add_from_zip_reader(writer.get(), reader.get(), i)) {
-                    m_last_error = "Ошибка прямого переноса сжатого файла: " + std::string(fname);
+                    set_error(ErrorCode::ZipCompressionFailed, "Ошибка прямого переноса сжатого потока: " + std::string(fname));
                     return false;
                 }
             }
@@ -2001,7 +2367,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
 
             if (!mz_zip_writer_add_mem(writer.get(), "_rels/.rels",
                                        root_rels_xml.data(), root_rels_xml.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при создании _rels/.rels";
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи _rels/.rels");
                 return false;
             }
         }
@@ -2061,7 +2427,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         if (!has_styles_in_source) {
             if (!mz_zip_writer_add_mem(writer.get(), "word/styles.xml",
                                        kDefaultStylesXml.data(), kDefaultStylesXml.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при добавлении word/styles.xml";
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи word/styles.xml");
                 return false;
             }
         }
@@ -2071,7 +2437,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         if (!has_numbering_in_source) {
             if (!mz_zip_writer_add_mem(writer.get(), "word/numbering.xml",
                                        kDefaultNumberingXml.data(), kDefaultNumberingXml.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при добавлении word/numbering.xml";
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи word/numbering.xml");
                 return false;
             }
         }
@@ -2081,7 +2447,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         for (const auto& media : m_media) {
             if (!mz_zip_writer_add_mem(writer.get(), media.archive_path.c_str(),
                                        media.data.data(), media.data.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при добавлении картинки: " + media.archive_path;
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи медиафайла: " + media.archive_path);
                 return false;
             }
             ensure_default_ext(media.extension.c_str(), media.content_type.c_str());
@@ -2093,7 +2459,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         for (const auto& chart : m_charts) {
             if (!mz_zip_writer_add_mem(writer.get(), chart.archive_path.c_str(),
                                        chart.xml_content.data(), chart.xml_content.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при добавлении диаграммы: " + chart.archive_path;
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи диаграммы: " + chart.archive_path);
                 return false;
             }
             ensure_override(("/" + chart.archive_path).c_str(),
@@ -2116,7 +2482,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             hf.xml_doc->save(hf_writer, "", pugi::format_raw, pugi::encoding_utf8);
             if (!mz_zip_writer_add_mem(writer.get(), hf.archive_path.c_str(),
                                        hf_writer.buffer.data(), hf_writer.buffer.size(), kZipCompression)) {
-                m_last_error = "Ошибка miniz при добавлении колонтитула: " + hf.archive_path;
+                set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи колонтитула: " + hf.archive_path);
                 return false;
             }
             const char* ctype = hf.is_header
@@ -2134,7 +2500,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         content_types_doc.save(ct_writer, "", pugi::format_raw, pugi::encoding_utf8);
         if (!mz_zip_writer_add_mem(writer.get(), "[Content_Types].xml",
                                    ct_writer.buffer.data(), ct_writer.buffer.size(), kZipCompression)) {
-            m_last_error = "Ошибка miniz при записи [Content_Types].xml";
+            set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи [Content_Types].xml");
             return false;
         }
 
@@ -2142,28 +2508,29 @@ bool Document::save(const std::filesystem::path& file_path) const {
         doc_rels_doc.save(rels_writer, "", pugi::format_raw, pugi::encoding_utf8);
         if (!mz_zip_writer_add_mem(writer.get(), "word/_rels/document.xml.rels",
                                    rels_writer.buffer.data(), rels_writer.buffer.size(), kZipCompression)) {
-            m_last_error = "Ошибка miniz при записи word/_rels/document.xml.rels";
+            set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи word/_rels/document.xml.rels");
             return false;
         }
 
         if (!mz_zip_writer_add_mem(writer.get(), "word/document.xml",
                                    xml_writer.buffer.data(), xml_writer.buffer.size(), kZipCompression)) {
-            m_last_error = "Ошибка miniz при записи word/document.xml";
+            set_error(ErrorCode::ZipCompressionFailed, "Ошибка записи word/document.xml");
             return false;
         }
 
         if (!writer.finalize()) {
-            m_last_error = "Ошибка miniz при финализации ZIP-архива";
+            set_error(ErrorCode::ZipFinalizationFailed, "Ошибка финализации центрального каталога ZIP");
             return false;
         }
     }
 
-    // Атомарно заменяем целевой файл
     if (std::filesystem::exists(target_path, ec)) {
         std::filesystem::remove(target_path, ec);
         if (ec) {
-            m_last_error = "Не удалось обновить файл '" + target_path.string() +
-                           "': файл заблокирован другой программой. Закройте Microsoft Word или текстовый редактор и повторите попытку.";
+            set_error(ErrorCode::FileAccessDenied,
+                      "Не удалось перезаписать '" + target_path.string() +
+                      "': файл заблокирован другой программой (Microsoft Word или редактор).",
+                      target_path.string(), ec.value());
             std::filesystem::remove(temp_path, ec);
             return false;
         }
@@ -2171,7 +2538,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
 
     std::filesystem::rename(temp_path, target_path, ec);
     if (ec) {
-        m_last_error = "Не удалось переименовать временный файл в '" + target_path.string() + "': " + ec.message();
+        set_error(ErrorCode::TempFileRenameFailed,
+                  "Не удалось переименовать временный файл в '" + target_path.string() + "': " + ec.message(),
+                  target_path.string(), ec.value());
         std::filesystem::remove(temp_path, ec);
         return false;
     }
@@ -2478,6 +2847,25 @@ Paragraph Document::add_shape(const ShapeInfo& shape, Alignment align) {
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     p.add_shape(shape);
+    return p;
+}
+
+TextBox Document::add_text_box(const TextBoxOptions& options, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    return p.add_text_box(options);
+}
+
+Equation Document::add_equation(Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    return p.add_equation();
+}
+
+Paragraph Document::add_symbol(Symbol sym, const TextStyle& style, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    p.add_symbol(sym, style);
     return p;
 }
 
