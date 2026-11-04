@@ -111,6 +111,58 @@ enum class PageBorderOffset {
     Text  // От текста
 };
 
+// Ориентация страницы
+enum class PageOrientation {
+    Portrait,  // Книжная
+    Landscape  // Альбомная
+};
+
+// Предустановленные форматы бумаги (холста)
+enum class PageSizePreset {
+    A4,        // 210 x 297 мм (595.3 x 841.9 пт)
+    A3,        // 297 x 420 мм (841.9 x 1190.5 пт)
+    A5,        // 148 x 210 мм (419.5 x 595.3 пт)
+    Letter,    // 8.5 x 11 дюймов (612.0 x 792.0 пт)
+    Legal,     // 8.5 x 14 дюймов (612.0 x 1008.0 пт)
+    Executive, // 7.25 x 10.5 дюймов (522.0 x 756.0 пт)
+    Custom     // Пользовательский размер
+};
+
+// Геометрические размеры страницы
+struct PageSize {
+    double width_pt = 595.3;
+    double height_pt = 841.9;
+    PageOrientation orientation = PageOrientation::Portrait;
+};
+
+// Предустановленные размеры полей страницы
+enum class PageMarginPreset {
+    Normal,   // Обычные: 25.4 мм (72 пт) со всех сторон
+    Narrow,   // Узкие: 12.7 мм (36 пт)
+    Moderate, // Средние: верх/низ 25.4 мм (72 пт), лево/право 19.05 мм (54 пт)
+    Wide,     // Широкие: верх/низ 25.4 мм (72 пт), лево/право 50.8 мм (144 пт)
+    Custom
+};
+
+// Поля документа в пунктах
+struct PageMargins {
+    double top_pt = 72.0;
+    double bottom_pt = 72.0;
+    double left_pt = 72.0;
+    double right_pt = 72.0;
+    double header_pt = 36.0;
+    double footer_pt = 36.0;
+    double gutter_pt = 0.0;
+};
+
+// Конфигурация многоколоночного макета
+struct ColumnsConfig {
+    int count = 1;               // Количество колонок (1, 2, 3 и т.д.)
+    double spacing_pt = 36.0;    // Расстояние между колонками (в пт)
+    bool separator_line = false; // Вертикальная разделительная линия между колонками
+    bool equal_width = true;     // Колонки равной ширины
+};
+
 enum class Alignment {
     Left,
     Center,
@@ -620,6 +672,7 @@ class Document {
 
     struct EmbeddedMedia {
         std::string rel_id;
+        std::string filename;
         std::string target_in_word;
         std::string archive_path;
         std::string content_type;
@@ -661,6 +714,9 @@ class Document {
 public:
     Document() = default;
 
+    // Генератор уникальных идентификаторов для графических объектов и рисунков
+    [[nodiscard]] std::size_t next_docpr_id() noexcept { return ++m_next_docpr_id; }
+
     // Получение описания последней ошибки при открытии или сохранении
     [[nodiscard]] std::string last_error() const noexcept { return m_last_error_info.message; }
     [[nodiscard]] ErrorCode last_error_code() const noexcept { return m_last_error_info.code; }
@@ -689,6 +745,26 @@ public:
     void set_page_borders(const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
     void set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
     void clear_page_borders();
+
+    // Управление ориентацией страницы (Portrait / Landscape)
+    void set_page_orientation(PageOrientation orientation);
+    [[nodiscard]] PageOrientation page_orientation() const;
+
+    // Управление размером страницы (холста)
+    void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
+    void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
+    [[nodiscard]] PageSize page_size() const;
+
+    // Управление полями страницы (Margins)
+    void set_page_margins(PageMarginPreset preset);
+    void set_page_margins(const PageMargins& margins);
+    void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
+    [[nodiscard]] PageMargins page_margins() const;
+
+    // Управление многоколоночным макетом (колонки)
+    void set_columns(int count, double spacing_pt = 36.0, bool separator_line = false);
+    void set_columns(const ColumnsConfig& config);
+    [[nodiscard]] ColumnsConfig columns() const;
 
     // Водяной знак (подложка / Watermark)
     void set_watermark(const WatermarkOptions& options);
