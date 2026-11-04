@@ -103,6 +103,13 @@ struct HyperlinkInfo {
     std::string relationship_id;
 };
 
+// Типы верхних и нижних колонтитулов
+enum class HeaderFooterType {
+    Default,   // Основной колонтитул для всех страниц
+    FirstPage, // Особый колонтитул для первой страницы (титульного листа)
+    EvenPages  // Колонтитул для четных страниц (при двусторонней печати)
+};
+
 // Тип списка для абзаца
 enum class ListType {
     None = 0,
@@ -315,6 +322,14 @@ public:
     // Гиперссылки внутри абзаца
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
+    // Динамическая нумерация страниц (поля OpenXML PAGE и NUMPAGES)
+    TextRun add_page_number(const TextStyle& style = {});
+    TextRun add_total_pages(const TextStyle& style = {});
+    void add_page_number_fields(std::string_view prefix = "",
+                                std::string_view infix = "",
+                                std::string_view suffix = "",
+                                const TextStyle& style = {});
+
     // Отступы слева, справа и красной строки (в пунктах)
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
 };
@@ -360,24 +375,61 @@ public:
     [[nodiscard]] TableCell cell(size_t row_idx, size_t col_idx) const;
 };
 
+class Document;
+
+// Полноценный контейнер верхнего или нижнего колонтитула (<w:hdr> / <w:ftr>)
+class HeaderFooter {
+    pugi::xml_node m_node;
+    Document* m_document = nullptr;
+
+public:
+    HeaderFooter() noexcept = default;
+    explicit HeaderFooter(pugi::xml_node node, Document* doc = nullptr) noexcept
+        : m_node(node), m_document(doc) {}
+
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
+
+    [[nodiscard]] std::string text() const;
+    void clear();
+
+    [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+
+    [[nodiscard]] std::vector<Table> tables() const;
+    Table add_table(size_t rows, size_t cols);
+
+    // Добавление абзаца с динамической нумерацией (например, "Страница " / " из ")
+    Paragraph add_page_number(Alignment align = Alignment::Right,
+                             std::string_view prefix = "",
+                             std::string_view infix = "",
+                             std::string_view suffix = "",
+                             const TextStyle& style = {});
+};
+
+using Header = HeaderFooter;
+using Footer = HeaderFooter;
+
 class Document {
     pugi::xml_document m_doc;
     pugi::xml_node m_body;
     std::filesystem::path m_source_path;
+    mutable std::string m_last_error;
 
     struct EmbeddedMedia {
         std::string rel_id;
-        std::string target_in_word; // "media/image1.png"
-        std::string archive_path;   // "word/media/image1.png"
-        std::string content_type;   // "image/png"
-        std::string extension;      // "png"
+        std::string target_in_word;
+        std::string archive_path;
+        std::string content_type;
+        std::string extension;
         std::vector<std::uint8_t> data;
     };
 
     struct EmbeddedChart {
         std::string rel_id;
-        std::string target_in_word; // "charts/chart1.xml"
-        std::string archive_path;   // "word/charts/chart1.xml"
+        std::string target_in_word;
+        std::string archive_path;
         std::string xml_content;
     };
 
@@ -386,9 +438,19 @@ class Document {
         std::string url;
     };
 
+    struct HeaderFooterEntry {
+        bool is_header = true;
+        HeaderFooterType type = HeaderFooterType::Default;
+        std::string rel_id;
+        std::string filename;
+        std::string archive_path;
+        std::shared_ptr<pugi::xml_document> xml_doc;
+    };
+
     std::vector<EmbeddedMedia> m_media;
     std::vector<EmbeddedChart> m_charts;
     std::vector<EmbeddedHyperlink> m_hyperlinks;
+    std::vector<HeaderFooterEntry> m_header_footers;
     std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
 
@@ -396,6 +458,9 @@ class Document {
 
 public:
     Document() = default;
+
+    // Получение описания последней ошибки при открытии или сохранении
+    [[nodiscard]] std::string last_error() const noexcept { return m_last_error; }
 
     // Открывает существующий .docx или создает базовую структуру нового документа в памяти
     bool open(const std::filesystem::path& file_path);
@@ -410,6 +475,20 @@ public:
 
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
+
+    // Работа с верхними и нижними колонтитулами
+    Header header(HeaderFooterType type = HeaderFooterType::Default);
+    Footer footer(HeaderFooterType type = HeaderFooterType::Default);
+    [[nodiscard]] bool has_header(HeaderFooterType type = HeaderFooterType::Default) const noexcept;
+    [[nodiscard]] bool has_footer(HeaderFooterType type = HeaderFooterType::Default) const noexcept;
+    bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
+    bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
+
+    // Особый колонтитул для первой страницы (титульного листа) и четных/нечетных страниц
+    void set_different_first_page(bool different = true);
+    [[nodiscard]] bool different_first_page() const noexcept;
+    void set_different_odd_even_pages(bool different = true);
+    [[nodiscard]] bool different_odd_even_pages() const noexcept;
 
     // Сохраняет документ в файл (перепаковывает архив)
     bool save(const std::filesystem::path& file_path = {}) const;
@@ -434,15 +513,14 @@ public:
     bool remove_table(const Table& target);
 
     // Работа с изображениями (поддерживаются PNG, JPEG, BMP, GIF)
-    // Загружает картинку с диска и вставляет её в указанный абзац (или создает новый абзац)
     bool add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px);
     Paragraph add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align = Alignment::Center);
 
-    // Вставка картинки из памяти (например, сгенерированной или скачанной в буфер)
+    // Вставка картинки из памяти
     bool add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
                                std::string_view extension, double width_px, double height_px);
 
-    // Извлечение бинарных данных картинки из документа по её relationship_id (например, "rId10") или пути в архиве
+    // Извлечение бинарных данных картинки из документа
     [[nodiscard]] std::vector<std::uint8_t> extract_image_data(std::string_view rel_id_or_archive_path) const;
 
     // Добавление отдельного абзаца с векторной фигурой

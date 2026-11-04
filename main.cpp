@@ -5,90 +5,78 @@ int main() {
     docxlite::Document doc;
     doc.create_empty();
 
-    // 1. Создание красивой титульной страницы в стиле Modern
+    // 1. Создание красивой титульной страницы
     doc.add_cover_page({
-        .title = "Система управления документами DocxLite",
-        .subtitle = "Продвинутый C++20 модуль форматирования, стилей и верстки",
-        .author = "Команда разработки DocxLite",
+        .title = "Руководство пользователя DocxLite",
+        .subtitle = "Комплексный C++20 модуль работы с колонтитулами и версткой",
+        .author = "Разработчики DocxLite",
         .organization = "Open Source Community",
         .date = "2026 год",
-        .abstract_text = "Данный документ демонстрирует возможности работы с титульными страницами, "
-                         "управлением межстрочными интервалами, границами абзацев, заливками, "
-                         "цветами темы Office и интерактивными гиперссылками.",
+        .abstract_text = "Демонстрация работы с верхними и нижними колонтитулами, разделительными линиями, "
+                         "динамической нумерацией страниц 'Страница X из Y' и особым титульным листом.",
         .style = docxlite::CoverPageStyle::Modern
     });
 
-    // 2. Вставка пустой страницы для демонстрации
-    doc.add_empty_page();
+    // 2. Настройка ВЕРХНЕГО КОЛОНТИТУЛА (Header)
+    auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+    auto p_hdr = hdr.add_paragraph("DocxLite C++20 Library — Документация системы");
+    p_hdr.set_alignment(docxlite::Alignment::Right);
+    p_hdr.set_spacing(0.0, 6.0);
+    p_hdr.set_border(docxlite::BorderPosition::Bottom, {
+        .style = docxlite::BorderStyle::Single,
+        .size_pt = 0.75,
+        .color_hex = "1F4E79",
+        .space_pt = 4.0
+    });
+    for (auto& r : p_hdr.runs()) {
+        r.set_font_size(9.0);
+        r.set_color("595959");
+    }
 
-    // 3. Основной раздел документа (начинается на странице 3)
-    auto h1 = doc.add_paragraph("Расширенные параметры верстки");
+    // 3. Настройка НИЖНЕГО КОЛОНТИТУЛА (Footer)
+    auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
+    auto p_ftr = ftr.add_paragraph();
+    p_ftr.set_alignment(docxlite::Alignment::Right);
+    p_ftr.set_spacing(6.0, 0.0);
+    p_ftr.set_border(docxlite::BorderPosition::Top, {
+        .style = docxlite::BorderStyle::Single,
+        .size_pt = 0.5,
+        .color_hex = "D9D9D9",
+        .space_pt = 4.0
+    });
+
+    docxlite::TextStyle ftr_style{
+        .font_size_pt = 9.5,
+        .color_hex = "595959",
+        .font_family = "Calibri"
+    };
+    p_ftr.add_page_number_fields("Страница ", " из ", "", ftr_style);
+
+    // 4. Основной контент документа
+    auto h1 = doc.add_paragraph("Раздел 1: Динамические колонтитулы");
     h1.set_heading_level(1);
 
-    // 4. Демонстрация точного и кратного межстрочного интервала
-    auto p_spacing = doc.add_paragraph();
-    p_spacing.set_line_spacing(1.5, docxlite::LineSpacingRule::Multiple);
-    p_spacing.add_run("Этот абзац имеет полуторный межстрочный интервал (1.5 строки). "
-                      "Он читается легче в больших текстовых блоках редактора.");
+    auto p1 = doc.add_paragraph("Благодаря интеграции полей OpenXML PAGE и NUMPAGES, нумерация страниц "
+                                "вычисляется самим текстовым редактором при открытии и печати. "
+                                "Титульная страница автоматически исключена из отображения стандартных колонтитулов.");
+    p1.set_spacing(10.0, 10.0);
 
-    auto p_exact = doc.add_paragraph();
-    p_exact.set_line_spacing(24.0, docxlite::LineSpacingRule::Exact); // Точно 24 пт
-    p_exact.add_run("А этот абзац использует фиксированный интервал ровно 24 пт независимо от размера шрифта.");
+    doc.add_page_break();
 
-    // 5. Демонстрация границ (Borders) и фоновой заливки (Shading)
-    auto callout = doc.add_paragraph();
-    callout.set_spacing(14.0, 14.0);
-    callout.set_shading("EBF1F5"); // Нежно-голубой фон выноски
-    callout.set_border(docxlite::BorderPosition::Left, {
-        .style = docxlite::BorderStyle::Thick,
-        .size_pt = 3.5,
-        .color_hex = "1F4E79",
-        .space_pt = 10.0
-    });
-    callout.set_indent(12.0, 12.0);
-    callout.add_run("ВНИМАНИЕ: ", {.bold = true, .color_hex = "1F4E79"});
-    callout.add_run("Блок-выноска оформлен с помощью левой утолщенной границы и фоновой заливки абзаца.");
+    auto h2 = doc.add_paragraph("Раздел 2: Вторая страница документа");
+    h2.set_heading_level(1);
 
-    // Абзац с двойными границами сверху и снизу
-    auto bordered = doc.add_paragraph("Текст внутри двойных рамок сверху и снизу");
-    bordered.set_alignment(docxlite::Alignment::Center);
-    bordered.set_spacing(16.0, 16.0);
-    bordered.set_border(docxlite::BorderPosition::Top, {.style = docxlite::BorderStyle::Double, .size_pt = 1.5, .color_hex = "333333"});
-    bordered.set_border(docxlite::BorderPosition::Bottom, {.style = docxlite::BorderStyle::Double, .size_pt = 1.5, .color_hex = "333333"});
+    auto p2 = doc.add_paragraph("На этой странице верхний и нижний колонтитулы также отображаются автоматически, "
+                                "а номер страницы внизу динамически обновится до 3.");
+    p2.set_spacing(10.0, 10.0);
 
-    // 6. Демонстрация цвета темы (ThemeColor) и индивидуальной заливки текста
-    auto p_theme = doc.add_paragraph();
-    p_theme.add_run("Цвет текста из системной палитры темы Office: ");
-    p_theme.add_run("Accent 1 с тенью", {
-        .bold = true,
-        .theme_color = docxlite::ThemeColor::Accent1,
-        .theme_shade = "BF"
-    });
-    p_theme.add_run(", а здесь фрагмент с ");
-    p_theme.add_run("желтым фоновым шейдингом", {
-        .bold = true,
-        .background_hex = "FFF2CC"
-    });
-    p_theme.add_run(".");
-
-    // 7. Интерактивные внешние гиперссылки
-    auto p_links = doc.add_paragraph("Полезные ссылки для проекта: ");
-    doc.add_hyperlink(p_links, "Репозиторий DocxLite на GitHub", "https://github.com/Masterhard1/DocxLite");
-    p_links.add_run(" и ");
-    doc.add_hyperlink(p_links, "Документация OpenXML", "https://learn.microsoft.com/en-us/office/openxml/");
-    p_links.add_run(".");
-
-    // 8. Сохранение файла
+    // 5. Сохранение документа
     if (doc.save("output.docx")) {
-        std::cout << "Документ с титульной страницей, границами и ссылками успешно сохранен в output.docx!\n";
-
-        // Проверяем чтение созданных гиперссылок
-        std::cout << "\nНайденные гиперссылки в документе:\n";
-        for (const auto& link : doc.hyperlinks()) {
-            std::cout << " - " << link.text << " -> " << link.url << " [" << link.relationship_id << "]\n";
-        }
+        std::cout << "Документ с колонтитулами и нумерацией страниц успешно сохранен в output.docx!\n";
+        std::cout << "Текст верхнего колонтитула: " << hdr.text();
+        std::cout << "Текст нижнего колонтитула: " << ftr.text();
     } else {
-        std::cerr << "Ошибка при сохранении документа!\n";
+        std::cerr << "Ошибка при сохранении документа: " << doc.last_error() << "\n";
         return 1;
     }
 
