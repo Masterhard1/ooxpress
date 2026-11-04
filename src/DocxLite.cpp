@@ -4,6 +4,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
+#include <fstream>
+#include <algorithm>
 #include <system_error>
 
 namespace docxlite {
@@ -163,6 +165,194 @@ pugi::xml_node ensure_child(pugi::xml_node parent, const char* child_name) {
     return child;
 }
 
+// Конвертация пикселей (96 DPI) в EMU (English Metric Units: 1 дюйм = 914400 EMU, 1 px = 9525 EMU)
+constexpr long long px_to_emu(double px) noexcept {
+    return static_cast<long long>(px * 9525.0);
+}
+
+constexpr double emu_to_px(long long emu) noexcept {
+    return static_cast<double>(emu) / 9525.0;
+}
+
+std::string to_lower_ascii(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+std::string mime_from_ext(std::string_view ext) {
+    std::string e = to_lower_ascii(ext);
+    if (!e.empty() && e.front() == '.') e.erase(0, 1);
+    if (e == "jpg" || e == "jpeg") return "image/jpeg";
+    if (e == "gif") return "image/gif";
+    if (e == "bmp") return "image/bmp";
+    if (e == "svg") return "image/svg+xml";
+    return "image/png";
+}
+
+// Форматирование вещественного числа без лишних нулей на конце
+std::string format_double(double val) {
+    if (std::floor(val) == val) {
+        return std::to_string(static_cast<long long>(val));
+    }
+    std::string s = std::to_string(val);
+    s.erase(s.find_last_not_of('0') + 1, std::string::npos);
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+
+// Генерация автономного XML-файла диаграммы DrawingML для word/charts/chartN.xml
+std::string build_chart_xml(const ChartData& chart) {
+    std::string xml;
+    xml.reserve(4096);
+
+    xml += R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)";
+    xml += R"(<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" )";
+    xml += R"(xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" )";
+    xml += R"(xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">)";
+    xml += "<c:chart>";
+
+    // Заголовок диаграммы
+    if (!chart.title.empty()) {
+        xml += "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>";
+        xml += chart.title;
+        xml += "</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title>";
+        xml += R"(<c:autoTitleDeleted val="0"/>)";
+    } else {
+        xml += R"(<c:autoTitleDeleted val="1"/>)";
+    }
+
+    xml += "<c:plotArea><c:layout/>";
+
+    const char* chart_tag = "c:barChart";
+    if (chart.type == ChartType::Line) chart_tag = "c:lineChart";
+    else if (chart.type == ChartType::Pie) chart_tag = "c:pieChart";
+
+    xml += "<";
+    xml += chart_tag;
+    xml += ">";
+
+    if (chart.type == ChartType::Bar) {
+        xml += R"(<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>)";
+    } else if (chart.type == ChartType::Pie) {
+        xml += R"(<c:varyColors val="1"/>)";
+    } else if (chart.type == ChartType::Line) {
+        xml += R"(<c:grouping val="standard"/><c:varyColors val="0"/>)";
+    }
+
+    // Добавляем серии данных
+    for (size_t s_idx = 0; s_idx < chart.series.size(); ++s_idx) {
+        const auto& s = chart.series[s_idx];
+        xml += "<c:ser>";
+        xml += "<c:idx val=\"" + std::to_string(s_idx) + "\"/>";
+        xml += "<c:order val=\"" + std::to_string(s_idx) + "\"/>";
+
+        // Название серии
+        xml += "<c:tx><c:v>" + s.name + "</c:v></c:tx>";
+
+        // Категории (ось X)
+        if (!chart.categories.empty()) {
+            xml += "<c:cat><c:strLit>";
+            xml += "<c:ptCount val=\"" + std::to_string(chart.categories.size()) + "\"/>";
+            for (size_t c_idx = 0; c_idx < chart.categories.size(); ++c_idx) {
+                xml += "<c:pt idx=\"" + std::to_string(c_idx) + "\"><c:v>" + chart.categories[c_idx] + "</c:v></c:pt>";
+            }
+            xml += "</c:strLit></c:cat>";
+        }
+
+        // Числовые значения (ось Y)
+        xml += "<c:val><c:numLit>";
+        xml += R"(<c:formatCode>General</c:formatCode>)";
+        xml += "<c:ptCount val=\"" + std::to_string(s.values.size()) + "\"/>";
+        for (size_t v_idx = 0; v_idx < s.values.size(); ++v_idx) {
+            xml += "<c:pt idx=\"" + std::to_string(v_idx) + "\"><c:v>" + format_double(s.values[v_idx]) + "</c:v></c:pt>";
+        }
+        xml += "</c:numLit></c:val>";
+
+        xml += "</c:ser>";
+    }
+
+    if (chart.type != ChartType::Pie) {
+        xml += R"(<c:axId val="1001"/><c:axId val="1002"/>)";
+    }
+
+    xml += "</";
+    xml += chart_tag;
+    xml += ">";
+
+    // Оси координат X и Y для столбчатых и линейных графиков
+    if (chart.type != ChartType::Pie) {
+        xml += R"(<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling>)";
+        xml += R"(<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>)";
+        xml += R"(<c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/>)";
+        xml += R"(<c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>)";
+
+        xml += R"(<c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/></c:scaling>)";
+        xml += R"(<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>)";
+        xml += R"(<c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/>)";
+        xml += R"(<c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>)";
+    }
+
+    xml += "</c:plotArea>";
+
+    // Легенда диаграммы
+    xml += R"(<c:legend><c:legendPos val="r"/><c:layout/></c:legend>)";
+    xml += R"(<c:plotVisOnly val="1"/></c:chart></c:chartSpace>)";
+
+    return xml;
+}
+
+// Стандартная таблица стилей для красивого отображения Заголовков 1..6 в MS Word и LibreOffice
+constexpr std::string_view kDefaultStylesXml =
+    R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
+    R"(<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">)"
+    R"(<w:docDefaults><w:rPrDefault><w:rPr>)"
+    R"(<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>)"
+    R"(<w:sz w:val="22"/><w:szCs w:val="22"/>)"
+    R"(</w:rPr></w:rPrDefault></w:docDefaults>)"
+    R"(<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:color w:val="1F4E79"/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:color w:val="2E75B5"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="160" w:after="60"/><w:outlineLvl w:val="2"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:color w:val="1F4E79"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="3"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:i/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="4"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>)"
+    R"(<w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>)"
+    R"(<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="5"/></w:pPr>)"
+    R"(<w:rPr><w:b/><w:i/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>)"
+    R"(</w:styles>)";
+
+// Конфигурация маркированных (numId=1) и нумерованных (numId=2) списков OpenXML
+constexpr std::string_view kDefaultNumberingXml =
+    R"xml(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)xml"
+    R"xml(<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">)xml"
+    R"xml(<w:abstractNum w:abstractNumId="0">)xml"
+    R"xml(<w:multiLevelType w:val="hybridMultilevel"/>)xml"
+    R"xml(<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#x2022;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="1440" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#x25AA;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="2160" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(</w:abstractNum>)xml"
+    R"xml(<w:abstractNum w:abstractNumId="1">)xml"
+    R"xml(<w:multiLevelType w:val="hybridMultilevel"/>)xml"
+    R"xml(<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="1440" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="lowerRoman"/><w:lvlText w:val="%3."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="2160" w:hanging="360"/></w:pPr></w:lvl>)xml"
+    R"xml(</w:abstractNum>)xml"
+    R"xml(<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>)xml"
+    R"xml(<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>)xml"
+    R"xml(</w:numbering>)xml";
+
 } // namespace
 
 // ============================================================================
@@ -233,6 +423,25 @@ bool TextRun::is_strikethrough() const noexcept {
 
 void TextRun::set_strikethrough(bool enable) {
     set_openxml_toggle(ensure_rPr(m_node), "w:strike", enable);
+}
+
+VerticalAlign TextRun::vertical_align() const noexcept {
+    pugi::xml_node va = m_node.child("w:rPr").child("w:vertAlign");
+    if (!va) return VerticalAlign::Baseline;
+    std::string_view val = va.attribute("w:val").value();
+    if (val == "superscript") return VerticalAlign::Superscript;
+    if (val == "subscript") return VerticalAlign::Subscript;
+    return VerticalAlign::Baseline;
+}
+
+void TextRun::set_vertical_align(VerticalAlign align) {
+    pugi::xml_node rPr = ensure_rPr(m_node);
+    if (align == VerticalAlign::Baseline) {
+        rPr.remove_child("w:vertAlign");
+        return;
+    }
+    const char* val = (align == VerticalAlign::Superscript) ? "superscript" : "subscript";
+    ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val").set_value(val);
 }
 
 double TextRun::font_size() const noexcept {
@@ -314,12 +523,106 @@ void TextRun::add_tab() {
     m_node.append_child("w:tab");
 }
 
+bool TextRun::has_image() const noexcept {
+    return static_cast<bool>(m_node.child("w:drawing"));
+}
+
+ImageInfo TextRun::image_info() const noexcept {
+    ImageInfo info;
+    pugi::xml_node drawing = m_node.child("w:drawing");
+    if (!drawing) return info;
+
+    pugi::xml_node container = drawing.child("wp:inline");
+    if (!container) container = drawing.child("wp:anchor");
+    if (!container) return info;
+
+    pugi::xml_node extent = container.child("wp:extent");
+    if (extent) {
+        info.width_px = emu_to_px(extent.attribute("cx").as_llong(0));
+        info.height_px = emu_to_px(extent.attribute("cy").as_llong(0));
+    }
+
+    pugi::xml_node blip = container.select_node(".//a:blip").node();
+    if (blip) {
+        info.relationship_id = blip.attribute("r:embed").value();
+    }
+    return info;
+}
+
+bool TextRun::has_shape() const noexcept {
+    return static_cast<bool>(m_node.child("w:pict"));
+}
+
+bool TextRun::has_chart() const noexcept {
+    pugi::xml_node drawing = m_node.child("w:drawing");
+    if (!drawing) return false;
+    return static_cast<bool>(drawing.select_node(".//c:chart").node());
+}
+
+ChartInfo TextRun::chart_info() const noexcept {
+    ChartInfo info;
+    pugi::xml_node drawing = m_node.child("w:drawing");
+    if (!drawing) return info;
+
+    pugi::xml_node container = drawing.child("wp:inline");
+    if (!container) container = drawing.child("wp:anchor");
+    if (!container) return info;
+
+    pugi::xml_node extent = container.child("wp:extent");
+    if (extent) {
+        info.width_px = emu_to_px(extent.attribute("cx").as_llong(0));
+        info.height_px = emu_to_px(extent.attribute("cy").as_llong(0));
+    }
+
+    pugi::xml_node chart_elem = container.select_node(".//c:chart").node();
+    if (chart_elem) {
+        info.relationship_id = chart_elem.attribute("r:id").value();
+    }
+    return info;
+}
+
+ShapeInfo TextRun::shape_info() const noexcept {
+    ShapeInfo info;
+    pugi::xml_node pict = m_node.child("w:pict");
+    if (!pict) return info;
+
+    pugi::xml_node shape_node = pict.first_child();
+    if (!shape_node) return info;
+
+    std::string_view tag = shape_node.name();
+    if (tag == "v:roundrect") info.type = ShapeType::RoundedRectangle;
+    else if (tag == "v:oval") info.type = ShapeType::Ellipse;
+    else if (tag == "v:line") info.type = ShapeType::Line;
+    else info.type = ShapeType::Rectangle;
+
+    if (pugi::xml_attribute fill = shape_node.attribute("fillcolor")) {
+        std::string_view f = fill.value();
+        if (!f.empty() && f.front() == '#') f.remove_prefix(1);
+        info.fill_color_hex = std::string(f);
+    }
+    if (pugi::xml_attribute stroke = shape_node.attribute("strokecolor")) {
+        std::string_view s = stroke.value();
+        if (!s.empty() && s.front() == '#') s.remove_prefix(1);
+        info.stroke_color_hex = std::string(s);
+    }
+
+    pugi::xml_node txbx = shape_node.child("v:textbox").child("w:txbxContent");
+    if (txbx) {
+        for (pugi::xml_node p : txbx.children("w:p")) {
+            if (!info.text.empty()) info.text += '\n';
+            info.text += Paragraph(p).text();
+        }
+    }
+    return info;
+}
+
 TextStyle TextRun::style() const noexcept {
     return TextStyle{
         .bold = is_bold(),
         .italic = is_italic(),
         .underline = is_underline(),
         .strikethrough = is_strikethrough(),
+        .vert_align = vertical_align(),
         .font_size_pt = font_size(),
         .color_hex = std::string(color()),
         .font_family = std::string(font_family()),
@@ -332,6 +635,7 @@ void TextRun::set_style(const TextStyle& style) {
     set_italic(style.italic);
     set_underline(style.underline);
     set_strikethrough(style.strikethrough);
+    set_vertical_align(style.vert_align);
     if (style.font_size_pt > 0.0) set_font_size(style.font_size_pt);
     if (!style.color_hex.empty()) set_color(style.color_hex);
     if (!style.font_family.empty()) set_font_family(style.font_family);
@@ -441,6 +745,112 @@ void Paragraph::set_heading_level(int level) {
             r.set_font_size(heading_sizes[level]);
         }
     }
+}
+
+ListType Paragraph::list_type() const noexcept {
+    pugi::xml_node numId = m_node.child("w:pPr").child("w:numPr").child("w:numId");
+    if (!numId) return ListType::None;
+    int id = numId.attribute("w:val").as_int(0);
+    if (id == 1) return ListType::Bulleted;
+    if (id >= 2) return ListType::Numbered;
+    return ListType::None;
+}
+
+int Paragraph::list_level() const noexcept {
+    pugi::xml_node ilvl = m_node.child("w:pPr").child("w:numPr").child("w:ilvl");
+    return ilvl ? ilvl.attribute("w:val").as_int(0) : 0;
+}
+
+void Paragraph::set_list(ListType type, int level) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (type == ListType::None) {
+        pPr.remove_child("w:numPr");
+        return;
+    }
+    level = std::clamp(level, 0, 8);
+    pugi::xml_node numPr = ensure_child(pPr, "w:numPr");
+    ensure_attr(ensure_child(numPr, "w:ilvl"), "w:val").set_value(std::to_string(level).c_str());
+    int num_id = (type == ListType::Bulleted) ? 1 : 2;
+    ensure_attr(ensure_child(numPr, "w:numId"), "w:val").set_value(std::to_string(num_id).c_str());
+}
+
+TextRun Paragraph::add_shape(const ShapeInfo& shape) {
+    pugi::xml_node r = m_node.append_child("w:r");
+    pugi::xml_node pict = r.append_child("w:pict");
+
+    const char* tag_name = "v:rect";
+    switch (shape.type) {
+        case ShapeType::RoundedRectangle: tag_name = "v:roundrect"; break;
+        case ShapeType::Ellipse:          tag_name = "v:oval"; break;
+        case ShapeType::Line:             tag_name = "v:line"; break;
+        case ShapeType::Rectangle:        tag_name = "v:rect"; break;
+    }
+
+    pugi::xml_node vshape = pict.append_child(tag_name);
+    std::string style_str = "width:" + std::to_string(static_cast<int>(std::lround(shape.width_pt))) +
+                            "pt;height:" + std::to_string(static_cast<int>(std::lround(shape.height_pt))) +
+                            "pt;mso-position-horizontal:center";
+    vshape.append_attribute("style") = style_str.c_str();
+
+    if (shape.type == ShapeType::Line) {
+        std::string to_str = std::to_string(static_cast<int>(std::lround(shape.width_pt))) + "pt,0pt";
+        vshape.append_attribute("from") = "0pt,0pt";
+        vshape.append_attribute("to") = to_str.c_str();
+    } else if (!shape.fill_color_hex.empty()) {
+        std::string fill = shape.fill_color_hex.front() == '#' ? shape.fill_color_hex : ("#" + shape.fill_color_hex);
+        vshape.append_attribute("fillcolor") = fill.c_str();
+    } else {
+        vshape.append_attribute("filled") = "f";
+    }
+
+    if (!shape.stroke_color_hex.empty()) {
+        std::string stroke = shape.stroke_color_hex.front() == '#' ? shape.stroke_color_hex : ("#" + shape.stroke_color_hex);
+        vshape.append_attribute("strokecolor") = stroke.c_str();
+    }
+    if (shape.stroke_weight_pt > 0.0) {
+        std::string w = std::to_string(shape.stroke_weight_pt) + "pt";
+        vshape.append_attribute("strokeweight") = w.c_str();
+    }
+
+    if (!shape.text.empty() && shape.type != ShapeType::Line) {
+        pugi::xml_node textbox = vshape.append_child("v:textbox");
+        pugi::xml_node content = textbox.append_child("w:txbxContent");
+        Paragraph inner_p(content.append_child("w:p"));
+        inner_p.set_alignment(Alignment::Center);
+        inner_p.add_run(shape.text, {.bold = true});
+    }
+
+    return TextRun(r);
+}
+
+std::vector<ImageInfo> Paragraph::images() const {
+    std::vector<ImageInfo> result;
+    for (const auto& r : runs()) {
+        if (r.has_image()) {
+            result.push_back(r.image_info());
+        }
+    }
+    return result;
+}
+
+std::vector<ShapeInfo> Paragraph::shapes() const {
+    std::vector<ShapeInfo> result;
+    for (const auto& r : runs()) {
+        if (r.has_shape()) {
+            result.push_back(r.shape_info());
+        }
+    }
+    return result;
+}
+
+std::vector<ChartInfo> Paragraph::charts() const {
+    std::vector<ChartInfo> result;
+    for (const auto& r : runs()) {
+        if (r.has_chart()) {
+            result.push_back(r.chart_info());
+        }
+    }
+    return result;
 }
 
 void Paragraph::set_spacing(double before_pt, double after_pt, double line_multiplier) {
@@ -573,9 +983,24 @@ TableCell Table::cell(size_t row_idx, size_t col_idx) const {
 // Реализация Document
 // ============================================================================
 
+void Document::ensure_namespaces() {
+    pugi::xml_node doc_node = m_doc.child("w:document");
+    if (!doc_node) return;
+    ensure_attr(doc_node, "xmlns:w").set_value("http://schemas.openxmlformats.org/wordprocessingml/2006/main");
+    ensure_attr(doc_node, "xmlns:r").set_value("http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+    ensure_attr(doc_node, "xmlns:wp").set_value("http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing");
+    ensure_attr(doc_node, "xmlns:a").set_value("http://schemas.openxmlformats.org/drawingml/2006/main");
+    ensure_attr(doc_node, "xmlns:pic").set_value("http://schemas.openxmlformats.org/drawingml/2006/picture");
+    ensure_attr(doc_node, "xmlns:c").set_value("http://schemas.openxmlformats.org/drawingml/2006/chart");
+    ensure_attr(doc_node, "xmlns:v").set_value("urn:schemas-microsoft-com:vml");
+}
+
 void Document::create_empty() {
     m_doc.reset();
     m_source_path.clear();
+    m_media.clear();
+    m_charts.clear();
+    m_next_docpr_id = 100;
 
     auto decl = m_doc.prepend_child(pugi::node_declaration);
     decl.append_attribute("version") = "1.0";
@@ -583,12 +1008,14 @@ void Document::create_empty() {
     decl.append_attribute("standalone") = "yes";
 
     pugi::xml_node doc_node = m_doc.append_child("w:document");
-    doc_node.append_attribute("xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     m_body = doc_node.append_child("w:body");
+    ensure_namespaces();
 }
 
 void Document::clear() {
     if (!m_body) return;
+    m_media.clear();
+    m_charts.clear();
     // Удаляем все абзацы и таблицы, сохраняя <w:sectPr>
     for (pugi::xml_node child = m_body.first_child(); child; ) {
         pugi::xml_node next = child.next_sibling();
@@ -626,6 +1053,9 @@ bool Document::open(const std::filesystem::path& file_path) {
         return false;
     }
 
+    ensure_namespaces();
+    m_media.clear();
+    m_charts.clear();
     m_source_path = file_path;
     return true;
 }
@@ -659,8 +1089,13 @@ bool Document::save(const std::filesystem::path& file_path) const {
             return false;
         }
 
+        // Подготавливаем DOM для [Content_Types].xml и word/_rels/document.xml.rels
+        pugi::xml_document content_types_doc;
+        pugi::xml_document doc_rels_doc;
+        bool has_styles_in_source = false;
+        bool has_numbering_in_source = false;
+
         if (!m_source_path.empty()) {
-            // Копируем все остальные файлы (.rels, стили, шрифты) из исходного архива без распаковки
             ZipReaderGuard reader(m_source_path);
             if (!reader.is_valid()) {
                 return false;
@@ -673,38 +1108,167 @@ bool Document::save(const std::filesystem::path& file_path) const {
                     return false;
                 }
 
-                if (std::strcmp(stat.m_filename, "word/document.xml") == 0) {
-                    continue; // Заменим нашим модифицированным XML
+                std::string_view fname = stat.m_filename;
+                if (fname == "word/document.xml") {
+                    continue;
                 }
+                if (fname == "[Content_Types].xml") {
+                    size_t sz = 0;
+                    MzHeapBuffer buf(mz_zip_reader_extract_to_heap(reader.get(), i, &sz, 0));
+                    if (buf) content_types_doc.load_buffer(buf.get(), sz);
+                    continue;
+                }
+                if (fname == "word/_rels/document.xml.rels") {
+                    size_t sz = 0;
+                    MzHeapBuffer buf(mz_zip_reader_extract_to_heap(reader.get(), i, &sz, 0));
+                    if (buf) doc_rels_doc.load_buffer(buf.get(), sz);
+                    continue;
+                }
+                if (fname == "word/styles.xml") has_styles_in_source = true;
+                if (fname == "word/numbering.xml") has_numbering_in_source = true;
+
+                // Проверяем, не перезаписываем ли мы медиафайл с таким же именем
+                bool replaced_by_new_media = false;
+                for (const auto& media : m_media) {
+                    if (fname == media.archive_path) {
+                        replaced_by_new_media = true;
+                        break;
+                    }
+                }
+                for (const auto& chart : m_charts) {
+                    if (fname == chart.archive_path) {
+                        replaced_by_new_media = true;
+                        break;
+                    }
+                }
+                if (replaced_by_new_media) continue;
 
                 if (!mz_zip_writer_add_from_zip_reader(writer.get(), reader.get(), i)) {
                     return false;
                 }
             }
         } else {
-            // Если документ был создан с нуля через create_empty(), добавляем минимальный каркас OpenXML
-            static constexpr std::string_view content_types_xml =
-                R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
-                R"(<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">)"
-                R"(<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>)"
-                R"(<Default Extension="xml" ContentType="application/xml"/>)"
-                R"(<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>)"
-                R"(</Types>)";
-
-            static constexpr std::string_view rels_xml =
+            static constexpr std::string_view root_rels_xml =
                 R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
                 R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">)"
                 R"(<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>)"
                 R"(</Relationships>)";
 
-            if (!mz_zip_writer_add_mem(writer.get(), "[Content_Types].xml",
-                                       content_types_xml.data(), content_types_xml.size(), MZ_DEFAULT_COMPRESSION)) {
-                return false;
-            }
             if (!mz_zip_writer_add_mem(writer.get(), "_rels/.rels",
-                                       rels_xml.data(), rels_xml.size(), MZ_DEFAULT_COMPRESSION)) {
+                                       root_rels_xml.data(), root_rels_xml.size(), MZ_DEFAULT_COMPRESSION)) {
                 return false;
             }
+        }
+
+        // Инициализируем [Content_Types].xml, если не был загружен из архива
+        if (!content_types_doc.child("Types")) {
+            content_types_doc.load_string(
+                R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
+                R"(<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">)"
+                R"(<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>)"
+                R"(<Default Extension="xml" ContentType="application/xml"/>)"
+                R"(<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>)"
+                R"(</Types>)");
+        }
+        pugi::xml_node types_node = content_types_doc.child("Types");
+
+        // Инициализируем word/_rels/document.xml.rels, если не был загружен из архива
+        if (!doc_rels_doc.child("Relationships")) {
+            doc_rels_doc.load_string(
+                R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
+                R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>)");
+        }
+        pugi::xml_node rels_node = doc_rels_doc.child("Relationships");
+
+        auto ensure_override = [&](const char* part_name, const char* content_type) {
+            for (pugi::xml_node ov : types_node.children("Override")) {
+                if ( std::strcmp(ov.attribute("PartName").value(), part_name) == 0) return;
+            }
+            pugi::xml_node ov = types_node.append_child("Override");
+            ov.append_attribute("PartName") = part_name;
+            ov.append_attribute("ContentType") = content_type;
+        };
+
+        auto ensure_default_ext = [&](const char* ext, const char* content_type) {
+            for (pugi::xml_node def : types_node.children("Default")) {
+                if (std::strcmp(def.attribute("Extension").value(), ext) == 0) return;
+            }
+            pugi::xml_node def = types_node.append_child("Default");
+            def.append_attribute("Extension") = ext;
+            def.append_attribute("ContentType") = content_type;
+        };
+
+        auto ensure_relationship = [&](const char* id, const char* type_uri, const char* target) {
+            for (pugi::xml_node rel : rels_node.children("Relationship")) {
+                if (std::strcmp(rel.attribute("Target").value(), target) == 0 ||
+                    std::strcmp(rel.attribute("Id").value(), id) == 0) {
+                    return;
+                }
+            }
+            pugi::xml_node rel = rels_node.append_child("Relationship");
+            rel.append_attribute("Id") = id;
+            rel.append_attribute("Type") = type_uri;
+            rel.append_attribute("Target") = target;
+        };
+
+        // Добавляем стили (для заголовков Heading 1..6), если их еще не было в архиве
+        if (!has_styles_in_source) {
+            if (!mz_zip_writer_add_mem(writer.get(), "word/styles.xml",
+                                       kDefaultStylesXml.data(), kDefaultStylesXml.size(), MZ_DEFAULT_COMPRESSION)) {
+                return false;
+            }
+        }
+        ensure_override("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+        ensure_relationship("rIdStyles", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml");
+
+        // Добавляем конфигурацию списков (маркированных и нумерованных), если её еще не было в архиве
+        if (!has_numbering_in_source) {
+            if (!mz_zip_writer_add_mem(writer.get(), "word/numbering.xml",
+                                       kDefaultNumberingXml.data(), kDefaultNumberingXml.size(), MZ_DEFAULT_COMPRESSION)) {
+                return false;
+            }
+        }
+        ensure_override("/word/numbering.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
+        ensure_relationship("rIdNumbering", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering", "numbering.xml");
+
+        // Записываем все добавленные изображения в архив и регистрируем их связи
+        for (const auto& media : m_media) {
+            if (!mz_zip_writer_add_mem(writer.get(), media.archive_path.c_str(),
+                                       media.data.data(), media.data.size(), MZ_DEFAULT_COMPRESSION)) {
+                return false;
+            }
+            ensure_default_ext(media.extension.c_str(), media.content_type.c_str());
+            ensure_relationship(media.rel_id.c_str(),
+                                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                                media.target_in_word.c_str());
+        }
+
+        // Записываем сгенерированные файлы диаграмм word/charts/chartN.xml
+        for (const auto& chart : m_charts) {
+            if (!mz_zip_writer_add_mem(writer.get(), chart.archive_path.c_str(),
+                                       chart.xml_content.data(), chart.xml_content.size(), MZ_DEFAULT_COMPRESSION)) {
+                return false;
+            }
+            ensure_override(("/" + chart.archive_path).c_str(),
+                            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml");
+            ensure_relationship(chart.rel_id.c_str(),
+                                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+                                chart.target_in_word.c_str());
+        }
+
+        // Сохраняем обновленные [Content_Types].xml и word/_rels/document.xml.rels
+        XmlMemoryWriter ct_writer;
+        content_types_doc.save(ct_writer, "", pugi::format_raw, pugi::encoding_utf8);
+        if (!mz_zip_writer_add_mem(writer.get(), "[Content_Types].xml",
+                                   ct_writer.buffer.data(), ct_writer.buffer.size(), MZ_DEFAULT_COMPRESSION)) {
+            return false;
+        }
+
+        XmlMemoryWriter rels_writer;
+        doc_rels_doc.save(rels_writer, "", pugi::format_raw, pugi::encoding_utf8);
+        if (!mz_zip_writer_add_mem(writer.get(), "word/_rels/document.xml.rels",
+                                   rels_writer.buffer.data(), rels_writer.buffer.size(), MZ_DEFAULT_COMPRESSION)) {
+            return false;
         }
 
         // Записываем обновленный word/document.xml
@@ -825,6 +1389,341 @@ Table Document::add_table(size_t rows, size_t cols) {
 
 bool Document::remove_table(const Table& target) {
     return m_body.remove_child(target.raw_node());
+}
+
+bool Document::add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
+                                     std::string_view extension, double width_px, double height_px) {
+    if (!target_paragraph.raw_node() || !data || size_bytes == 0) {
+        return false;
+    }
+
+    std::string ext = to_lower_ascii(extension);
+    if (!ext.empty() && ext.front() == '.') ext.erase(0, 1);
+    if (ext.empty()) ext = "png";
+
+    const std::size_t idx = m_media.size() + 1;
+    EmbeddedMedia media;
+    media.rel_id = "rIdImg" + std::to_string(idx);
+    media.extension = ext;
+    media.content_type = mime_from_ext(ext);
+    media.target_in_word = "media/image" + std::to_string(idx) + "." + ext;
+    media.archive_path = "word/" + media.target_in_word;
+
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    media.data.assign(bytes, bytes + size_bytes);
+    m_media.push_back(media);
+
+    // Строим OpenXML-дерево <w:drawing><wp:inline>... для отображения картинки
+    const long long cx = px_to_emu(width_px);
+    const long long cy = px_to_emu(height_px);
+    const std::size_t docpr_id = ++m_next_docpr_id;
+
+    pugi::xml_node r = target_paragraph.raw_node().append_child("w:r");
+    pugi::xml_node drawing = r.append_child("w:drawing");
+    pugi::xml_node wp_inline = drawing.append_child("wp:inline");
+    wp_inline.append_attribute("distT") = "0";
+    wp_inline.append_attribute("distB") = "0";
+    wp_inline.append_attribute("distL") = "0";
+    wp_inline.append_attribute("distR") = "0";
+
+    pugi::xml_node extent = wp_inline.append_child("wp:extent");
+    extent.append_attribute("cx") = std::to_string(cx).c_str();
+    extent.append_attribute("cy") = std::to_string(cy).c_str();
+
+    pugi::xml_node docPr = wp_inline.append_child("wp:docPr");
+    docPr.append_attribute("id") = std::to_string(docpr_id).c_str();
+    docPr.append_attribute("name") = ("Picture " + std::to_string(idx)).c_str();
+
+    pugi::xml_node cNvGraphicFramePr = wp_inline.append_child("wp:cNvGraphicFramePr");
+    pugi::xml_node graphicFrameLocks = cNvGraphicFramePr.append_child("a:graphicFrameLocks");
+    graphicFrameLocks.append_attribute("xmlns:a") = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    graphicFrameLocks.append_attribute("noChangeAspect") = "1";
+
+    pugi::xml_node graphic = wp_inline.append_child("a:graphic");
+    graphic.append_attribute("xmlns:a") = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    pugi::xml_node graphicData = graphic.append_child("a:graphicData");
+    graphicData.append_attribute("uri") = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+
+    pugi::xml_node pic = graphicData.append_child("pic:pic");
+    pic.append_attribute("xmlns:pic") = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+
+    pugi::xml_node nvPicPr = pic.append_child("pic:nvPicPr");
+    pugi::xml_node cNvPr = nvPicPr.append_child("pic:cNvPr");
+    cNvPr.append_attribute("id") = "0";
+    cNvPr.append_attribute("name") = media.target_in_word.c_str();
+    nvPicPr.append_child("pic:cNvPicPr");
+
+    pugi::xml_node blipFill = pic.append_child("pic:blipFill");
+    pugi::xml_node blip = blipFill.append_child("a:blip");
+    blip.append_attribute("r:embed") = media.rel_id.c_str();
+    pugi::xml_node stretch = blipFill.append_child("a:stretch");
+    stretch.append_child("a:fillRect");
+
+    pugi::xml_node spPr = pic.append_child("pic:spPr");
+    pugi::xml_node xfrm = spPr.append_child("a:xfrm");
+    pugi::xml_node off = xfrm.append_child("a:off");
+    off.append_attribute("x") = "0";
+    off.append_attribute("y") = "0";
+    pugi::xml_node ext_node = xfrm.append_child("a:ext");
+    ext_node.append_attribute("cx") = std::to_string(cx).c_str();
+    ext_node.append_attribute("cy") = std::to_string(cy).c_str();
+
+    pugi::xml_node prstGeom = spPr.append_child("a:prstGeom");
+    prstGeom.append_attribute("prst") = "rect";
+    prstGeom.append_child("a:avLst");
+
+    return true;
+}
+
+bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path& image_path,
+                         double width_px, double height_px) {
+    std::ifstream file(image_path, std::ios::binary | std::ios::ate);
+    if (!file) {
+        return false;
+    }
+    const std::streamsize size = file.tellg();
+    if (size <= 0) {
+        return false;
+    }
+    file.seekg(0, std::ios::beg);
+
+    std::vector<std::uint8_t> buffer(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+        return false;
+    }
+
+    std::string ext = image_path.extension().string();
+    return add_image_from_memory(target_paragraph, buffer.data(), buffer.size(), ext, width_px, height_px);
+}
+
+Paragraph Document::add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    add_image(p, image_path, width_px, height_px);
+    return p;
+}
+
+std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_or_archive_path) const {
+    // 1. Проверяем среди новых добавленных в память медиафайлов
+    for (const auto& media : m_media) {
+        if (media.rel_id == rel_id_or_archive_path || media.archive_path == rel_id_or_archive_path) {
+            return media.data;
+        }
+    }
+
+    if (m_source_path.empty()) {
+        return {};
+    }
+
+    ZipReaderGuard reader(m_source_path);
+    if (!reader.is_valid()) {
+        return {};
+    }
+
+    std::string archive_target(rel_id_or_archive_path);
+
+    // Если передан rId (например, "rId5"), находим путь к файлу в word/_rels/document.xml.rels
+    if (rel_id_or_archive_path.starts_with("rId")) {
+        int rels_idx = mz_zip_reader_locate_file(reader.get(), "word/_rels/document.xml.rels", nullptr, 0);
+        if (rels_idx >= 0) {
+            size_t sz = 0;
+            MzHeapBuffer buf(mz_zip_reader_extract_to_heap(reader.get(), rels_idx, &sz, 0));
+            if (buf) {
+                pugi::xml_document rels_doc;
+                if (rels_doc.load_buffer(buf.get(), sz)) {
+                    for (pugi::xml_node rel : rels_doc.child("Relationships").children("Relationship")) {
+                        if (rel_id_or_archive_path == rel.attribute("Id").value()) {
+                            std::string t = rel.attribute("Target").value();
+                            archive_target = t.starts_with("word/") ? t : ("word/" + t);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int file_idx = mz_zip_reader_locate_file(reader.get(), archive_target.c_str(), nullptr, 0);
+    if (file_idx < 0) {
+        return {};
+    }
+
+    size_t sz = 0;
+    MzHeapBuffer img_buf(mz_zip_reader_extract_to_heap(reader.get(), file_idx, &sz, 0));
+    if (!img_buf || sz == 0) {
+        return {};
+    }
+
+    const auto* ptr = static_cast<const std::uint8_t*>(img_buf.get());
+    return std::vector<std::uint8_t>(ptr, ptr + sz);
+}
+
+Paragraph Document::add_shape(const ShapeInfo& shape, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    p.add_shape(shape);
+    return p;
+}
+
+bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
+    if (!target_paragraph.raw_node()) return false;
+
+    const std::size_t idx = m_charts.size() + 1;
+    EmbeddedChart ec;
+    ec.rel_id = "rIdChart" + std::to_string(idx);
+    ec.target_in_word = "charts/chart" + std::to_string(idx) + ".xml";
+    ec.archive_path = "word/" + ec.target_in_word;
+    ec.xml_content = build_chart_xml(chart);
+    m_charts.push_back(ec);
+
+    const long long cx = px_to_emu(chart.width_px);
+    const long long cy = px_to_emu(chart.height_px);
+    const std::size_t docpr_id = ++m_next_docpr_id;
+
+    pugi::xml_node r = target_paragraph.raw_node().append_child("w:r");
+    pugi::xml_node drawing = r.append_child("w:drawing");
+    pugi::xml_node wp_inline = drawing.append_child("wp:inline");
+    wp_inline.append_attribute("distT") = "0";
+    wp_inline.append_attribute("distB") = "0";
+    wp_inline.append_attribute("distL") = "0";
+    wp_inline.append_attribute("distR") = "0";
+
+    pugi::xml_node extent = wp_inline.append_child("wp:extent");
+    extent.append_attribute("cx") = std::to_string(cx).c_str();
+    extent.append_attribute("cy") = std::to_string(cy).c_str();
+
+    pugi::xml_node docPr = wp_inline.append_child("wp:docPr");
+    docPr.append_attribute("id") = std::to_string(docpr_id).c_str();
+    docPr.append_attribute("name") = ("Chart " + std::to_string(idx)).c_str();
+
+    wp_inline.append_child("wp:cNvGraphicFramePr");
+
+    pugi::xml_node graphic = wp_inline.append_child("a:graphic");
+    graphic.append_attribute("xmlns:a") = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+    pugi::xml_node graphicData = graphic.append_child("a:graphicData");
+    graphicData.append_attribute("uri") = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+
+    pugi::xml_node chart_node = graphicData.append_child("c:chart");
+    chart_node.append_attribute("xmlns:c") = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    chart_node.append_attribute("xmlns:r") = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    chart_node.append_attribute("r:id") = ec.rel_id.c_str();
+
+    return true;
+}
+
+Paragraph Document::add_chart(const ChartData& chart, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    add_chart(p, chart);
+    return p;
+}
+
+std::vector<ChartInfo> Document::charts() const {
+    std::vector<ChartInfo> result;
+    for (const auto& p : paragraphs()) {
+        auto p_charts = p.charts();
+        result.insert(result.end(), p_charts.begin(), p_charts.end());
+    }
+    return result;
+}
+
+ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) const {
+    ChartData data;
+
+    // 1. Проверяем в только что созданных в памяти диаграммах
+    for (const auto& c : m_charts) {
+        if (c.rel_id == rel_id_or_archive_path || c.archive_path == rel_id_or_archive_path) {
+            pugi::xml_document cdoc;
+            if (cdoc.load_string(c.xml_content.c_str())) {
+                pugi::xml_node title_t = cdoc.select_node(".//c:chart/c:title//a:t").node();
+                if (title_t) data.title = title_t.child_value();
+
+                if (cdoc.select_node(".//c:barChart")) data.type = ChartType::Bar;
+                else if (cdoc.select_node(".//c:lineChart")) data.type = ChartType::Line;
+                else if (cdoc.select_node(".//c:pieChart")) data.type = ChartType::Pie;
+
+                for (auto xpath_pt : cdoc.select_nodes(".//c:cat//c:pt")) {
+                    data.categories.emplace_back(xpath_pt.node().child("c:v").child_value());
+                }
+
+                for (auto xpath_ser : cdoc.select_nodes(".//c:ser")) {
+                    pugi::xml_node ser_node = xpath_ser.node();
+                    ChartSeries s;
+                    pugi::xml_node tx = ser_node.select_node(".//c:tx//c:v").node();
+                    if (tx) s.name = tx.child_value();
+
+                    for (auto xpath_v : ser_node.select_nodes(".//c:val//c:pt")) {
+                        s.values.push_back(xpath_v.node().child("c:v").text().as_double(0.0));
+                    }
+                    data.series.push_back(s);
+                }
+            }
+            return data;
+        }
+    }
+
+    if (m_source_path.empty()) return data;
+
+    ZipReaderGuard reader(m_source_path);
+    if (!reader.is_valid()) return data;
+
+    std::string target_path(rel_id_or_archive_path);
+    if (rel_id_or_archive_path.starts_with("rId")) {
+        int r_idx = mz_zip_reader_locate_file(reader.get(), "word/_rels/document.xml.rels", nullptr, 0);
+        if (r_idx >= 0) {
+            size_t sz = 0;
+            MzHeapBuffer buf(mz_zip_reader_extract_to_heap(reader.get(), r_idx, &sz, 0));
+            if (buf) {
+                pugi::xml_document rdoc;
+                if (rdoc.load_buffer(buf.get(), sz)) {
+                    for (pugi::xml_node rel : rdoc.child("Relationships").children("Relationship")) {
+                        if (rel_id_or_archive_path == rel.attribute("Id").value()) {
+                            std::string t = rel.attribute("Target").value();
+                            target_path = t.starts_with("word/") ? t : ("word/" + t);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int f_idx = mz_zip_reader_locate_file(reader.get(), target_path.c_str(), nullptr, 0);
+    if (f_idx < 0) return data;
+
+    size_t sz = 0;
+    MzHeapBuffer cbuf(mz_zip_reader_extract_to_heap(reader.get(), f_idx, &sz, 0));
+    if (!cbuf) return data;
+
+    pugi::xml_document doc;
+    if (!doc.load_buffer(cbuf.get(), sz)) return data;
+
+    pugi::xml_node t_node = doc.select_node(".//c:chart/c:title//a:t").node();
+    if (!t_node) t_node = doc.select_node(".//c:chart/c:title//c:v").node();
+    if (t_node) data.title = t_node.child_value();
+
+    if (doc.select_node(".//c:barChart")) data.type = ChartType::Bar;
+    else if (doc.select_node(".//c:lineChart")) data.type = ChartType::Line;
+    else if (doc.select_node(".//c:pieChart")) data.type = ChartType::Pie;
+
+    for (auto xpath_node : doc.select_nodes(".//c:cat//c:pt")) {
+        data.categories.emplace_back(xpath_node.node().child("c:v").child_value());
+    }
+
+    for (auto xpath_ser : doc.select_nodes(".//c:ser")) {
+        pugi::xml_node ser_node = xpath_ser.node();
+        ChartSeries s;
+        pugi::xml_node tx = ser_node.select_node(".//c:tx//c:v").node();
+        if (tx) s.name = tx.child_value();
+
+        for (auto v_node : ser_node.select_nodes(".//c:val//c:pt")) {
+            s.values.push_back(v_node.node().child("c:v").text().as_double(0.0));
+        }
+        data.series.push_back(s);
+    }
+
+    return data;
 }
 
 } // namespace docxlite
