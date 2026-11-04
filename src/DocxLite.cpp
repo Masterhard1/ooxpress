@@ -12,6 +12,63 @@ namespace docxlite {
 
 namespace {
 
+const char* theme_color_to_string(ThemeColor color) noexcept {
+    switch (color) {
+        case ThemeColor::Dark1: return "dark1";
+        case ThemeColor::Light1: return "light1";
+        case ThemeColor::Dark2: return "dark2";
+        case ThemeColor::Light2: return "light2";
+        case ThemeColor::Accent1: return "accent1";
+        case ThemeColor::Accent2: return "accent2";
+        case ThemeColor::Accent3: return "accent3";
+        case ThemeColor::Accent4: return "accent4";
+        case ThemeColor::Accent5: return "accent5";
+        case ThemeColor::Accent6: return "accent6";
+        case ThemeColor::Hyperlink: return "hyperlink";
+        case ThemeColor::FollowedHyperlink: return "followedHyperlink";
+        default: return "";
+    }
+}
+
+ThemeColor string_to_theme_color(std::string_view s) noexcept {
+    if (s == "dark1") return ThemeColor::Dark1;
+    if (s == "light1") return ThemeColor::Light1;
+    if (s == "dark2") return ThemeColor::Dark2;
+    if (s == "light2") return ThemeColor::Light2;
+    if (s == "accent1") return ThemeColor::Accent1;
+    if (s == "accent2") return ThemeColor::Accent2;
+    if (s == "accent3") return ThemeColor::Accent3;
+    if (s == "accent4") return ThemeColor::Accent4;
+    if (s == "accent5") return ThemeColor::Accent5;
+    if (s == "accent6") return ThemeColor::Accent6;
+    if (s == "hyperlink") return ThemeColor::Hyperlink;
+    if (s == "followedHyperlink") return ThemeColor::FollowedHyperlink;
+    return ThemeColor::None;
+}
+
+const char* border_style_to_string(BorderStyle style) noexcept {
+    switch (style) {
+        case BorderStyle::Single: return "single";
+        case BorderStyle::Double: return "double";
+        case BorderStyle::Dotted: return "dotted";
+        case BorderStyle::Dashed: return "dashed";
+        case BorderStyle::Thick: return "single";
+        case BorderStyle::Wave: return "wave";
+        default: return "none";
+    }
+}
+
+const char* border_pos_to_tag(BorderPosition pos) noexcept {
+    switch (pos) {
+        case BorderPosition::Top: return "w:top";
+        case BorderPosition::Bottom: return "w:bottom";
+        case BorderPosition::Left: return "w:left";
+        case BorderPosition::Right: return "w:right";
+        case BorderPosition::Between: return "w:between";
+    }
+    return "w:bottom";
+}
+
 // Кастомный делетер для умного указателя std::unique_ptr, освобождающий память miniz
 struct MzFreeDeleter {
     void operator()(void* ptr) const noexcept {
@@ -515,6 +572,47 @@ void TextRun::set_highlight(std::string_view highlight_name) {
     ensure_attr(ensure_child(rPr, "w:highlight"), "w:val").set_value(hl_str.c_str());
 }
 
+ThemeColor TextRun::theme_color() const noexcept {
+    pugi::xml_node c = m_node.child("w:rPr").child("w:color");
+    if (!c) return ThemeColor::None;
+    return string_to_theme_color(c.attribute("w:themeColor").value());
+}
+
+void TextRun::set_theme_color(ThemeColor color, std::string_view shade, std::string_view tint) {
+    pugi::xml_node rPr = ensure_rPr(m_node);
+    if (color == ThemeColor::None) {
+        if (pugi::xml_node c = rPr.child("w:color")) {
+            c.remove_attribute("w:themeColor");
+            c.remove_attribute("w:themeShade");
+            c.remove_attribute("w:themeTint");
+        }
+        return;
+    }
+    pugi::xml_node c = ensure_child(rPr, "w:color");
+    if (!c.attribute("w:val")) c.append_attribute("w:val") = "auto";
+    ensure_attr(c, "w:themeColor").set_value(theme_color_to_string(color));
+    if (!shade.empty()) ensure_attr(c, "w:themeShade").set_value(std::string(shade).c_str());
+    if (!tint.empty()) ensure_attr(c, "w:themeTint").set_value(std::string(tint).c_str());
+}
+
+std::string_view TextRun::background() const noexcept {
+    pugi::xml_node shd = m_node.child("w:rPr").child("w:shd");
+    return shd ? std::string_view(shd.attribute("w:fill").value()) : std::string_view{};
+}
+
+void TextRun::set_background(std::string_view hex_rgb) {
+    pugi::xml_node rPr = ensure_rPr(m_node);
+    if (hex_rgb.empty()) {
+        rPr.remove_child("w:shd");
+        return;
+    }
+    if (hex_rgb.front() == '#') hex_rgb.remove_prefix(1);
+    pugi::xml_node shd = ensure_child(rPr, "w:shd");
+    ensure_attr(shd, "w:val").set_value("clear");
+    ensure_attr(shd, "w:color").set_value("auto");
+    ensure_attr(shd, "w:fill").set_value(std::string(hex_rgb).c_str());
+}
+
 void TextRun::add_break() {
     m_node.append_child("w:br");
 }
@@ -617,6 +715,7 @@ ShapeInfo TextRun::shape_info() const noexcept {
 }
 
 TextStyle TextRun::style() const noexcept {
+    pugi::xml_node c = m_node.child("w:rPr").child("w:color");
     return TextStyle{
         .bold = is_bold(),
         .italic = is_italic(),
@@ -625,8 +724,12 @@ TextStyle TextRun::style() const noexcept {
         .vert_align = vertical_align(),
         .font_size_pt = font_size(),
         .color_hex = std::string(color()),
+        .theme_color = theme_color(),
+        .theme_shade = c ? std::string(c.attribute("w:themeShade").value()) : std::string{},
+        .theme_tint = c ? std::string(c.attribute("w:themeTint").value()) : std::string{},
         .font_family = std::string(font_family()),
-        .highlight_color = std::string(highlight())
+        .highlight_color = std::string(highlight()),
+        .background_hex = std::string(background())
     };
 }
 
@@ -638,8 +741,12 @@ void TextRun::set_style(const TextStyle& style) {
     set_vertical_align(style.vert_align);
     if (style.font_size_pt > 0.0) set_font_size(style.font_size_pt);
     if (!style.color_hex.empty()) set_color(style.color_hex);
+    if (style.theme_color != ThemeColor::None) {
+        set_theme_color(style.theme_color, style.theme_shade, style.theme_tint);
+    }
     if (!style.font_family.empty()) set_font_family(style.font_family);
     if (!style.highlight_color.empty()) set_highlight(style.highlight_color);
+    if (!style.background_hex.empty()) set_background(style.background_hex);
 }
 
 // ============================================================================
@@ -648,7 +755,7 @@ void TextRun::set_style(const TextStyle& style) {
 
 std::string Paragraph::text() const {
     std::string result;
-    for (pugi::xml_node r : m_node.children("w:r")) {
+    auto append_run = [&](pugi::xml_node r) {
         for (pugi::xml_node child : r.children()) {
             std::string_view name = child.name();
             if (name == "w:t") {
@@ -659,14 +766,32 @@ std::string Paragraph::text() const {
                 result += '\n';
             }
         }
+    };
+
+    for (pugi::xml_node child : m_node.children()) {
+        std::string_view name = child.name();
+        if (name == "w:r") {
+            append_run(child);
+        } else if (name == "w:hyperlink") {
+            for (pugi::xml_node r : child.children("w:r")) {
+                append_run(r);
+            }
+        }
     }
     return result;
 }
 
 std::vector<TextRun> Paragraph::runs() const {
     std::vector<TextRun> result;
-    for (pugi::xml_node r : m_node.children("w:r")) {
-        result.emplace_back(r);
+    for (pugi::xml_node child : m_node.children()) {
+        std::string_view name = child.name();
+        if (name == "w:r") {
+            result.emplace_back(child);
+        } else if (name == "w:hyperlink") {
+            for (pugi::xml_node r : child.children("w:r")) {
+                result.emplace_back(r);
+            }
+        }
     }
     return result;
 }
@@ -868,6 +993,95 @@ void Paragraph::set_spacing(double before_pt, double after_pt, double line_multi
     ensure_attr(spacing, "w:lineRule").set_value("auto");
 }
 
+void Paragraph::set_line_spacing(double value, LineSpacingRule rule) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    pugi::xml_node spacing = ensure_child(pPr, "w:spacing");
+
+    if (rule == LineSpacingRule::Multiple) {
+        int line_val = static_cast<int>(std::lround(value * 240.0));
+        ensure_attr(spacing, "w:line").set_value(std::to_string(line_val).c_str());
+        ensure_attr(spacing, "w:lineRule").set_value("auto");
+    } else {
+        int twips = static_cast<int>(std::lround(value * 20.0));
+        ensure_attr(spacing, "w:line").set_value(std::to_string(twips).c_str());
+        const char* r_str = (rule == LineSpacingRule::Exact) ? "exact" : "atLeast";
+        ensure_attr(spacing, "w:lineRule").set_value(r_str);
+    }
+}
+
+void Paragraph::set_shading(std::string_view hex_color, ThemeColor theme_color) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (hex_color.empty() && theme_color == ThemeColor::None) {
+        pPr.remove_child("w:shd");
+        return;
+    }
+    pugi::xml_node shd = ensure_child(pPr, "w:shd");
+    ensure_attr(shd, "w:val").set_value("clear");
+    ensure_attr(shd, "w:color").set_value("auto");
+    if (!hex_color.empty()) {
+        if (hex_color.front() == '#') hex_color.remove_prefix(1);
+        ensure_attr(shd, "w:fill").set_value(std::string(hex_color).c_str());
+    }
+    if (theme_color != ThemeColor::None) {
+        ensure_attr(shd, "w:themeFill").set_value(theme_color_to_string(theme_color));
+    }
+}
+
+void Paragraph::set_border(BorderPosition pos, const Border& border) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    pugi::xml_node pBdr = ensure_child(pPr, "w:pBdr");
+    const char* tag = border_pos_to_tag(pos);
+    pugi::xml_node b = ensure_child(pBdr, tag);
+
+    if (border.style == BorderStyle::None) {
+        ensure_attr(b, "w:val").set_value("none");
+        b.remove_attribute("w:sz");
+        b.remove_attribute("w:space");
+        b.remove_attribute("w:color");
+        return;
+    }
+
+    int sz_val = std::max(1, static_cast<int>(std::lround(border.size_pt * 8.0)));
+    if (border.style == BorderStyle::Thick && sz_val < 16) {
+        sz_val = 16;
+    }
+    int space_val = static_cast<int>(std::lround(border.space_pt));
+
+    ensure_attr(b, "w:val").set_value(border_style_to_string(border.style));
+    ensure_attr(b, "w:sz").set_value(std::to_string(sz_val).c_str());
+    ensure_attr(b, "w:space").set_value(std::to_string(space_val).c_str());
+
+    std::string color = border.color_hex;
+    if (!color.empty() && color.front() == '#') color.erase(0, 1);
+    ensure_attr(b, "w:color").set_value(color.empty() ? "auto" : color.c_str());
+}
+
+void Paragraph::clear_borders() {
+    if (pugi::xml_node pPr = m_node.child("w:pPr")) {
+        pPr.remove_child("w:pBdr");
+    }
+}
+
+void Paragraph::add_page_break() {
+    pugi::xml_node r = m_node.append_child("w:r");
+    pugi::xml_node br = r.append_child("w:br");
+    br.append_attribute("w:type") = "page";
+}
+
+std::vector<HyperlinkInfo> Paragraph::hyperlinks() const {
+    std::vector<HyperlinkInfo> list;
+    for (pugi::xml_node hl : m_node.children("w:hyperlink")) {
+        HyperlinkInfo info;
+        info.relationship_id = hl.attribute("r:id").value();
+        for (pugi::xml_node r : hl.children("w:r")) {
+            pugi::xml_node t = r.child("w:t");
+            if (t) info.text += t.child_value();
+        }
+        list.push_back(std::move(info));
+    }
+    return list;
+}
+
 void Paragraph::set_indent(double left_pt, double right_pt, double first_line_pt) {
     pugi::xml_node pPr = ensure_pPr(m_node);
     pugi::xml_node ind = ensure_child(pPr, "w:ind");
@@ -1000,6 +1214,8 @@ void Document::create_empty() {
     m_source_path.clear();
     m_media.clear();
     m_charts.clear();
+    m_hyperlinks.clear();
+    m_known_rels.clear();
     m_next_docpr_id = 100;
 
     auto decl = m_doc.prepend_child(pugi::node_declaration);
@@ -1016,6 +1232,7 @@ void Document::clear() {
     if (!m_body) return;
     m_media.clear();
     m_charts.clear();
+    m_hyperlinks.clear();
     // Удаляем все абзацы и таблицы, сохраняя <w:sectPr>
     for (pugi::xml_node child = m_body.first_child(); child; ) {
         pugi::xml_node next = child.next_sibling();
@@ -1023,6 +1240,261 @@ void Document::clear() {
             m_body.remove_child(child);
         }
         child = next;
+    }
+}
+
+void Document::add_page_break() {
+    Paragraph p = add_paragraph();
+    p.add_page_break();
+}
+
+void Document::add_empty_page() {
+    add_page_break();
+    add_page_break();
+}
+
+void Document::add_cover_page(const CoverPageData& data) {
+    switch (data.style) {
+        case CoverPageStyle::Modern: {
+            // Верхняя акцентная полоса
+            add_shape({
+                .type = ShapeType::Rectangle,
+                .width_pt = 460.0,
+                .height_pt = 8.0,
+                .fill_color_hex = "1F4E79",
+                .stroke_color_hex = "1F4E79"
+            });
+
+            // Название с отступом сверху
+            auto p_title = add_paragraph();
+            p_title.set_spacing(90.0, 12.0, 1.15);
+            p_title.add_run(data.title.empty() ? "Заголовок документа" : data.title, {
+                .bold = true,
+                .font_size_pt = 32.0,
+                .color_hex = "1F4E79",
+                .font_family = "Arial"
+            });
+
+            if (!data.subtitle.empty()) {
+                auto p_sub = add_paragraph(data.subtitle, {
+                    .italic = true,
+                    .font_size_pt = 15.0,
+                    .color_hex = "595959",
+                    .font_family = "Arial"
+                });
+                p_sub.set_spacing(0.0, 50.0, 1.15);
+            }
+
+            // Метаданные с декоративной левой полосой-границей
+            auto p_meta = add_paragraph();
+            p_meta.set_spacing(100.0, 6.0, 1.25);
+            p_meta.set_border(BorderPosition::Left, {
+                .style = BorderStyle::Single,
+                .size_pt = 3.0,
+                .color_hex = "1F4E79",
+                .space_pt = 12.0
+            });
+            p_meta.set_indent(16.0);
+
+            if (!data.author.empty()) {
+                p_meta.add_run("Автор: ", {.bold = true, .font_size_pt = 11.0, .color_hex = "1F4E79"});
+                p_meta.add_run(data.author + "\n", {.font_size_pt = 11.0});
+            }
+            if (!data.organization.empty()) {
+                p_meta.add_run("Организация: ", {.bold = true, .font_size_pt = 11.0, .color_hex = "1F4E79"});
+                p_meta.add_run(data.organization + "\n", {.font_size_pt = 11.0});
+            }
+            if (!data.date.empty()) {
+                p_meta.add_run("Дата: ", {.bold = true, .font_size_pt = 11.0, .color_hex = "1F4E79"});
+                p_meta.add_run(data.date, {.font_size_pt = 11.0});
+            }
+
+            if (!data.abstract_text.empty()) {
+                auto p_abs = add_paragraph();
+                p_abs.set_spacing(24.0, 12.0, 1.15);
+                p_abs.set_shading("F2F4F7");
+                p_abs.set_indent(12.0, 12.0);
+                p_abs.add_run("Аннотация: ", {.bold = true, .font_size_pt = 10.0, .color_hex = "1F4E79"});
+                p_abs.add_run(data.abstract_text, {.italic = true, .font_size_pt = 10.0, .color_hex = "333333"});
+            }
+
+            add_page_break();
+            break;
+        }
+        case CoverPageStyle::Minimalist: {
+            auto p_title = add_paragraph();
+            p_title.set_spacing(180.0, 12.0, 1.2);
+            p_title.add_run(data.title.empty() ? "Заголовок документа" : data.title, {
+                .font_size_pt = 28.0,
+                .color_hex = "262626",
+                .font_family = "Arial"
+            });
+
+            if (!data.subtitle.empty()) {
+                auto p_sub = add_paragraph(data.subtitle, {
+                    .font_size_pt = 13.0,
+                    .color_hex = "7F7F7F",
+                    .font_family = "Arial"
+                });
+                p_sub.set_spacing(0.0, 140.0, 1.2);
+            }
+
+            auto p_meta = add_paragraph();
+            p_meta.set_spacing(120.0, 4.0, 1.3);
+            if (!data.author.empty()) p_meta.add_run(data.author + "\n", {.font_size_pt = 10.0, .color_hex = "595959"});
+            if (!data.organization.empty()) p_meta.add_run(data.organization + "\n", {.font_size_pt = 10.0, .color_hex = "595959"});
+            if (!data.date.empty()) p_meta.add_run(data.date, {.font_size_pt = 10.0, .color_hex = "7F7F7F"});
+
+            add_page_break();
+            break;
+        }
+        case CoverPageStyle::Corporate: {
+            if (!data.organization.empty()) {
+                auto p_org = add_paragraph(data.organization, {
+                    .bold = true,
+                    .font_size_pt = 12.0,
+                    .color_hex = "1F4E79"
+                });
+                p_org.set_alignment(Alignment::Center);
+                p_org.set_spacing(30.0, 20.0, 1.15);
+            }
+
+            add_shape({
+                .type = ShapeType::Line,
+                .width_pt = 440.0,
+                .height_pt = 2.0,
+                .stroke_color_hex = "1F4E79",
+                .stroke_weight_pt = 2.0
+            });
+
+            auto p_title = add_paragraph();
+            p_title.set_alignment(Alignment::Center);
+            p_title.set_spacing(90.0, 16.0, 1.2);
+            p_title.add_run(data.title.empty() ? "ОТЧЕТ О ПРОЕКТЕ" : data.title, {
+                .bold = true,
+                .font_size_pt = 26.0,
+                .color_hex = "0D233A",
+                .font_family = "Arial"
+            });
+
+            if (!data.subtitle.empty()) {
+                auto p_sub = add_paragraph(data.subtitle, {
+                    .italic = true,
+                    .font_size_pt = 14.0,
+                    .color_hex = "595959"
+                });
+                p_sub.set_alignment(Alignment::Center);
+                p_sub.set_spacing(0.0, 50.0, 1.15);
+            }
+
+            auto tbl = add_table(3, 2);
+            tbl.cell(0, 0).set_text("Автор:", {.bold = true, .font_size_pt = 10.0});
+            tbl.cell(0, 1).set_text(data.author.empty() ? "-" : data.author, {.font_size_pt = 10.0});
+            tbl.cell(1, 0).set_text("Организация:", {.bold = true, .font_size_pt = 10.0});
+            tbl.cell(1, 1).set_text(data.organization.empty() ? "-" : data.organization, {.font_size_pt = 10.0});
+            tbl.cell(2, 0).set_text("Дата:", {.bold = true, .font_size_pt = 10.0});
+            tbl.cell(2, 1).set_text(data.date.empty() ? "-" : data.date, {.font_size_pt = 10.0});
+
+            add_page_break();
+            break;
+        }
+        case CoverPageStyle::Elegant: {
+            auto p_top_line = add_paragraph();
+            p_top_line.set_spacing(50.0, 10.0);
+            p_top_line.set_border(BorderPosition::Bottom, {
+                .style = BorderStyle::Double,
+                .size_pt = 1.5,
+                .color_hex = "333333"
+            });
+
+            auto p_title = add_paragraph();
+            p_title.set_alignment(Alignment::Center);
+            p_title.set_spacing(110.0, 16.0, 1.25);
+            p_title.add_run(data.title.empty() ? "НАУЧНЫЙ ТРУД" : data.title, {
+                .bold = true,
+                .font_size_pt = 26.0,
+                .color_hex = "1A1A1A",
+                .font_family = "Times New Roman"
+            });
+
+            if (!data.subtitle.empty()) {
+                auto p_sub = add_paragraph(data.subtitle, {
+                    .italic = true,
+                    .font_size_pt = 15.0,
+                    .color_hex = "4D4D4D",
+                    .font_family = "Times New Roman"
+                });
+                p_sub.set_alignment(Alignment::Center);
+                p_sub.set_spacing(0.0, 120.0, 1.2);
+            }
+
+            auto p_meta = add_paragraph();
+            p_meta.set_alignment(Alignment::Center);
+            p_meta.set_spacing(90.0, 4.0, 1.3);
+            if (!data.author.empty()) p_meta.add_run(data.author + "\n", {.font_size_pt = 12.0, .font_family = "Times New Roman"});
+            if (!data.organization.empty()) p_meta.add_run(data.organization + "\n", {.italic = true, .font_size_pt = 11.0, .font_family = "Times New Roman"});
+            if (!data.date.empty()) p_meta.add_run(data.date, {.font_size_pt = 11.0, .font_family = "Times New Roman"});
+
+            auto p_bot_line = add_paragraph();
+            p_bot_line.set_spacing(40.0, 10.0);
+            p_bot_line.set_border(BorderPosition::Top, {
+                .style = BorderStyle::Double,
+                .size_pt = 1.5,
+                .color_hex = "333333"
+            });
+
+            add_page_break();
+            break;
+        }
+        case CoverPageStyle::Technical: {
+            auto p_hdr = add_paragraph("ТЕХНИЧЕСКАЯ СПЕЦИФИКАЦИЯ", {
+                .bold = true,
+                .font_size_pt = 9.0,
+                .color_hex = "595959"
+            });
+            p_hdr.set_spacing(30.0, 10.0);
+
+            auto p_title = add_paragraph();
+            p_title.set_spacing(50.0, 10.0, 1.15);
+            p_title.add_run(data.title.empty() ? "Техническое задание" : data.title, {
+                .bold = true,
+                .font_size_pt = 24.0,
+                .color_hex = "2E75B5",
+                .font_family = "Arial"
+            });
+
+            if (!data.subtitle.empty()) {
+                auto p_sub = add_paragraph(data.subtitle, {
+                    .font_size_pt = 13.0,
+                    .color_hex = "595959",
+                    .font_family = "Arial"
+                });
+                p_sub.set_spacing(0.0, 30.0);
+            }
+
+            auto p_box = add_paragraph();
+            p_box.set_spacing(20.0, 20.0, 1.25);
+            p_box.set_shading("F2F2F2");
+            p_box.set_border(BorderPosition::Left, {
+                .style = BorderStyle::Thick,
+                .size_pt = 3.0,
+                .color_hex = "2E75B5",
+                .space_pt = 10.0
+            });
+            p_box.set_indent(12.0, 12.0);
+
+            p_box.add_run("РЕКВИЗИТЫ ДОКУМЕНТА\n", {.bold = true, .font_size_pt = 10.0, .color_hex = "2E75B5"});
+            if (!data.author.empty()) p_box.add_run("Разработчик: " + data.author + "\n", {.font_size_pt = 9.5});
+            if (!data.organization.empty()) p_box.add_run("Организация: " + data.organization + "\n", {.font_size_pt = 9.5});
+            if (!data.date.empty()) p_box.add_run("Дата релиза: " + data.date + "\n", {.font_size_pt = 9.5});
+            if (!data.abstract_text.empty()) {
+                p_box.add_run("\nАннотация проекта:\n", {.bold = true, .font_size_pt = 9.5, .color_hex = "333333"});
+                p_box.add_run(data.abstract_text, {.italic = true, .font_size_pt = 9.5, .color_hex = "444444"});
+            }
+
+            add_page_break();
+            break;
+        }
     }
 }
 
@@ -1056,6 +1528,24 @@ bool Document::open(const std::filesystem::path& file_path) {
     ensure_namespaces();
     m_media.clear();
     m_charts.clear();
+    m_hyperlinks.clear();
+    m_known_rels.clear();
+
+    // Загружаем существующие связи для чтения гиперссылок
+    int r_idx = mz_zip_reader_locate_file(reader.get(), "word/_rels/document.xml.rels", nullptr, 0);
+    if (r_idx >= 0) {
+        size_t sz = 0;
+        MzHeapBuffer r_buf(mz_zip_reader_extract_to_heap(reader.get(), r_idx, &sz, 0));
+        if (r_buf) {
+            pugi::xml_document rdoc;
+            if (rdoc.load_buffer(r_buf.get(), sz)) {
+                for (pugi::xml_node rel : rdoc.child("Relationships").children("Relationship")) {
+                    m_known_rels[rel.attribute("Id").value()] = rel.attribute("Target").value();
+                }
+            }
+        }
+    }
+
     m_source_path = file_path;
     return true;
 }
@@ -1198,7 +1688,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             def.append_attribute("ContentType") = content_type;
         };
 
-        auto ensure_relationship = [&](const char* id, const char* type_uri, const char* target) {
+        auto ensure_relationship = [&](const char* id, const char* type_uri, const char* target, const char* target_mode = nullptr) {
             for (pugi::xml_node rel : rels_node.children("Relationship")) {
                 if (std::strcmp(rel.attribute("Target").value(), target) == 0 ||
                     std::strcmp(rel.attribute("Id").value(), id) == 0) {
@@ -1209,6 +1699,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
             rel.append_attribute("Id") = id;
             rel.append_attribute("Type") = type_uri;
             rel.append_attribute("Target") = target;
+            if (target_mode) {
+                rel.append_attribute("TargetMode") = target_mode;
+            }
         };
 
         // Добавляем стили (для заголовков Heading 1..6), если их еще не было в архиве
@@ -1254,6 +1747,14 @@ bool Document::save(const std::filesystem::path& file_path) const {
             ensure_relationship(chart.rel_id.c_str(),
                                 "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
                                 chart.target_in_word.c_str());
+        }
+
+        // Регистрируем внешние гиперссылки в связях
+        for (const auto& link : m_hyperlinks) {
+            ensure_relationship(link.rel_id.c_str(),
+                                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+                                link.url.c_str(),
+                                "External");
         }
 
         // Сохраняем обновленные [Content_Types].xml и word/_rels/document.xml.rels
@@ -1351,6 +1852,55 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 
 bool Document::remove_paragraph(const Paragraph& target) {
     return m_body.remove_child(target.raw_node());
+}
+
+TextRun Document::add_hyperlink(Paragraph target_paragraph, std::string_view text, std::string_view url, const TextStyle& style) {
+    if (!target_paragraph.raw_node()) return TextRun(pugi::xml_node{});
+
+    const std::size_t idx = m_hyperlinks.size() + 1;
+    EmbeddedHyperlink link;
+    link.rel_id = "rIdLink" + std::to_string(idx);
+    link.url = std::string(url);
+    const_cast<Document*>(this)->m_hyperlinks.push_back(link);
+    const_cast<Document*>(this)->m_known_rels[link.rel_id] = link.url;
+
+    pugi::xml_node hl = target_paragraph.raw_node().append_child("w:hyperlink");
+    hl.append_attribute("r:id") = link.rel_id.c_str();
+    hl.append_attribute("w:history") = "1";
+
+    pugi::xml_node r = hl.append_child("w:r");
+    TextRun run(r);
+
+    TextStyle s = style;
+    if (s.color_hex.empty() && s.theme_color == ThemeColor::None) {
+        s.color_hex = "0563C1"; // Стандартный синий цвет гиперссылки Word
+    }
+    s.underline = true;
+    run.set_style(s);
+    run.set_text(text);
+
+    return run;
+}
+
+Paragraph Document::add_hyperlink(std::string_view text, std::string_view url, const TextStyle& style, Alignment align) {
+    Paragraph p = add_paragraph();
+    p.set_alignment(align);
+    add_hyperlink(p, text, url, style);
+    return p;
+}
+
+std::vector<HyperlinkInfo> Document::hyperlinks() const {
+    std::vector<HyperlinkInfo> result;
+    for (const auto& p : paragraphs()) {
+        auto list = p.hyperlinks();
+        for (auto& item : list) {
+            if (auto it = m_known_rels.find(item.relationship_id); it != m_known_rels.end()) {
+                item.url = it->second;
+            }
+            result.push_back(std::move(item));
+        }
+    }
+    return result;
 }
 
 std::vector<Table> Document::tables() const {

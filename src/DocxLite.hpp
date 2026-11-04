@@ -5,6 +5,7 @@
 #include <vector>
 #include <cstdint>
 #include <filesystem>
+#include <unordered_map>
 #include "pugixml.hpp"
 
 namespace docxlite {
@@ -21,6 +22,85 @@ enum class VerticalAlign {
     Baseline,
     Superscript, // Степень (вверху мелким шрифтом)
     Subscript    // Индекс (внизу мелким шрифтом)
+};
+
+// Режимы расчета межстрочного интервала
+enum class LineSpacingRule {
+    Multiple, // Кратный (1.0, 1.15, 1.5, 2.0 строки)
+    Exact,    // Точный в пунктах (например, ровно 18 пт)
+    AtLeast   // Не менее указанного в пунктах
+};
+
+// Цвета системной темы Office/Word
+enum class ThemeColor {
+    None,
+    Dark1,
+    Light1,
+    Dark2,
+    Light2,
+    Accent1,
+    Accent2,
+    Accent3,
+    Accent4,
+    Accent5,
+    Accent6,
+    Hyperlink,
+    FollowedHyperlink
+};
+
+// Стиль отображения границы
+enum class BorderStyle {
+    None,
+    Single,
+    Double,
+    Dotted,
+    Dashed,
+    Thick,
+    Wave
+};
+
+// Позиция границы абзаца
+enum class BorderPosition {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Between
+};
+
+// Параметры линии границы
+struct Border {
+    BorderStyle style = BorderStyle::Single;
+    double size_pt = 0.5;        // Толщина в пунктах (0.5, 1.0, 1.5, 2.0 и т.д.)
+    std::string color_hex = "auto";
+    double space_pt = 1.0;       // Отступ линии от текста в пунктах
+};
+
+// Стили встроенных титульных страниц
+enum class CoverPageStyle {
+    Modern,      // Современный с геометрическим акцентом и контрастным заголовком
+    Minimalist,  // Минималистичный с большим пространством и легкими шрифтами
+    Corporate,   // Корпоративный со сводной таблицей реквизитов и статусом
+    Elegant,     // Академический классический с засечками и двойными линиями
+    Technical    // Технический для спецификаций и ТЗ с плашкой аннотации
+};
+
+// Данные для автоматической генерации титульной страницы
+struct CoverPageData {
+    std::string title;
+    std::string subtitle;
+    std::string author;
+    std::string organization;
+    std::string date;
+    std::string abstract_text;
+    CoverPageStyle style = CoverPageStyle::Modern;
+};
+
+// Информация о найденной гиперссылке
+struct HyperlinkInfo {
+    std::string text;
+    std::string url;
+    std::string relationship_id;
 };
 
 // Тип списка для абзаца
@@ -79,8 +159,12 @@ struct TextStyle {
     VerticalAlign vert_align = VerticalAlign::Baseline;
     double font_size_pt = 0.0;   // Размер в пунктах (например, 14.0 -> в XML <w:sz w:val="28"/>)
     std::string color_hex;       // Цвет текста в HEX без '#', например "FF0000"
+    ThemeColor theme_color = ThemeColor::None; // Цвет из темы Office
+    std::string theme_shade;     // Тень темы в HEX (например "BF")
+    std::string theme_tint;      // Осветление темы в HEX (например "80")
     std::string font_family;     // Имя шрифта, например "Times New Roman" или "Calibri"
     std::string highlight_color; // Цвет маркера Word: "yellow", "green", "cyan", "magenta"
+    std::string background_hex;  // Фоновая заливка символов текста в HEX (shading)
 };
 
 // Описание встроенного в документ изображения
@@ -145,6 +229,13 @@ public:
     [[nodiscard]] std::string_view highlight() const noexcept;
     void set_highlight(std::string_view highlight_name);
 
+    // Цвет темы и фоновая заливка фрагмента текста
+    [[nodiscard]] ThemeColor theme_color() const noexcept;
+    void set_theme_color(ThemeColor color, std::string_view shade = "", std::string_view tint = "");
+
+    [[nodiscard]] std::string_view background() const noexcept;
+    void set_background(std::string_view hex_rgb);
+
     void add_break();
     void add_tab();
 
@@ -207,6 +298,22 @@ public:
 
     // Отступы до и после абзаца (в пунктах) и множитель межстрочного интервала (например, 1.15 или 1.5)
     void set_spacing(double before_pt, double after_pt, double line_multiplier = 1.15);
+
+    // Управление межстрочным интервалом (кратный, точный в пунктах, или минимум)
+    void set_line_spacing(double value, LineSpacingRule rule = LineSpacingRule::Multiple);
+
+    // Фоновая заливка (shading) всего абзаца
+    void set_shading(std::string_view hex_color, ThemeColor theme_color = ThemeColor::None);
+
+    // Управление границами абзаца (верхняя, нижняя, левая, правая, междустрочная)
+    void set_border(BorderPosition pos, const Border& border);
+    void clear_borders();
+
+    // Разрыв страницы внутри абзаца
+    void add_page_break();
+
+    // Гиперссылки внутри абзаца
+    [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
     // Отступы слева, справа и красной строки (в пунктах)
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
@@ -274,8 +381,15 @@ class Document {
         std::string xml_content;
     };
 
+    struct EmbeddedHyperlink {
+        std::string rel_id;
+        std::string url;
+    };
+
     std::vector<EmbeddedMedia> m_media;
     std::vector<EmbeddedChart> m_charts;
+    std::vector<EmbeddedHyperlink> m_hyperlinks;
+    std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
 
     void ensure_namespaces();
@@ -290,6 +404,13 @@ public:
     // Полностью очищает содержимое тела документа (оставляя настройки страницы)
     void clear();
 
+    // Разрыв страницы и вставка полностью пустой страницы
+    void add_page_break();
+    void add_empty_page();
+
+    // Генерация встроенной титульной страницы с выбором стиля
+    void add_cover_page(const CoverPageData& data);
+
     // Сохраняет документ в файл (перепаковывает архив)
     bool save(const std::filesystem::path& file_path = {}) const;
 
@@ -301,6 +422,11 @@ public:
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     bool remove_paragraph(const Paragraph& target);
+
+    // Работа с гиперссылками
+    TextRun add_hyperlink(Paragraph target_paragraph, std::string_view text, std::string_view url, const TextStyle& style = {});
+    Paragraph add_hyperlink(std::string_view text, std::string_view url, const TextStyle& style = {}, Alignment align = Alignment::Left);
+    [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
     // Работа с таблицами
     [[nodiscard]] std::vector<Table> tables() const;
