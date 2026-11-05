@@ -32,8 +32,6 @@ jobs:
           # Windows: MSVC 2022
           - name: "Windows (MSVC 2022)"
             os: windows-latest
-            cc: cl
-            cxx: cl
             build_type: Release
 
           # macOS: AppleClang
@@ -47,13 +45,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure CMake
+      # Для Linux и macOS настраиваем CC и CXX напрямую
+      - name: Configure CMake (Linux / macOS)
+        if: runner.os != 'Windows'
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
-        run: >
-          cmake -B build
-          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+      # Для Windows используем нативный генератор Visual Studio 2022
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
 
       - name: Build Library and Tests
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -61,20 +64,33 @@ jobs:
       - name: Run Integration Tests via CTest
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
+      # Проверяем наличие output.docx и в папке build, и в корне (так как CTest запускается внутри build/)
       - name: Verify Generated Document Exists (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
-          test -f output.docx
-          test -s output.docx
-          echo "output.docx успешно создан и не пуст!"
+          if [ -s "build/output.docx" ]; then
+            echo "Файл найден в build/output.docx!"
+          elif [ -s "output.docx" ]; then
+            echo "Файл найден в output.docx!"
+          else
+            echo "Ошибка: output.docx не найден или пуст!"
+            exit 1
+          fi
 
       - name: Verify Generated Document Exists (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if ((Test-Path output.docx) -and ((Get-Item output.docx).Length -gt 0)) {
-            Write-Host "output.docx успешно создан и не пуст!"
-          } else {
-            Write-Error "output.docx не найден или пуст!"
+          $found = $false
+          $paths = @("build/output.docx", "output.docx", "build/Release/output.docx", "build/Debug/output.docx")
+          foreach ($p in $paths) {
+            if ((Test-Path $p) -and ((Get-Item $p).Length -gt 0)) {
+              Write-Host "Файл найден: $p"
+              $found = $true
+              break
+            }
+          }
+          if (-not $found) {
+            Write-Error "output.docx не найден ни по одному из стандартных путей сборки!"
             exit 1
           }
