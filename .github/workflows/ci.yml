@@ -1,97 +1,93 @@
-name: DocxLite CI
+Чтобы это решить раз и навсегда, я сейчас пересоздам файл именно как чистый YAML-файл (ci.yml).После этого у тебя появится чистый файл, где отступы не сдвинутся ни на миллиметр.name: DocxLite CI
 
 on:
-push:
-branches: \[ main, master \]
-pull_request:
-branches: \[ main, master \]
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
 
 jobs:
-build-and-test:
-name: \${{ matrix.name }}
-runs-on: \${{ matrix.os }}
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: GCC
+          - name: "Linux (Ubuntu / GCC)"
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Release
 
-```
-strategy:
-  fail-fast: false
-  matrix:
-    include:
-      # Linux: GCC
-      - name: "Linux (Ubuntu / GCC)"
-        os: ubuntu-latest
-        cc: gcc
-        cxx: g++
-        build_type: Release
+          # Linux: Clang
+          - name: "Linux (Ubuntu / Clang)"
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
 
-      # Linux: Clang
-      - name: "Linux (Ubuntu / Clang)"
-        os: ubuntu-latest
-        cc: clang
-        cxx: clang++
-        build_type: Release
+          # Windows: MSVC (Ninja / cl.exe)
+          - name: "Windows (MSVC)"
+            os: windows-latest
+            build_type: Release
 
-      # Windows: MSVC (Ninja / cl.exe)
-      - name: "Windows (MSVC)"
-        os: windows-latest
-        build_type: Release
+          # macOS: AppleClang
+          - name: "macOS (AppleClang)"
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
 
-      # macOS: AppleClang
-      - name: "macOS (AppleClang)"
-        os: macos-latest
-        cc: clang
-        cxx: clang++
-        build_type: Release
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+      # Инициализируем среду MSVC для Windows
+      - name: Setup MSVC Developer Command Prompt
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
-  # Инициализируем среду MSVC для Windows
-  - name: Setup MSVC Developer Command Prompt
-    if: runner.os == 'Windows'
-    uses: ilammy/msvc-dev-cmd@v1
+      # Конфигурация для Linux и macOS
+      - name: Configure CMake (Linux / macOS)
+        if: runner.os != 'Windows'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 
-  # Конфигурация для Linux и macOS
-  - name: Configure CMake (Linux / macOS)
-    if: runner.os != 'Windows'
-    env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
-    run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+      # Конфигурация для Windows (Ninja + cl.exe)
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 
-  # Конфигурация для Windows (Ninja + cl.exe гарантирует мгновенную сборку без поиска экземпляра VS)
-  - name: Configure CMake (Windows)
-    if: runner.os == 'Windows'
-    run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+      - name: Build Library and Tests
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
 
-  - name: Build Library and Tests
-    run: cmake --build build --config ${{ matrix.build_type }} --parallel
+      - name: Run Integration Tests via CTest
+        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
-  - name: Run Integration Tests via CTest
-    run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
+      # Проверяем, что бинарник действительно сгенерировал непустой output.docx
+      - name: Verify Generated Document Exists (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          if [ -s "build/output.docx" ] || [ -s "output.docx" ]; then
+            echo "Документ output.docx успешно создан и валиден!"
+          else
+            echo "Ошибка: output.docx не найден или пуст!"
+            exit 1
+          fi
 
-  # Проверяем, что бинарник действительно сгенерировал непустой output.docx
-  - name: Verify Generated Document Exists (Linux / macOS)
-    if: runner.os != 'Windows'
-    run: |
-      if [ -s "build/output.docx" ] || [ -s "output.docx" ]; then
-        echo "Документ output.docx успешно создан и валиден!"
-      else
-        echo "Ошибка: output.docx не найден или пуст!"
-        exit 1
-      fi
-
-  - name: Verify Generated Document Exists (Windows)
-    if: runner.os == 'Windows'
-    shell: pwsh
-    run: |
-      $paths = @("build/output.docx", "output.docx", "build/Release/output.docx")
-      $found =$paths | Where-Object { (Test-Path $_) -and ((Get-Item$_).Length -gt 0) }
-      if ($found) {
-        Write-Host "Документ найден: $found"
-      } else {
-        Write-Error "output.docx не найден или пуст!"
-        exit 1
-      }
-
-```
+      - name: Verify Generated Document Exists (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @("build/output.docx", "output.docx", "build/Release/output.docx")
+          $found =$paths | Where-Object { (Test-Path $_) -and ((Get-Item$_).Length -gt 0) }
+          if ($found) {
+            Write-Host "Документ найден: $found"
+          } else {
+            Write-Error "output.docx не найден или пуст!"
+            exit 1
+          }
