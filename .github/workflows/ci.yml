@@ -15,14 +15,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux: GCC
+          # Linux: GCC (стартует мгновенно)
           - name: "Linux (Ubuntu / GCC)"
             os: ubuntu-latest
             cc: gcc
             cxx: g++
             build_type: Release
 
-          # Linux: Clang
+          # Linux: Clang (аналог AppleClang по стандарту C++20)
           - name: "Linux (Ubuntu / Clang)"
             os: ubuntu-latest
             cc: clang
@@ -34,12 +34,13 @@ jobs:
             os: windows-latest
             build_type: Release
 
-          # macOS: AppleClang
-          - name: "macOS (AppleClang)"
-            os: macos-latest
-            cc: clang
-            cxx: clang++
-            build_type: Release
+          # macOS временно отключен из-за долгих очередей ожидания раннеров GitHub (5-15 мин).
+          # Раскомментируйте перед финальным релизом:
+          # - name: "macOS (AppleClang)"
+          #   os: macos-14
+          #   cc: clang
+          #   cxx: clang++
+          #   build_type: Release
 
     steps:
       - name: Checkout repository
@@ -69,7 +70,7 @@ jobs:
       - name: Run Integration Tests via CTest
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
-      # Проверяем, что бинарник действительно сгенерировал непустой output.docx
+      # Проверяем создание непустого output.docx
       - name: Verify Generated Document Exists (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
