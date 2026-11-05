@@ -9,6 +9,8 @@
 #include <sstream>
 #include <system_error>
 #include <iterator>
+#include <unordered_set>
+#include <atomic>
 
 namespace docxlite {
 
@@ -21,9 +23,32 @@ constexpr double twip_to_pt(long long twip) noexcept { return static_cast<double
 constexpr long long px_to_emu(double px) noexcept { return static_cast<long long>(std::round(px * 9525.0)); }
 constexpr long long pt_to_emu(double pt) noexcept { return static_cast<long long>(std::round(pt * 12700.0)); }
 
+// Потокобезопасный генератор уникальных ID для DrawingML объектов (wp:docPr)
+std::size_t generate_unique_drawing_id() noexcept {
+    static std::atomic<std::size_t> s_id{300};
+    return ++s_id;
+}
+
 std::string_view clean_hex(std::string_view hex) noexcept {
     if (!hex.empty() && hex.front() == '#') hex.remove_prefix(1);
     return hex;
+}
+
+// Экранирование спецсимволов XML для безопасной генерации строковых шаблонов (ChartXML и др.)
+std::string escape_xml(std::string_view s) {
+    std::string res;
+    res.reserve(s.size() + 8);
+    for (char c : s) {
+        switch (c) {
+            case '&':  res.append("&amp;"); break;
+            case '<':  res.append("&lt;"); break;
+            case '>':  res.append("&gt;"); break;
+            case '"':  res.append("&quot;"); break;
+            case '\'': res.append("&apos;"); break;
+            default:   res.push_back(c); break;
+        }
+    }
+    return res;
 }
 
 std::string_view symbol_to_utf8(Symbol sym) noexcept {
@@ -40,9 +65,9 @@ std::string_view symbol_to_utf8(Symbol sym) noexcept {
         case Symbol::LessOrEqual:       return "≤";
         case Symbol::GreaterOrEqual:    return "≥";
         case Symbol::ArrowRight:        return "→";
-        case Symbol::ArrowLeft:         return "←";
+        case Symbol::ArrowLeft:          return "←";
         case Symbol::ArrowUpDown:       return "↕";
-        case Symbol::Checkmark:         return "✓";
+        case Symbol::Checkmark:          return "✓";
         case Symbol::BallotBoxCheck:    return "☑";
         case Symbol::BallotBoxCross:    return "☒";
         case Symbol::Copyright:         return "©";
@@ -139,16 +164,20 @@ pugi::xml_node ensure_rPr(pugi::xml_node r) {
 void sort_pPr(pugi::xml_node pPr) {
     if (!pPr) return;
     auto tag_rank = [](const char* name) -> int {
-        if (std::strcmp(name, "w:pStyle") == 0)     return 10;
-        if (std::strcmp(name, "w:numPr") == 0)      return 20;
-        if (std::strcmp(name, "w:pBdr") == 0)       return 30;
-        if (std::strcmp(name, "w:shd") == 0)        return 40;
-        if (std::strcmp(name, "w:spacing") == 0)    return 50;
-        if (std::strcmp(name, "w:ind") == 0)        return 60;
-        if (std::strcmp(name, "w:jc") == 0)         return 70;
-        if (std::strcmp(name, "w:outlineLvl") == 0) return 80;
-        if (std::strcmp(name, "w:rPr") == 0)        return 90;
-        if (std::strcmp(name, "w:sectPr") == 0)     return 100;
+        if (std::strcmp(name, "w:pStyle") == 0)          return 10;
+        if (std::strcmp(name, "w:keepNext") == 0)        return 12;
+        if (std::strcmp(name, "w:keepLines") == 0)       return 14;
+        if (std::strcmp(name, "w:pageBreakBefore") == 0) return 16;
+        if (std::strcmp(name, "w:widowControl") == 0)    return 18;
+        if (std::strcmp(name, "w:numPr") == 0)           return 20;
+        if (std::strcmp(name, "w:pBdr") == 0)            return 30;
+        if (std::strcmp(name, "w:shd") == 0)             return 40;
+        if (std::strcmp(name, "w:spacing") == 0)         return 50;
+        if (std::strcmp(name, "w:ind") == 0)             return 60;
+        if (std::strcmp(name, "w:jc") == 0)              return 70;
+        if (std::strcmp(name, "w:outlineLvl") == 0)      return 80;
+        if (std::strcmp(name, "w:rPr") == 0)             return 90;
+        if (std::strcmp(name, "w:sectPr") == 0)          return 100;
         return 999;
     };
     std::vector<pugi::xml_node> children;
@@ -161,6 +190,25 @@ void sort_pPr(pugi::xml_node pPr) {
     for (pugi::xml_node c : children) {
         pPr.append_move(c);
     }
+}
+
+void sort_pBdr(pugi::xml_node pbdr) {
+    if (!pbdr) return;
+    auto rank = [](const char* name) -> int {
+        if (std::strcmp(name, "w:top") == 0)     return 1;
+        if (std::strcmp(name, "w:left") == 0)    return 2;
+        if (std::strcmp(name, "w:bottom") == 0)  return 3;
+        if (std::strcmp(name, "w:right") == 0)   return 4;
+        if (std::strcmp(name, "w:between") == 0) return 5;
+        if (std::strcmp(name, "w:bar") == 0)     return 6;
+        return 10;
+    };
+    std::vector<pugi::xml_node> list;
+    for (pugi::xml_node c = pbdr.first_child(); c; c = c.next_sibling()) list.push_back(c);
+    std::stable_sort(list.begin(), list.end(), [&](pugi::xml_node a, pugi::xml_node b) {
+        return rank(a.name()) < rank(b.name());
+    });
+    for (pugi::xml_node c : list) pbdr.append_move(c);
 }
 
 bool check_openxml_toggle(pugi::xml_node node) noexcept {
@@ -277,6 +325,13 @@ struct StringXmlWriter : pugi::xml_writer {
     }
 };
 
+std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes = 4096) {
+    StringXmlWriter writer;
+    writer.xml.reserve(reserve_bytes);
+    doc.save(writer, "  ", pugi::format_default);
+    return std::move(writer.xml);
+}
+
 void collect_math_text(pugi::xml_node node, std::string& out) {
     if (std::strcmp(node.name(), "m:t") == 0) {
         out += node.child_value();
@@ -290,26 +345,26 @@ void collect_math_text(pugi::xml_node node, std::string& out) {
 void sort_sect_pr(pugi::xml_node sect) {
     if (!sect) return;
     auto tag_rank = [](const char* name) -> int {
-        if (std::strcmp(name, "w:headerReference") == 0) return 10;
-        if (std::strcmp(name, "w:footerReference") == 0) return 20;
-        if (std::strcmp(name, "w:footnotePr") == 0)      return 30;
-        if (std::strcmp(name, "w:endnotePr") == 0)       return 40;
-        if (std::strcmp(name, "w:type") == 0)            return 50;
-        if (std::strcmp(name, "w:pgSz") == 0)            return 60;
-        if (std::strcmp(name, "w:pgMar") == 0)           return 70;
-        if (std::strcmp(name, "w:paperSrc") == 0)        return 80;
-        if (std::strcmp(name, "w:pgBorders") == 0)       return 90;
-        if (std::strcmp(name, "w:lnNumType") == 0)       return 100;
-        if (std::strcmp(name, "w:pgNumType") == 0)       return 110;
-        if (std::strcmp(name, "w:cols") == 0)            return 120;
-        if (std::strcmp(name, "w:formProt") == 0)        return 130;
-        if (std::strcmp(name, "w:vAlign") == 0)          return 140;
-        if (std::strcmp(name, "w:noEndnote") == 0)       return 150;
-        if (std::strcmp(name, "w:titlePg") == 0)         return 160;
-        if (std::strcmp(name, "w:textDirection") == 0)   return 170;
-        if (std::strcmp(name, "w:bidi") == 0)            return 180;
-        if (std::strcmp(name, "w:rtlGutter") == 0)       return 190;
-        if (std::strcmp(name, "w:docGrid") == 0)         return 200;
+        if (std::strcmp(name, "w:headerReference") == 0)   return 10;
+        if (std::strcmp(name, "w:footerReference") == 0)   return 20;
+        if (std::strcmp(name, "w:footnotePr") == 0)        return 30;
+        if (std::strcmp(name, "w:endnotePr") == 0)         return 40;
+        if (std::strcmp(name, "w:type") == 0)              return 50;
+        if (std::strcmp(name, "w:pgSz") == 0)              return 60;
+        if (std::strcmp(name, "w:pgMar") == 0)             return 70;
+        if (std::strcmp(name, "w:paperSrc") == 0)          return 80;
+        if (std::strcmp(name, "w:pgBorders") == 0)         return 90;
+        if (std::strcmp(name, "w:lnNumType") == 0)         return 100;
+        if (std::strcmp(name, "w:pgNumType") == 0)         return 110;
+        if (std::strcmp(name, "w:cols") == 0)              return 120;
+        if (std::strcmp(name, "w:formProt") == 0)          return 130;
+        if (std::strcmp(name, "w:vAlign") == 0)            return 140;
+        if (std::strcmp(name, "w:noEndnote") == 0)         return 150;
+        if (std::strcmp(name, "w:titlePg") == 0)           return 160;
+        if (std::strcmp(name, "w:textDirection") == 0)     return 170;
+        if (std::strcmp(name, "w:bidi") == 0)              return 180;
+        if (std::strcmp(name, "w:rtlGutter") == 0)         return 190;
+        if (std::strcmp(name, "w:docGrid") == 0)           return 200;
         return 999;
     };
     std::vector<pugi::xml_node> children;
@@ -337,6 +392,20 @@ void sort_pg_borders(pugi::xml_node borders) {
     for (pugi::xml_node c : list) borders.append_move(c);
 }
 
+bool uses_list_numbering(const pugi::xml_document& doc) {
+    return static_cast<bool>(doc.select_node(".//w:numPr"));
+}
+
+const char* section_break_to_string(SectionBreakType type) noexcept {
+    switch (type) {
+        case SectionBreakType::NextPage:   return "nextPage";
+        case SectionBreakType::Continuous: return "continuous";
+        case SectionBreakType::EvenPage:   return "evenPage";
+        case SectionBreakType::OddPage:    return "oddPage";
+    }
+    return "nextPage";
+}
+
 } // anonymous namespace
 
 // ============================================================================
@@ -352,13 +421,17 @@ void TextRun::set_text(std::string_view new_text) {
     while (pugi::xml_node n = m_node.child("w:t")) m_node.remove_child(n);
     while (pugi::xml_node n = m_node.child("w:br")) m_node.remove_child(n);
 
+    if (new_text.empty()) return;
+
     size_t start = 0;
-    while (start < new_text.size()) {
+    while (start <= new_text.size()) {
         size_t pos = new_text.find('\n', start);
         std::string_view part = (pos == std::string_view::npos) ? new_text.substr(start) : new_text.substr(start, pos - start);
         pugi::xml_node t = m_node.append_child("w:t");
-        t.text().set(std::string(part).c_str());
-        if (!part.empty() && (part.front() == ' ' || part.back() == ' ')) ensure_attr(t, "xml:space") = "preserve";
+        t.text().set(part.data(), part.size());
+        if (!part.empty() && (part.front() == ' ' || part.back() == ' ')) {
+            ensure_attr(t, "xml:space") = "preserve";
+        }
         if (pos != std::string_view::npos) {
             m_node.append_child("w:br");
             start = pos + 1;
@@ -469,7 +542,7 @@ std::string_view TextRun::color() const noexcept {
 void TextRun::set_color(std::string_view hex_rgb) {
     hex_rgb = clean_hex(hex_rgb);
     pugi::xml_node rPr = ensure_rPr(m_node);
-    ensure_attr(ensure_child(rPr, "w:color"), "w:val") = std::string(hex_rgb).c_str();
+    ensure_attr(ensure_child(rPr, "w:color"), "w:val").set_value(hex_rgb.data(), hex_rgb.size());
 }
 
 std::string_view TextRun::font_family() const noexcept {
@@ -480,10 +553,9 @@ std::string_view TextRun::font_family() const noexcept {
 void TextRun::set_font_family(std::string_view font_name) {
     pugi::xml_node rPr = ensure_rPr(m_node);
     pugi::xml_node f = ensure_child(rPr, "w:rFonts");
-    std::string fn(font_name);
-    ensure_attr(f, "w:ascii") = fn.c_str();
-    ensure_attr(f, "w:hAnsi") = fn.c_str();
-    ensure_attr(f, "w:cs") = fn.c_str();
+    ensure_attr(f, "w:ascii").set_value(font_name.data(), font_name.size());
+    ensure_attr(f, "w:hAnsi").set_value(font_name.data(), font_name.size());
+    ensure_attr(f, "w:cs").set_value(font_name.data(), font_name.size());
 }
 
 std::string_view TextRun::highlight() const noexcept {
@@ -494,7 +566,7 @@ std::string_view TextRun::highlight() const noexcept {
 void TextRun::set_highlight(std::string_view highlight_name) {
     pugi::xml_node rPr = ensure_rPr(m_node);
     if (highlight_name.empty() || highlight_name == "none") rPr.remove_child("w:highlight");
-    else ensure_attr(ensure_child(rPr, "w:highlight"), "w:val") = std::string(highlight_name).c_str();
+    else ensure_attr(ensure_child(rPr, "w:highlight"), "w:val").set_value(highlight_name.data(), highlight_name.size());
 }
 
 ThemeColor TextRun::theme_color() const noexcept {
@@ -507,8 +579,14 @@ void TextRun::set_theme_color(ThemeColor color, std::string_view shade, std::str
     pugi::xml_node col = ensure_child(rPr, "w:color");
     ensure_attr(col, "w:val") = "auto";
     ensure_attr(col, "w:themeColor") = theme_color_to_string(color);
-    if (!shade.empty()) ensure_attr(col, "w:themeShade") = std::string(clean_hex(shade)).c_str();
-    if (!tint.empty())  ensure_attr(col, "w:themeTint") = std::string(clean_hex(tint)).c_str();
+    if (!shade.empty()) {
+        auto s = clean_hex(shade);
+        ensure_attr(col, "w:themeShade").set_value(s.data(), s.size());
+    }
+    if (!tint.empty()) {
+        auto t = clean_hex(tint);
+        ensure_attr(col, "w:themeTint").set_value(t.data(), t.size());
+    }
 }
 
 std::string_view TextRun::background() const noexcept {
@@ -521,7 +599,8 @@ void TextRun::set_background(std::string_view hex_rgb) {
     pugi::xml_node shd = ensure_child(rPr, "w:shd");
     ensure_attr(shd, "w:val") = "clear";
     ensure_attr(shd, "w:color") = "auto";
-    ensure_attr(shd, "w:fill") = std::string(clean_hex(hex_rgb)).c_str();
+    auto clean = clean_hex(hex_rgb);
+    ensure_attr(shd, "w:fill").set_value(clean.data(), clean.size());
 }
 
 void TextRun::add_break() { m_node.append_child("w:br"); }
@@ -539,8 +618,9 @@ std::string TextRun::symbol_char() const noexcept {
 void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) {
     while (pugi::xml_node t = m_node.child("w:t")) m_node.remove_child(t);
     pugi::xml_node s = ensure_child(m_node, "w:sym");
-    ensure_attr(s, "w:font") = std::string(font_name).c_str();
-    ensure_attr(s, "w:char") = std::string(clean_hex(char_hex)).c_str();
+    ensure_attr(s, "w:font").set_value(font_name.data(), font_name.size());
+    auto ch = clean_hex(char_hex);
+    ensure_attr(s, "w:char").set_value(ch.data(), ch.size());
 }
 
 bool TextRun::has_image() const noexcept { return static_cast<bool>(m_node.select_node(".//a:blip")); }
@@ -631,70 +711,74 @@ Table TextBox::add_table(size_t rows, size_t cols) {
 
 Equation& Equation::add_text(std::string_view text) {
     pugi::xml_node r = m_node.append_child("m:r");
-    r.append_child("m:t").text().set(std::string(text).c_str());
+    r.append_child("m:t").text().set(text.data(), text.size());
     return *this;
 }
 
 Equation& Equation::add_fraction(std::string_view num, std::string_view den) {
     pugi::xml_node f = m_node.append_child("m:f");
-    f.append_child("m:num").append_child("m:r").append_child("m:t").text().set(std::string(num).c_str());
-    f.append_child("m:den").append_child("m:r").append_child("m:t").text().set(std::string(den).c_str());
+    f.append_child("m:num").append_child("m:r").append_child("m:t").text().set(num.data(), num.size());
+    f.append_child("m:den").append_child("m:r").append_child("m:t").text().set(den.data(), den.size());
     return *this;
 }
 
 Equation& Equation::add_radical(std::string_view base, std::string_view degree) {
     pugi::xml_node rad = m_node.append_child("m:rad");
+    pugi::xml_node radPr = rad.append_child("m:radPr");
     pugi::xml_node deg_node = rad.append_child("m:deg");
     pugi::xml_node e_node = rad.append_child("m:e");
-    if (!degree.empty()) deg_node.append_child("m:r").append_child("m:t").text().set(std::string(degree).c_str());
-    else ensure_attr(ensure_child(rad, "m:radPr").append_child("m:degHide"), "m:val") = "1";
-    e_node.append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
+    if (!degree.empty()) {
+        deg_node.append_child("m:r").append_child("m:t").text().set(degree.data(), degree.size());
+    } else {
+        ensure_attr(radPr.append_child("m:degHide"), "m:val") = "1";
+    }
+    e_node.append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
     return *this;
 }
 
 Equation& Equation::add_superscript(std::string_view base, std::string_view exponent) {
     pugi::xml_node sSup = m_node.append_child("m:sSup");
-    sSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
-    sSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(exponent).c_str());
+    sSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
+    sSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(exponent.data(), exponent.size());
     return *this;
 }
 
 Equation& Equation::add_subscript(std::string_view base, std::string_view subscript) {
     pugi::xml_node sSub = m_node.append_child("m:sSub");
-    sSub.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
-    sSub.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(subscript).c_str());
+    sSub.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
+    sSub.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(subscript.data(), subscript.size());
     return *this;
 }
 
 Equation& Equation::add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent) {
     pugi::xml_node sSubSup = m_node.append_child("m:sSubSup");
-    sSubSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(base).c_str());
-    sSubSup.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(subscript).c_str());
-    sSubSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(exponent).c_str());
+    sSubSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
+    sSubSup.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(subscript.data(), subscript.size());
+    sSubSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(exponent.data(), exponent.size());
     return *this;
 }
 
 Equation& Equation::add_parentheses(std::string_view expression) {
     pugi::xml_node d = m_node.append_child("m:d");
-    d.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(expression).c_str());
+    d.append_child("m:e").append_child("m:r").append_child("m:t").text().set(expression.data(), expression.size());
     return *this;
 }
 
 Equation& Equation::add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand) {
     pugi::xml_node nary = m_node.append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∫";
-    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(lower_limit).c_str());
-    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(upper_limit).c_str());
-    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(integrand).c_str());
+    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(lower_limit.data(), lower_limit.size());
+    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(upper_limit.data(), upper_limit.size());
+    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(integrand.data(), integrand.size());
     return *this;
 }
 
 Equation& Equation::add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term) {
     pugi::xml_node nary = m_node.append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∑";
-    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(std::string(lower_limit).c_str());
-    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(std::string(upper_limit).c_str());
-    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(std::string(term).c_str());
+    nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(lower_limit.data(), lower_limit.size());
+    nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(upper_limit.data(), upper_limit.size());
+    nary.append_child("m:e").append_child("m:r").append_child("m:t").text().set(term.data(), term.size());
     return *this;
 }
 
@@ -704,8 +788,8 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
     for (size_t r = 0; r < rows; ++r) {
         pugi::xml_node mr = m.append_child("m:mr");
         for (size_t c = 0; c < cols; ++c) {
-            std::string val = (idx < cells.size()) ? cells[idx++] : "";
-            mr.append_child("m:e").append_child("m:r").append_child("m:t").text().set(val.c_str());
+            std::string_view val = (idx < cells.size()) ? std::string_view(cells[idx++]) : std::string_view{};
+            mr.append_child("m:e").append_child("m:r").append_child("m:t").text().set(val.data(), val.size());
         }
     }
     return *this;
@@ -805,8 +889,9 @@ void Paragraph::set_heading_level(int level) {
         pPr.remove_child("w:pStyle");
         pPr.remove_child("w:outlineLvl");
     } else {
-        ensure_attr(ensure_child(pPr, "w:pStyle"), "w:val") = ("Heading" + std::to_string(level)).c_str();
-        ensure_attr(ensure_child(pPr, "w:outlineLvl"), "w:val").set_value(level - 1);
+        int clamped = std::clamp(level, 1, 6);
+        ensure_attr(ensure_child(pPr, "w:pStyle"), "w:val") = ("Heading" + std::to_string(clamped)).c_str();
+        ensure_attr(ensure_child(pPr, "w:outlineLvl"), "w:val").set_value(clamped - 1);
     }
     sort_pPr(pPr);
 }
@@ -845,7 +930,7 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     ensure_attr(extent, "cy").set_value(pt_to_emu(shape.height_pt));
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id") = "200";
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(generate_unique_drawing_id()));
     ensure_attr(docPr, "name") = "Vector Shape";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -874,17 +959,20 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     else if (shape.type == ShapeType::Ellipse) geom = "ellipse";
     else if (shape.type == ShapeType::Line) geom = "line";
     ensure_attr(prstGeom, "prst") = geom;
+    prstGeom.append_child("a:avLst");
 
+    auto fill_hex = clean_hex(shape.fill_color_hex);
     pugi::xml_node solidFill = spPr.append_child("a:solidFill");
-    ensure_attr(solidFill.append_child("a:srgbClr"), "val") = std::string(clean_hex(shape.fill_color_hex)).c_str();
+    ensure_attr(solidFill.append_child("a:srgbClr"), "val").set_value(fill_hex.data(), fill_hex.size());
 
+    auto stroke_hex = clean_hex(shape.stroke_color_hex);
     pugi::xml_node ln = spPr.append_child("a:ln");
     ensure_attr(ln, "w").set_value(pt_to_emu(shape.stroke_weight_pt));
-    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val") = std::string(clean_hex(shape.stroke_color_hex)).c_str();
+    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val").set_value(stroke_hex.data(), stroke_hex.size());
 
     if (!shape.text.empty()) {
         pugi::xml_node txbx = wsp.append_child("wps:txbx");
-        txbx.append_child("w:txbxContent").append_child("w:p").append_child("w:r").append_child("w:t").text().set(shape.text.c_str());
+        txbx.append_child("w:txbxContent").append_child("w:p").append_child("w:r").append_child("w:t").text().set(shape.text.data(), shape.text.size());
     }
 
     pugi::xml_node bodyPr = wsp.append_child("wps:bodyPr");
@@ -912,7 +1000,7 @@ TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
     ensure_attr(extent, "cy").set_value(pt_to_emu(opt.height_pt));
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id") = "105";
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(generate_unique_drawing_id()));
     ensure_attr(docPr, "name") = "Text Box";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -938,22 +1026,26 @@ TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
 
     pugi::xml_node prstGeom = spPr.append_child("a:prstGeom");
     ensure_attr(prstGeom, "prst") = opt.rounded_corners ? "roundRect" : "rect";
+    prstGeom.append_child("a:avLst");
 
+    auto fill_hex = clean_hex(opt.fill_color_hex);
     pugi::xml_node solidFill = spPr.append_child("a:solidFill");
-    ensure_attr(solidFill.append_child("a:srgbClr"), "val") = std::string(clean_hex(opt.fill_color_hex)).c_str();
+    ensure_attr(solidFill.append_child("a:srgbClr"), "val").set_value(fill_hex.data(), fill_hex.size());
 
+    auto border_hex = clean_hex(opt.border_color_hex);
     pugi::xml_node ln = spPr.append_child("a:ln");
     ensure_attr(ln, "w").set_value(pt_to_emu(opt.border_size_pt));
-    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val") = std::string(clean_hex(opt.border_color_hex)).c_str();
+    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val").set_value(border_hex.data(), border_hex.size());
 
     pugi::xml_node content = wsp.append_child("wps:txbx").append_child("w:txbxContent");
 
+    long long ins_emu = pt_to_emu(opt.internal_margin_pt);
     pugi::xml_node bodyPr = wsp.append_child("wps:bodyPr");
     bodyPr.append_attribute("wrap") = "square";
-    bodyPr.append_attribute("lIns") = "91440";
-    bodyPr.append_attribute("tIns") = "45720";
-    bodyPr.append_attribute("rIns") = "91440";
-    bodyPr.append_attribute("bIns") = "45720";
+    bodyPr.append_attribute("lIns").set_value(ins_emu);
+    bodyPr.append_attribute("tIns").set_value(ins_emu / 2);
+    bodyPr.append_attribute("rIns").set_value(ins_emu);
+    bodyPr.append_attribute("bIns").set_value(ins_emu / 2);
     bodyPr.append_attribute("anchor") = "t";
 
     return TextBox(wsp, content);
@@ -1041,7 +1133,8 @@ void Paragraph::set_shading(std::string_view hex_color, ThemeColor theme_color) 
     pugi::xml_node shd = ensure_child(pPr, "w:shd");
     ensure_attr(shd, "w:val") = "clear";
     ensure_attr(shd, "w:color") = "auto";
-    ensure_attr(shd, "w:fill") = std::string(clean_hex(hex_color)).c_str();
+    auto clean = clean_hex(hex_color);
+    ensure_attr(shd, "w:fill").set_value(clean.data(), clean.size());
     if (theme_color != ThemeColor::None) ensure_attr(shd, "w:themeFill") = theme_color_to_string(theme_color);
     sort_pPr(pPr);
 }
@@ -1060,8 +1153,11 @@ void Paragraph::set_border(BorderPosition pos, const Border& border) {
     pugi::xml_node b = ensure_child(pbdr, tag);
     ensure_attr(b, "w:val") = border_style_to_string(border.style);
     ensure_attr(b, "w:sz").set_value(static_cast<long long>(std::round(border.size_pt * 8.0)));
-    ensure_attr(b, "w:space").set_value(pt_to_twip(border.space_pt));
-    ensure_attr(b, "w:color") = std::string(clean_hex(border.color_hex)).c_str();
+    // По стандарту ECMA-376 в w:pBdr атрибут w:space измеряется в целых пунктах (points), а не в twips!
+    ensure_attr(b, "w:space").set_value(static_cast<long long>(std::round(border.space_pt)));
+    auto clean = clean_hex(border.color_hex);
+    ensure_attr(b, "w:color").set_value(clean.data(), clean.size());
+    sort_pBdr(pbdr);
     sort_pPr(pPr);
 }
 
@@ -1071,8 +1167,60 @@ void Paragraph::clear_borders() {
 }
 
 void Paragraph::add_page_break() {
+    add_break(BreakType::Page);
+}
+
+void Paragraph::add_break(BreakType type) {
     pugi::xml_node r = m_node.append_child("w:r");
-    ensure_attr(r.append_child("w:br"), "w:type") = "page";
+    pugi::xml_node br = r.append_child("w:br");
+    switch (type) {
+        case BreakType::Page:         ensure_attr(br, "w:type") = "page"; break;
+        case BreakType::Column:       ensure_attr(br, "w:type") = "column"; break;
+        case BreakType::TextWrapping: ensure_attr(br, "w:type") = "textWrapping"; break;
+    }
+}
+
+bool Paragraph::has_page_break() const noexcept {
+    if (check_openxml_toggle(m_node.child("w:pPr").child("w:pageBreakBefore"))) return true;
+    for (pugi::xml_node r : m_node.children("w:r")) {
+        for (pugi::xml_node br : r.children("w:br")) {
+            if (std::strcmp(br.attribute("w:type").as_string(), "page") == 0) return true;
+        }
+    }
+    return false;
+}
+
+void Paragraph::set_page_break_before(bool enable) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (enable) ensure_child(pPr, "w:pageBreakBefore");
+    else pPr.remove_child("w:pageBreakBefore");
+    sort_pPr(pPr);
+}
+
+bool Paragraph::page_break_before() const noexcept {
+    return check_openxml_toggle(m_node.child("w:pPr").child("w:pageBreakBefore"));
+}
+
+void Paragraph::set_keep_with_next(bool enable) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (enable) ensure_child(pPr, "w:keepNext");
+    else pPr.remove_child("w:keepNext");
+    sort_pPr(pPr);
+}
+
+bool Paragraph::keep_with_next() const noexcept {
+    return check_openxml_toggle(m_node.child("w:pPr").child("w:keepNext"));
+}
+
+void Paragraph::set_keep_lines_together(bool enable) {
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (enable) ensure_child(pPr, "w:keepLines");
+    else pPr.remove_child("w:keepLines");
+    sort_pPr(pPr);
+}
+
+bool Paragraph::keep_lines_together() const noexcept {
+    return check_openxml_toggle(m_node.child("w:pPr").child("w:keepLines"));
 }
 
 std::vector<HyperlinkInfo> Paragraph::hyperlinks() const {
@@ -1081,7 +1229,7 @@ std::vector<HyperlinkInfo> Paragraph::hyperlinks() const {
         HyperlinkInfo info;
         info.relationship_id = hl.attribute("r:id").as_string();
         for (const pugi::xpath_node& t : hl.select_nodes(".//w:t")) info.text += t.node().child_value();
-        res.push_back(info);
+        res.push_back(std::move(info));
     }
     return res;
 }
@@ -1152,6 +1300,15 @@ std::vector<Paragraph> TableCell::paragraphs() const {
 }
 
 Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style) {
+    // По ECMA-376 пустая ячейка создается с одним пустым <w:p/>.
+    // Если в ячейке ровно один полностью пустой <w:p>, переиспользуем его, чтобы не плодить пустые строки!
+    pugi::xml_node first_p = m_node.child("w:p");
+    if (first_p && !first_p.next_sibling("w:p") && !first_p.first_child()) {
+        Paragraph para(first_p);
+        if (!text.empty()) para.add_run(text, style);
+        return para;
+    }
+
     pugi::xml_node p = m_node.append_child("w:p");
     Paragraph para(p);
     if (!text.empty()) para.add_run(text, style);
@@ -1167,9 +1324,10 @@ std::vector<TableCell> TableRow::cells() const {
 TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     pugi::xml_node tc = m_node.append_child("w:tc");
     ensure_child(tc, "w:tcPr").append_child("w:tcW").append_attribute("w:type") = "auto";
-    TableCell cell(tc);
-    cell.add_paragraph(text, style);
-    return cell;
+    pugi::xml_node p = tc.append_child("w:p");
+    Paragraph para(p);
+    if (!text.empty()) para.add_run(text, style);
+    return TableCell(tc);
 }
 
 std::vector<TableRow> Table::rows() const {
@@ -1185,10 +1343,17 @@ size_t Table::row_count() const noexcept {
 }
 
 TableCell Table::cell(size_t r, size_t c) const {
-    auto rs = rows();
-    if (r < rs.size()) {
-        auto cs = rs[r].cells();
-        if (c < cs.size()) return cs[c];
+    size_t cur_r = 0;
+    for (pugi::xml_node tr : m_node.children("w:tr")) {
+        if (cur_r == r) {
+            size_t cur_c = 0;
+            for (pugi::xml_node tc : tr.children("w:tc")) {
+                if (cur_c == c) return TableCell(tc);
+                ++cur_c;
+            }
+            break;
+        }
+        ++cur_r;
     }
     return TableCell(pugi::xml_node());
 }
@@ -1272,6 +1437,12 @@ void Document::set_error(ErrorCode code, std::string_view msg, std::string_view 
 
 bool Document::open(const std::filesystem::path& file_path) {
     m_source_path = file_path;
+    m_header_footers.clear();
+    m_media.clear();
+    m_charts.clear();
+    m_hyperlinks.clear();
+    m_known_rels.clear();
+
     ZipReaderGuard reader;
     if (!reader.open_file(file_path)) {
         set_error(ErrorCode::FileNotFound, "Не удалось открыть DOCX файл по указанному пути", file_path.string());
@@ -1299,6 +1470,79 @@ bool Document::open(const std::filesystem::path& file_path) {
         return false;
     }
     ensure_namespaces();
+
+    // Читаем связи из word/_rels/document.xml.rels для сохранения ссылок, картинок, колонтитулов и графиков
+    int rels_idx = mz_zip_reader_locate_file(reader.ptr(), "word/_rels/document.xml.rels", nullptr, 0);
+    if (rels_idx >= 0) {
+        size_t rels_sz = 0;
+        MzHeapBuffer rels_buf(mz_zip_reader_extract_to_heap(reader.ptr(), rels_idx, &rels_sz, 0));
+        if (rels_buf) {
+            pugi::xml_document rels_doc;
+            if (rels_doc.load_buffer(rels_buf.get(), rels_sz)) {
+                for (pugi::xml_node rel : rels_doc.child("Relationships").children("Relationship")) {
+                    std::string id = rel.attribute("Id").as_string();
+                    std::string type = rel.attribute("Type").as_string();
+                    std::string target = rel.attribute("Target").as_string();
+                    std::string mode = rel.attribute("TargetMode").as_string();
+
+                    m_known_rels[id] = target;
+
+                    if (mode == "External" && type.ends_with("/hyperlink")) {
+                        m_hyperlinks.push_back({id, target});
+                    } else if (type.ends_with("/header") || type.ends_with("/footer")) {
+                        HeaderFooterEntry hf;
+                        hf.is_header = type.ends_with("/header");
+                        hf.rel_id = id;
+                        hf.filename = target;
+                        hf.archive_path = target.starts_with("word/") ? target : ("word/" + target);
+
+                        // Определяем тип колонтитула по w:sectPr
+                        pugi::xml_node sect = m_body.child("w:sectPr");
+                        if (sect) {
+                            const char* ref_tag = hf.is_header ? "w:headerReference" : "w:footerReference";
+                            for (pugi::xml_node ref : sect.children(ref_tag)) {
+                                if (ref.attribute("r:id").as_string() == id) {
+                                    std::string_view t = ref.attribute("w:type").as_string();
+                                    if (t == "first") hf.type = HeaderFooterType::FirstPage;
+                                    else if (t == "even") hf.type = HeaderFooterType::EvenPages;
+                                    else hf.type = HeaderFooterType::Default;
+                                    break;
+                                }
+                            }
+                        }
+
+                        int hf_idx = mz_zip_reader_locate_file(reader.ptr(), hf.archive_path.c_str(), nullptr, 0);
+                        if (hf_idx >= 0) {
+                            size_t hf_sz = 0;
+                            MzHeapBuffer hf_buf(mz_zip_reader_extract_to_heap(reader.ptr(), hf_idx, &hf_sz, 0));
+                            if (hf_buf) {
+                                hf.xml_doc = std::make_shared<pugi::xml_document>();
+                                if (hf.xml_doc->load_buffer(hf_buf.get(), hf_sz)) {
+                                    m_header_footers.push_back(std::move(hf));
+                                }
+                            }
+                        }
+                    } else if (type.ends_with("/chart")) {
+                        EmbeddedChart ch;
+                        ch.rel_id = id;
+                        ch.target_in_word = target;
+                        ch.archive_path = target.starts_with("word/") ? target : ("word/" + target);
+                        int ch_idx = mz_zip_reader_locate_file(reader.ptr(), ch.archive_path.c_str(), nullptr, 0);
+                        if (ch_idx >= 0) {
+                            size_t ch_sz = 0;
+                            MzHeapBuffer ch_buf(mz_zip_reader_extract_to_heap(reader.ptr(), ch_idx, &ch_sz, 0));
+                            if (ch_buf) {
+                                ch.xml_content.assign(static_cast<const char*>(ch_buf.get()), ch_sz);
+                                m_charts.push_back(std::move(ch));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    set_error(ErrorCode::Success, "");
     return true;
 }
 
@@ -1309,6 +1553,7 @@ void Document::create_empty() {
     m_media.clear();
     m_charts.clear();
     m_hyperlinks.clear();
+    m_known_rels.clear();
 
     pugi::xml_node decl = m_doc.prepend_child(pugi::node_declaration);
     decl.append_attribute("version") = "1.0";
@@ -1333,6 +1578,7 @@ void Document::create_empty() {
     ensure_attr(mar, "w:footer") = "720";
     ensure_attr(mar, "w:gutter") = "0";
     ensure_namespaces();
+    set_error(ErrorCode::Success, "");
 }
 
 void Document::clear() {
@@ -1350,9 +1596,41 @@ void Document::add_page_break() {
     p.add_page_break();
 }
 
+void Document::add_break(BreakType type) {
+    Paragraph p = add_paragraph();
+    p.add_break(type);
+}
+
 void Document::add_empty_page() {
     add_page_break();
     add_paragraph();
+}
+
+void Document::add_section_break(SectionBreakType type) {
+    if (!m_body) return;
+    pugi::xml_node body_sect = ensure_child(m_body, "w:sectPr");
+
+    // В OpenXML параметры предыдущего раздела сохраняются внутри <w:pPr><w:sectPr> последнего абзаца раздела,
+    // а финальный <w:body><w:sectPr> управляет новым (текущим) разделом.
+    Paragraph p = add_paragraph();
+    pugi::xml_node pPr = ensure_pPr(p.raw_node());
+    pugi::xml_node prev_sect = pPr.append_copy(body_sect);
+    sort_sect_pr(prev_sect);
+    sort_pPr(pPr);
+
+    // Задаем тип начала для нового раздела
+    ensure_attr(ensure_child(body_sect, "w:type"), "w:val") = section_break_to_string(type);
+    sort_sect_pr(body_sect);
+}
+
+void Document::add_section_break(PageOrientation new_orientation, SectionBreakType type) {
+    add_section_break(type);
+    set_page_orientation(new_orientation);
+}
+
+void Document::add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type) {
+    add_section_break(type);
+    set_page_size(new_preset, new_orientation);
 }
 
 void Document::add_cover_page(const CoverPageData& data) {
@@ -1431,7 +1709,8 @@ void Document::set_page_color(std::string_view hex_color) {
     if (!root) return;
     pugi::xml_node bg = root.child("w:background");
     if (!bg) bg = root.insert_child_before("w:background", root.child("w:body"));
-    ensure_attr(bg, "w:color") = std::string(clean_hex(hex_color)).c_str();
+    auto clean = clean_hex(hex_color);
+    ensure_attr(bg, "w:color").set_value(clean.data(), clean.size());
 }
 
 std::string Document::page_color() const {
@@ -1468,7 +1747,8 @@ void Document::set_page_border(BorderPosition pos, const Border& border, PageBor
     ensure_attr(b, "w:val") = border_style_to_string(border.style);
     ensure_attr(b, "w:sz").set_value(static_cast<long long>(std::round(border.size_pt * 8.0)));
     ensure_attr(b, "w:space").set_value(static_cast<long long>(std::round(border.space_pt)));
-    ensure_attr(b, "w:color") = std::string(clean_hex(border.color_hex)).c_str();
+    auto clean = clean_hex(border.color_hex);
+    ensure_attr(b, "w:color").set_value(clean.data(), clean.size());
     sort_pg_borders(pbdr);
     sort_sect_pr(sect);
 }
@@ -1628,7 +1908,17 @@ void Document::clear_watermark() {
     for (auto& entry : m_header_footers) {
         if (entry.is_header && entry.xml_doc) {
             for (const pugi::xpath_node& xp : entry.xml_doc->select_nodes(".//w:pict")) {
-                xp.node().parent().remove_child(xp.node());
+                pugi::xml_node pict = xp.node();
+                pugi::xml_node r = pict.parent();
+                pugi::xml_node p = r ? r.parent() : pugi::xml_node();
+                pict.parent().remove_child(pict);
+                // Если прогон и абзац были созданы только под подложку — удаляем пустые узлы
+                if (r && !r.first_child() && p) {
+                    p.remove_child(r);
+                    if (!p.first_child() || (p.first_child() == p.child("w:pPr") && !p.first_child().next_sibling())) {
+                        p.parent().remove_child(p);
+                    }
+                }
             }
         }
     }
@@ -1653,85 +1943,119 @@ void Document::set_watermark(std::string_view text, std::string_view color_hex, 
 
 void Document::set_watermark(const WatermarkOptions& opt) {
     clear_watermark();
-    Header h = header(HeaderFooterType::Default);
-    Paragraph p = h.add_paragraph();
-    p.set_alignment(Alignment::Center);
 
-    pugi::xml_node r = p.add_run().raw_node();
-    pugi::xml_node pict = r.append_child("w:pict");
+    // Подложка должна присутствовать во всех активных типах верхних колонтитулов,
+    // иначе при включенном titlePg или evenAndOddHeaders она пропадет на других страницах
+    auto inject_into_header = [&](Header h) {
+        Paragraph p = h.add_paragraph();
+        p.set_spacing(0.0, 0.0);
 
-    pugi::xml_node shapetype = pict.append_child("v:shapetype");
-    ensure_attr(shapetype, "id") = "_x0000_t136";
-    ensure_attr(shapetype, "coordsize") = "21600,21600";
-    ensure_attr(shapetype, "o:spt") = "136";
-    ensure_attr(shapetype, "adj") = "10800";
-    ensure_attr(shapetype, "path") = "m@7,l@8,m@5,21600l@11,21600e";
+        pugi::xml_node r = p.add_run().raw_node();
+        ensure_child(r, "w:rPr").append_child("w:noProof"); // Отключаем проверку орфографии для фигуры
+        pugi::xml_node pict = r.append_child("w:pict");
 
-    pugi::xml_node formulas = shapetype.append_child("v:formulas");
-    const char* eqns[] = {
-        "sum #0 0 10800", "prod #0 2 1", "sum 21600 0 @1", "sum 0 0 @2", "sum 21600 0 @3",
-        "if @0 @3 0", "if @0 21600 @1", "if @0 0 @2", "if @0 @4 21600", "mid @5 @6",
-        "mid @8 @5", "mid @7 @8", "mid @6 @7", "sum @6 0 @5"
+        // Добавляем шаблон WordArt (_x0000_t136) только если его еще нет в этом колонтитуле
+        if (!h.raw_node().select_node(".//v:shapetype[@id='_x0000_t136']")) {
+            pugi::xml_node shapetype = pict.append_child("v:shapetype");
+            ensure_attr(shapetype, "id") = "_x0000_t136";
+            ensure_attr(shapetype, "coordsize") = "21600,21600";
+            ensure_attr(shapetype, "o:spt") = "136";
+            ensure_attr(shapetype, "adj") = "10800";
+            ensure_attr(shapetype, "path") = "m@7,l@8,m@5,21600l@11,21600e";
+
+            pugi::xml_node formulas = shapetype.append_child("v:formulas");
+            const char* eqns[] = {
+                "sum #0 0 10800", "prod #0 2 1", "sum 21600 0 @1", "sum 0 0 @2", "sum 21600 0 @3",
+                "if @0 @3 0", "if @0 21600 @1", "if @0 0 @2", "if @0 @4 21600", "mid @5 @6",
+                "mid @8 @5", "mid @7 @8", "mid @6 @7", "sum @6 0 @5"
+            };
+            for (const char* eq : eqns) {
+                formulas.append_child("v:f").append_attribute("eqn") = eq;
+            }
+
+            pugi::xml_node path = shapetype.append_child("v:path");
+            path.append_attribute("textpathok") = "t";
+            path.append_attribute("o:connecttype") = "custom";
+            path.append_attribute("o:connectlocs") = "@9,0;@10,10800;@11,21600;@12,10800";
+            path.append_attribute("o:connectangles") = "270,180,90,0";
+
+            // ВАЖНО: БЕЗ fitshape="t", иначе Word непропорционально растягивает буквы по вертикали!
+            pugi::xml_node textpath_el = shapetype.append_child("v:textpath");
+            textpath_el.append_attribute("on") = "t";
+            textpath_el.append_attribute("fitpath") = "t";
+
+            pugi::xml_node handles = shapetype.append_child("v:handles");
+            pugi::xml_node vh = handles.append_child("v:h");
+            vh.append_attribute("position") = "#0,bottomRight";
+            vh.append_attribute("xrange") = "6629,14971";
+
+            pugi::xml_node lock = shapetype.append_child("o:lock");
+            lock.append_attribute("v:ext") = "edit";
+            lock.append_attribute("text") = "t";
+            lock.append_attribute("shapetype") = "t";
+        }
+
+        pugi::xml_node shape = pict.append_child("v:shape");
+        std::string shape_id = "PowerPlusWatermarkObject" + std::to_string(next_docpr_id());
+        ensure_attr(shape, "id") = shape_id.c_str();
+        ensure_attr(shape, "o:spid") = "_x0000_s2049";
+        ensure_attr(shape, "type") = "#_x0000_t136";
+        ensure_attr(shape, "o:allowincell") = "f";
+        ensure_attr(shape, "stroked") = "f";
+
+        // Точное центрирование относительно рабочей области страницы (margin) как в нативном Word
+        std::ostringstream style_ss;
+        style_ss << "position:absolute;margin-left:0;margin-top:0;"
+                 << "width:" << opt.width_pt << "pt;height:" << opt.height_pt << "pt;"
+                 << "z-index:-251657216;"
+                 << "mso-position-horizontal:center;mso-position-horizontal-relative:margin;"
+                 << "mso-position-vertical:center;mso-position-vertical-relative:margin;";
+        if (opt.layout == WatermarkLayout::Diagonal) {
+            style_ss << "rotation:315;";
+        }
+        ensure_attr(shape, "style") = style_ss.str().c_str();
+
+        std::string color = std::string(clean_hex(opt.color_hex));
+        if (!color.empty()) color = "#" + color;
+        else color = "#C0C0C0";
+        ensure_attr(shape, "fillcolor") = color.c_str();
+
+        pugi::xml_node fill = shape.append_child("v:fill");
+        int pct = std::clamp(static_cast<int>(std::round(opt.opacity * 100.0)), 5, 100);
+        std::string opacity_str = std::to_string(pct) + "%";
+        ensure_attr(fill, "opacity") = opacity_str.c_str();
+
+        pugi::xml_node textpath = shape.append_child("v:textpath");
+        double fsize = (opt.font_size_pt > 0.0) ? opt.font_size_pt : 1.0;
+        std::ostringstream tp_style;
+        tp_style << "font-family:\"" << opt.font_family << "\";font-size:" << fsize << "pt";
+        ensure_attr(textpath, "style") = tp_style.str().c_str();
+        ensure_attr(textpath, "string") = opt.text.c_str();
+
+        pugi::xml_node wrap = shape.append_child("w10:wrap");
+        ensure_attr(wrap, "anchorx") = "margin";
+        ensure_attr(wrap, "anchory") = "margin";
     };
-    for (const char* eq : eqns) {
-        pugi::xml_node f = formulas.append_child("v:f");
-        f.append_attribute("eqn") = eq;
+
+    inject_into_header(header(HeaderFooterType::Default));
+    if (different_first_page() || has_header(HeaderFooterType::FirstPage)) {
+        inject_into_header(header(HeaderFooterType::FirstPage));
     }
-
-    pugi::xml_node path = shapetype.append_child("v:path");
-    path.append_attribute("textpathok") = "t";
-    path.append_attribute("o:connecttype") = "custom";
-    path.append_attribute("o:connectlocs") = "@9,0;@10,10800;@11,21600;@12,10800";
-    path.append_attribute("o:connectangles") = "270,180,90,0";
-
-    pugi::xml_node textpath_el = shapetype.append_child("v:textpath");
-    textpath_el.append_attribute("on") = "t";
-    textpath_el.append_attribute("fitshape") = "t";
-
-    pugi::xml_node handles = shapetype.append_child("v:handles");
-    pugi::xml_node vh = handles.append_child("v:h");
-    vh.append_attribute("position") = "#0,bottomRight";
-    vh.append_attribute("xrange") = "6629,14971";
-
-    pugi::xml_node lock = shapetype.append_child("o:lock");
-    lock.append_attribute("v:ext") = "edit";
-    lock.append_attribute("text") = "t";
-    lock.append_attribute("shapetype") = "t";
-
-    pugi::xml_node shape = pict.append_child("v:shape");
-    ensure_attr(shape, "id") = "PowerPlusWatermark16";
-    ensure_attr(shape, "type") = "#_x0000_t136";
-    ensure_attr(shape, "stroked") = "f";
-
-    std::string style_str = "position:absolute;margin-left:0;margin-top:0;width:" +
-                            std::to_string(opt.width_pt) + "pt;height:" +
-                            std::to_string(opt.height_pt) + "pt;z-index:-251657216;";
-
-    if (opt.layout == WatermarkLayout::Diagonal) style_str += "rotation:315;";
-    ensure_attr(shape, "style") = style_str.c_str();
-
-    std::string color = std::string(clean_hex(opt.color_hex));
-    if (!color.empty()) color = "#" + color;
-    ensure_attr(shape, "fillcolor") = color.c_str();
-
-    pugi::xml_node fill = shape.append_child("v:fill");
-    ensure_attr(fill, "opacity") = std::to_string(opt.opacity).c_str();
-    ensure_attr(fill, "color") = color.c_str();
-
-    pugi::xml_node textpath = shape.append_child("v:textpath");
-    ensure_attr(textpath, "style") = ("font-family:\"" + opt.font_family + "\"").c_str();
-    ensure_attr(textpath, "string") = opt.text.c_str();
+    if (different_odd_even_pages() || has_header(HeaderFooterType::EvenPages)) {
+        inject_into_header(header(HeaderFooterType::EvenPages));
+    }
 }
 
 Header Document::header(HeaderFooterType type) {
     for (auto& entry : m_header_footers) {
         if (entry.is_header && entry.type == type) return Header(entry.xml_doc->child("w:hdr"), this);
     }
+    const std::size_t uid = next_docpr_id();
     HeaderFooterEntry entry;
     entry.is_header = true;
     entry.type = type;
-    entry.rel_id = "rIdHdr" + std::to_string(m_header_footers.size() + 1);
-    entry.filename = "header" + std::to_string(m_header_footers.size() + 1) + ".xml";
+    entry.rel_id = "rIdHdr" + std::to_string(uid);
+    entry.filename = "header" + std::to_string(uid) + ".xml";
     entry.archive_path = "word/" + entry.filename;
     entry.xml_doc = std::make_shared<pugi::xml_document>();
 
@@ -1745,6 +2069,7 @@ Header Document::header(HeaderFooterType type) {
     hdr.append_attribute("xmlns:r") = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     hdr.append_attribute("xmlns:v") = "urn:schemas-microsoft-com:vml";
     hdr.append_attribute("xmlns:o") = "urn:schemas-microsoft-com:office:office";
+    hdr.append_attribute("xmlns:w10") = "urn:schemas-microsoft-com:office:word";
 
     m_header_footers.push_back(entry);
 
@@ -1761,11 +2086,12 @@ Footer Document::footer(HeaderFooterType type) {
     for (auto& entry : m_header_footers) {
         if (!entry.is_header && entry.type == type) return Footer(entry.xml_doc->child("w:ftr"), this);
     }
+    const std::size_t uid = next_docpr_id();
     HeaderFooterEntry entry;
     entry.is_header = false;
     entry.type = type;
-    entry.rel_id = "rIdFtr" + std::to_string(m_header_footers.size() + 1);
-    entry.filename = "footer" + std::to_string(m_header_footers.size() + 1) + ".xml";
+    entry.rel_id = "rIdFtr" + std::to_string(uid);
+    entry.filename = "footer" + std::to_string(uid) + ".xml";
     entry.archive_path = "word/" + entry.filename;
     entry.xml_doc = std::make_shared<pugi::xml_document>();
 
@@ -1831,18 +2157,34 @@ bool Document::different_first_page() const noexcept {
 }
 
 void Document::set_different_odd_even_pages(bool different) {
-    pugi::xml_node sect = ensure_child(m_body, "w:sectPr");
-    if (different) ensure_child(sect, "w:evenAndOddHeaders"); else sect.remove_child("w:evenAndOddHeaders");
-    sort_sect_pr(sect);
+    m_different_odd_even = different;
+    // По спецификации ECMA-376 тег <w:evenAndOddHeaders/> обязан находиться в word/settings.xml!
+    if (m_body) {
+        pugi::xml_node sect = m_body.child("w:sectPr");
+        if (sect) sect.remove_child("w:evenAndOddHeaders");
+    }
 }
 
 bool Document::different_odd_even_pages() const noexcept {
-    return m_body && static_cast<bool>(m_body.child("w:sectPr").child("w:evenAndOddHeaders"));
+    return m_different_odd_even;
 }
 
 std::string Document::get_text() const {
     std::string text;
-    for (pugi::xml_node p : m_body.children("w:p")) { text += Paragraph(p).text(); text += "\n"; }
+    if (!m_body) return text;
+    for (pugi::xml_node child : m_body.children()) {
+        std::string_view name = child.name();
+        if (name == "w:p") {
+            text += Paragraph(child).text();
+            text += '\n';
+        } else if (name == "w:tbl") {
+            for (const auto& row : Table(child).rows()) {
+                for (const auto& cell : row.cells()) {
+                    text += cell.text();
+                }
+            }
+        }
+    }
     return text;
 }
 
@@ -1853,8 +2195,8 @@ std::vector<Paragraph> Document::paragraphs() const {
 }
 
 Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style) {
-    pugi::xml_node p = m_body.insert_child_before("w:p", m_body.child("w:sectPr"));
-    if (!p) p = m_body.append_child("w:p");
+    pugi::xml_node sect = m_body.child("w:sectPr");
+    pugi::xml_node p = sect ? m_body.insert_child_before("w:p", sect) : m_body.append_child("w:p");
     Paragraph para(p);
     if (!text.empty()) para.add_run(text, style);
     return para;
@@ -1870,7 +2212,11 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 bool Document::remove_paragraph(const Paragraph& target) { return m_body.remove_child(target.raw_node()); }
 
 TextRun Document::add_hyperlink(Paragraph target_paragraph, std::string_view text, std::string_view url, const TextStyle& style) {
-    EmbeddedHyperlink hl; hl.rel_id = "rIdHl" + std::to_string(m_hyperlinks.size() + 1); hl.url = std::string(url);
+    const std::size_t uid = next_docpr_id();
+    EmbeddedHyperlink hl;
+    hl.rel_id = "rIdHl" + std::to_string(uid);
+    hl.url = std::string(url);
+    m_known_rels[hl.rel_id] = hl.url;
     m_hyperlinks.push_back(hl);
 
     pugi::xml_node hl_node = target_paragraph.raw_node().append_child("w:hyperlink");
@@ -1896,7 +2242,23 @@ Paragraph Document::add_hyperlink(std::string_view text, std::string_view url, c
 
 std::vector<HyperlinkInfo> Document::hyperlinks() const {
     std::vector<HyperlinkInfo> all;
-    for (const auto& p : paragraphs()) { auto hls = p.hyperlinks(); all.insert(all.end(), hls.begin(), hls.end()); }
+    for (const auto& p : paragraphs()) {
+        auto hls = p.hyperlinks();
+        for (auto& info : hls) {
+            for (const auto& emb : m_hyperlinks) {
+                if (emb.rel_id == info.relationship_id) {
+                    info.url = emb.url;
+                    break;
+                }
+            }
+            if (info.url.empty()) {
+                if (auto it = m_known_rels.find(info.relationship_id); it != m_known_rels.end()) {
+                    info.url = it->second;
+                }
+            }
+            all.push_back(std::move(info));
+        }
+    }
     return all;
 }
 
@@ -1907,8 +2269,8 @@ std::vector<Table> Document::tables() const {
 }
 
 Table Document::add_table(size_t rows, size_t cols) {
-    pugi::xml_node t = m_body.insert_child_before("w:tbl", m_body.child("w:sectPr"));
-    if (!t) t = m_body.append_child("w:tbl");
+    pugi::xml_node sect = m_body.child("w:sectPr");
+    pugi::xml_node t = sect ? m_body.insert_child_before("w:tbl", sect) : m_body.append_child("w:tbl");
     pugi::xml_node pr = t.append_child("w:tblPr");
     ensure_attr(ensure_child(pr, "w:tblW"), "w:type") = "auto";
     pugi::xml_node b = ensure_child(pr, "w:tblBorders");
@@ -1931,9 +2293,16 @@ Table Document::add_table(size_t rows, size_t cols) {
 bool Document::remove_table(const Table& target) { return m_body.remove_child(target.raw_node()); }
 
 bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px) {
-    std::ifstream f(image_path, std::ios::binary);
+    std::ifstream f(image_path, std::ios::binary | std::ios::ate);
     if (!f) { set_error(ErrorCode::MediaReadFailed, "Не удалось открыть изображение", image_path.string()); return false; }
-    std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::streamsize sz = f.tellg();
+    if (sz <= 0) { set_error(ErrorCode::MediaReadFailed, "Файл изображения пуст", image_path.string()); return false; }
+    f.seekg(0, std::ios::beg);
+    std::vector<std::uint8_t> data(static_cast<size_t>(sz));
+    if (!f.read(reinterpret_cast<char*>(data.data()), sz)) {
+        set_error(ErrorCode::MediaReadFailed, "Ошибка чтения файла изображения", image_path.string());
+        return false;
+    }
     return add_image_from_memory(target_paragraph, data.data(), data.size(), image_path.extension().string(), width_px, height_px);
 }
 
@@ -1946,14 +2315,15 @@ Paragraph Document::add_image(const std::filesystem::path& image_path, double wi
 
 bool Document::add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes, std::string_view extension, double width_px, double height_px) {
     if (!data || size_bytes == 0) return false;
+    const std::size_t uid = next_docpr_id();
     EmbeddedMedia m;
-    m.rel_id = "rIdImg" + std::to_string(m_media.size() + 1);
+    m.rel_id = "rIdImg" + std::to_string(uid);
     std::string ext(extension);
     if (!ext.empty() && ext.front() == '.') ext.erase(0, 1);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
     m.extension = ext;
-    m.filename = "image" + std::to_string(m_media.size() + 1) + "." + ext;
+    m.filename = "image" + std::to_string(uid) + "." + ext;
     m.target_in_word = "media/" + m.filename;
     m.archive_path = "word/" + m.target_in_word;
 
@@ -1964,6 +2334,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph, const void* dat
 
     const auto* pbytes = static_cast<const std::uint8_t*>(data);
     m.data.assign(pbytes, pbytes + size_bytes);
+    m_known_rels[m.rel_id] = m.target_in_word;
     m_media.push_back(m);
 
     pugi::xml_node r = target_paragraph.raw_node().append_child("w:r");
@@ -1979,7 +2350,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph, const void* dat
     ensure_attr(extent, "cy").set_value(px_to_emu(height_px));
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(next_docpr_id()));
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(uid));
     ensure_attr(docPr, "name") = m.filename.c_str();
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -2011,21 +2382,28 @@ bool Document::add_image_from_memory(Paragraph target_paragraph, const void* dat
     pugi::xml_node ext_node = xfrm.append_child("a:ext");
     ensure_attr(ext_node, "cx").set_value(px_to_emu(width_px));
     ensure_attr(ext_node, "cy").set_value(px_to_emu(height_px));
-    spPr.append_child("a:prstGeom").append_attribute("prst") = "rect";
+    pugi::xml_node prstGeom = spPr.append_child("a:prstGeom");
+    prstGeom.append_attribute("prst") = "rect";
+    prstGeom.append_child("a:avLst");
 
     return true;
 }
 
 std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_or_archive_path) const {
     for (const auto& m : m_media) {
-        if (m.rel_id == rel_id_or_archive_path || m.archive_path == rel_id_or_archive_path) {
+        if (m.rel_id == rel_id_or_archive_path || m.archive_path == rel_id_or_archive_path || m.target_in_word == rel_id_or_archive_path) {
             return m.data;
         }
     }
     if (!m_source_path.empty()) {
+        std::string path(rel_id_or_archive_path);
+        if (auto it = m_known_rels.find(path); it != m_known_rels.end()) {
+            path = it->second;
+        }
+        if (!path.starts_with("word/")) path = "word/" + path;
+
         ZipReaderGuard reader;
         if (reader.open_file(m_source_path)) {
-            std::string path(rel_id_or_archive_path);
             int idx = mz_zip_reader_locate_file(reader.ptr(), path.c_str(), nullptr, 0);
             if (idx >= 0) {
                 size_t sz = 0;
@@ -2041,9 +2419,10 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
 }
 
 bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
+    const std::size_t uid = next_docpr_id();
     EmbeddedChart c;
-    c.rel_id = "rIdChart" + std::to_string(m_charts.size() + 1);
-    std::string fname = "chart" + std::to_string(m_charts.size() + 1) + ".xml";
+    c.rel_id = "rIdChart" + std::to_string(uid);
+    std::string fname = "chart" + std::to_string(uid) + ".xml";
     c.target_in_word = "charts/" + fname;
     c.archive_path = "word/" + c.target_in_word;
 
@@ -2056,7 +2435,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
 
     if (!chart.title.empty()) {
         ss << "    <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>"
-           << chart.title << "</a:t></a:r></a:p></c:rich></c:tx></c:title>\n";
+           << escape_xml(chart.title) << "</a:t></a:r></a:p></c:rich></c:tx></c:title>\n";
     }
 
     ss << "    <c:plotArea>\n"
@@ -2077,10 +2456,10 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
         const auto& s = chart.series[s_idx];
         ss << "        <c:ser>\n"
            << "          <c:idx val=\"" << s_idx << "\"/><c:order val=\"" << s_idx << "\"/>\n"
-           << "          <c:tx><c:v>" << s.name << "</c:v></c:tx>\n"
+           << "          <c:tx><c:v>" << escape_xml(s.name) << "</c:v></c:tx>\n"
            << "          <c:cat><c:strLit><c:ptCount val=\"" << chart.categories.size() << "\"/>\n";
         for (size_t i = 0; i < chart.categories.size(); ++i) {
-            ss << "            <c:pt idx=\"" << i << "\"><c:v>" << chart.categories[i] << "</c:v></c:pt>\n";
+            ss << "            <c:pt idx=\"" << i << "\"><c:v>" << escape_xml(chart.categories[i]) << "</c:v></c:pt>\n";
         }
         ss << "          </c:strLit></c:cat>\n"
            << "          <c:val><c:numLit><c:ptCount val=\"" << s.values.size() << "\"/>\n";
@@ -2108,6 +2487,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
        << "</c:chartSpace>\n";
 
     c.xml_content = ss.str();
+    m_known_rels[c.rel_id] = c.target_in_word;
     m_charts.push_back(c);
 
     pugi::xml_node r = target_paragraph.raw_node().append_child("w:r");
@@ -2123,7 +2503,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     ensure_attr(extent, "cy").set_value(px_to_emu(chart.height_px));
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(next_docpr_id()));
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(uid));
     ensure_attr(docPr, "name") = "Chart";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -2161,20 +2541,28 @@ std::vector<ChartInfo> Document::charts() const {
 ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) const {
     ChartData cd;
     for (const auto& c : m_charts) {
-        if (c.rel_id == rel_id_or_archive_path || c.archive_path == rel_id_or_archive_path) {
+        if (c.rel_id == rel_id_or_archive_path || c.archive_path == rel_id_or_archive_path || c.target_in_word == rel_id_or_archive_path) {
             pugi::xml_document doc;
             if (doc.load_string(c.xml_content.c_str())) {
                 cd.title = doc.select_node(".//c:title//a:t").node().child_value();
-                for (const auto& pt : doc.select_nodes(".//c:cat//c:v")) {
-                    cd.categories.push_back(pt.node().child_value());
-                }
+                if (doc.select_node(".//c:lineChart")) cd.type = ChartType::Line;
+                else if (doc.select_node(".//c:pieChart")) cd.type = ChartType::Pie;
+                else cd.type = ChartType::Bar;
+
+                bool cats_loaded = false;
                 for (const auto& ser : doc.select_nodes(".//c:ser")) {
+                    if (!cats_loaded) {
+                        for (const auto& pt : ser.node().select_nodes(".//c:cat//c:v")) {
+                            cd.categories.push_back(pt.node().child_value());
+                        }
+                        cats_loaded = true;
+                    }
                     ChartSeries cs;
                     cs.name = ser.node().select_node(".//c:tx//c:v").node().child_value();
                     for (const auto& val : ser.node().select_nodes(".//c:val//c:v")) {
                         cs.values.push_back(val.node().text().as_double());
                     }
-                    cd.series.push_back(cs);
+                    cd.series.push_back(std::move(cs));
                 }
             }
             break;
@@ -2225,27 +2613,26 @@ bool Document::save(const std::filesystem::path& file_path) const {
         return false;
     }
 
-    std::vector<std::string> written_files;
+    std::unordered_set<std::string> written_files;
+    written_files.reserve(32);
 
-    std::ostringstream doc_ss;
-    m_doc.save(doc_ss, "  ", pugi::format_default);
-    std::string doc_xml = doc_ss.str();
+    const bool has_lists = uses_list_numbering(m_doc);
+
+    std::string doc_xml = serialize_xml_doc(m_doc, 16384);
     if (!mz_zip_writer_add_mem(writer.ptr(), "word/document.xml", doc_xml.data(), doc_xml.size(), kZipCompression)) {
         set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/document.xml");
         return false;
     }
-    written_files.push_back("word/document.xml");
+    written_files.insert("word/document.xml");
 
     for (const auto& entry : m_header_footers) {
         if (!entry.xml_doc) continue;
-        std::ostringstream ss;
-        entry.xml_doc->save(ss, "  ", pugi::format_default);
-        std::string xml = ss.str();
+        std::string xml = serialize_xml_doc(*entry.xml_doc, 2048);
         if (!mz_zip_writer_add_mem(writer.ptr(), entry.archive_path.c_str(), xml.data(), xml.size(), kZipCompression)) {
             set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать колонтитул: " + entry.archive_path);
             return false;
         }
-        written_files.push_back(entry.archive_path);
+        written_files.insert(entry.archive_path);
     }
 
     for (const auto& m : m_media) {
@@ -2253,7 +2640,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать изображение: " + m.archive_path);
             return false;
         }
-        written_files.push_back(m.archive_path);
+        written_files.insert(m.archive_path);
     }
 
     for (const auto& c : m_charts) {
@@ -2261,7 +2648,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать график: " + c.archive_path);
             return false;
         }
-        written_files.push_back(c.archive_path);
+        written_files.insert(c.archive_path);
     }
 
     const char* core_props =
@@ -2277,7 +2664,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         "  <dcterms:modified xsi:type=\"dcterms:W3CDTF\">2026-11-04T00:00:00Z</dcterms:modified>\n"
         "</cp:coreProperties>";
     mz_zip_writer_add_mem(writer.ptr(), "docProps/core.xml", core_props, std::strlen(core_props), kZipCompression);
-    written_files.push_back("docProps/core.xml");
+    written_files.insert("docProps/core.xml");
 
     const char* app_props =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -2290,7 +2677,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         "  <AppVersion>1.0</AppVersion>\n"
         "</Properties>";
     mz_zip_writer_add_mem(writer.ptr(), "docProps/app.xml", app_props, std::strlen(app_props), kZipCompression);
-    written_files.push_back("docProps/app.xml");
+    written_files.insert("docProps/app.xml");
 
     pugi::xml_document root_rels_doc;
     pugi::xml_node rrels_decl = root_rels_doc.prepend_child(pugi::node_declaration);
@@ -2311,20 +2698,22 @@ bool Document::save(const std::filesystem::path& file_path) const {
     add_root_rel("rId2", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml");
     add_root_rel("rId3", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties", "docProps/app.xml");
 
-    std::ostringstream rrels_ss;
-    root_rels_doc.save(rrels_ss, "  ", pugi::format_default);
-    std::string rrels_str = rrels_ss.str();
+    std::string rrels_str = serialize_xml_doc(root_rels_doc, 1024);
     mz_zip_writer_add_mem(writer.ptr(), "_rels/.rels", rrels_str.data(), rrels_str.size(), kZipCompression);
-    written_files.push_back("_rels/.rels");
+    written_files.insert("_rels/.rels");
 
-    const char* settings =
+    std::string settings =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n"
-        "  <w:displayBackgroundShape/>\n"
-        "</w:settings>";
-    mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings, std::strlen(settings), kZipCompression);
-    written_files.push_back("word/settings.xml");
+        "  <w:displayBackgroundShape/>\n";
+    if (m_different_odd_even) {
+        settings += "  <w:evenAndOddHeaders/>\n";
+    }
+    settings += "</w:settings>";
+    mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings.data(), settings.size(), kZipCompression);
+    written_files.insert("word/settings.xml");
 
+    // Стили заголовков Heading1 .. Heading6
     const char* default_styles =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n"
@@ -2338,9 +2727,65 @@ bool Document::save(const std::filesystem::path& file_path) const {
         "    <w:pPr><w:spacing w:before=\"160\" w:after=\"80\"/><w:outlineLvl w:val=\"1\"/></w:pPr>\n"
         "    <w:rPr><w:rFonts w:ascii=\"Calibri Light\" w:hAnsi=\"Calibri Light\"/><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr>\n"
         "  </w:style>\n"
+        "  <w:style w:type=\"paragraph\" w:styleId=\"Heading3\">\n"
+        "    <w:name w:val=\"heading 3\"/>\n"
+        "    <w:pPr><w:spacing w:before=\"120\" w:after=\"60\"/><w:outlineLvl w:val=\"2\"/></w:pPr>\n"
+        "    <w:rPr><w:rFonts w:ascii=\"Calibri Light\" w:hAnsi=\"Calibri Light\"/><w:b/><w:color w:val=\"1F3763\"/><w:sz w:val=\"28\"/></w:rPr>\n"
+        "  </w:style>\n"
+        "  <w:style w:type=\"paragraph\" w:styleId=\"Heading4\">\n"
+        "    <w:name w:val=\"heading 4\"/>\n"
+        "    <w:pPr><w:spacing w:before=\"100\" w:after=\"40\"/><w:outlineLvl w:val=\"3\"/></w:pPr>\n"
+        "    <w:rPr><w:rFonts w:ascii=\"Calibri Light\" w:hAnsi=\"Calibri Light\"/><w:b/><w:i/><w:color w:val=\"2F5496\"/><w:sz w:val=\"24\"/></w:rPr>\n"
+        "  </w:style>\n"
+        "  <w:style w:type=\"paragraph\" w:styleId=\"Heading5\">\n"
+        "    <w:name w:val=\"heading 5\"/>\n"
+        "    <w:pPr><w:spacing w:before=\"80\" w:after=\"40\"/><w:outlineLvl w:val=\"4\"/></w:pPr>\n"
+        "    <w:rPr><w:rFonts w:ascii=\"Calibri Light\" w:hAnsi=\"Calibri Light\"/><w:color w:val=\"2F5496\"/><w:sz w:val=\"22\"/></w:rPr>\n"
+        "  </w:style>\n"
+        "  <w:style w:type=\"paragraph\" w:styleId=\"Heading6\">\n"
+        "    <w:name w:val=\"heading 6\"/>\n"
+        "    <w:pPr><w:spacing w:before=\"60\" w:after=\"40\"/><w:outlineLvl w:val=\"5\"/></w:pPr>\n"
+        "    <w:rPr><w:rFonts w:ascii=\"Calibri Light\" w:hAnsi=\"Calibri Light\"/><w:i/><w:color w:val=\"1F3763\"/><w:sz w:val=\"20\"/></w:rPr>\n"
+        "  </w:style>\n"
         "</w:styles>";
     mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", default_styles, std::strlen(default_styles), kZipCompression);
-    written_files.push_back("word/styles.xml");
+    written_files.insert("word/styles.xml");
+
+    if (has_lists) {
+        std::ostringstream num_ss;
+        num_ss << "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+               << "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n"
+               << "  <w:abstractNum w:abstractNumId=\"0\">\n"
+               << "    <w:multiLevelType w:val=\"hybridMultilevel\"/>\n";
+        for (int lvl = 0; lvl <= 8; ++lvl) {
+            num_ss << "    <w:lvl w:ilvl=\"" << lvl << "\">\n"
+                   << "      <w:start w:val=\"1\"/>\n"
+                   << "      <w:numFmt w:val=\"bullet\"/>\n"
+                   << "      <w:lvlText w:val=\"•\"/>\n"
+                   << "      <w:lvlJc w:val=\"left\"/>\n"
+                   << "      <w:pPr><w:ind w:left=\"" << (720 * (lvl + 1)) << "\" w:hanging=\"360\"/></w:pPr>\n"
+                   << "    </w:lvl>\n";
+        }
+        num_ss << "  </w:abstractNum>\n"
+               << "  <w:abstractNum w:abstractNumId=\"1\">\n"
+               << "    <w:multiLevelType w:val=\"hybridMultilevel\"/>\n";
+        for (int lvl = 0; lvl <= 8; ++lvl) {
+            num_ss << "    <w:lvl w:ilvl=\"" << lvl << "\">\n"
+                   << "      <w:start w:val=\"1\"/>\n"
+                   << "      <w:numFmt w:val=\"decimal\"/>\n"
+                   << "      <w:lvlText w:val=\"%" << (lvl + 1) << ".\"/>\n"
+                   << "      <w:lvlJc w:val=\"left\"/>\n"
+                   << "      <w:pPr><w:ind w:left=\"" << (720 * (lvl + 1)) << "\" w:hanging=\"360\"/></w:pPr>\n"
+                   << "    </w:lvl>\n";
+        }
+        num_ss << "  </w:abstractNum>\n"
+               << "  <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>\n"
+               << "  <w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>\n"
+               << "</w:numbering>";
+        std::string num_str = num_ss.str();
+        mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression);
+        written_files.insert("word/numbering.xml");
+    }
 
     pugi::xml_document drels_doc;
     pugi::xml_node drels_decl = drels_doc.prepend_child(pugi::node_declaration);
@@ -2361,6 +2806,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
 
     add_doc_rel("rIdStyles", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml");
     add_doc_rel("rIdSettings", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml");
+    if (has_lists) {
+        add_doc_rel("rIdNumbering", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering", "numbering.xml");
+    }
 
     for (const auto& entry : m_header_footers) {
         const char* type = entry.is_header
@@ -2381,11 +2829,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
         add_doc_rel(hl.rel_id.c_str(), "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", hl.url.c_str(), "External");
     }
 
-    std::ostringstream drels_ss;
-    drels_doc.save(drels_ss, "  ", pugi::format_default);
-    std::string drels_str = drels_ss.str();
+    std::string drels_str = serialize_xml_doc(drels_doc, 2048);
     mz_zip_writer_add_mem(writer.ptr(), "word/_rels/document.xml.rels", drels_str.data(), drels_str.size(), kZipCompression);
-    written_files.push_back("word/_rels/document.xml.rels");
+    written_files.insert("word/_rels/document.xml.rels");
 
     pugi::xml_document ct_doc;
     pugi::xml_node ct_decl = ct_doc.prepend_child(pugi::node_declaration);
@@ -2417,6 +2863,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
     add_over("/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml");
     add_over("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
     add_over("/word/settings.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml");
+    if (has_lists) {
+        add_over("/word/numbering.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
+    }
     add_over("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
     add_over("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml");
 
@@ -2433,11 +2882,9 @@ bool Document::save(const std::filesystem::path& file_path) const {
         add_over(part.c_str(), "application/vnd.openxmlformats-officedocument.drawingml.chart+xml");
     }
 
-    std::ostringstream ct_ss;
-    ct_doc.save(ct_ss, "  ", pugi::format_default);
-    std::string ct_str = ct_ss.str();
+    std::string ct_str = serialize_xml_doc(ct_doc, 2048);
     mz_zip_writer_add_mem(writer.ptr(), "[Content_Types].xml", ct_str.data(), ct_str.size(), kZipCompression);
-    written_files.push_back("[Content_Types].xml");
+    written_files.insert("[Content_Types].xml");
 
     if (!m_source_path.empty() && std::filesystem::exists(m_source_path)) {
         ZipReaderGuard reader;
@@ -2446,15 +2893,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
             for (mz_uint i = 0; i < num_files; ++i) {
                 mz_zip_archive_file_stat stat;
                 if (mz_zip_reader_file_stat(reader.ptr(), i, &stat)) {
-                    std::string ename = stat.m_filename;
-                    bool skip = false;
-                    for (const auto& w : written_files) {
-                        if (w == ename) {
-                            skip = true;
-                            break;
-                        }
-                    }
-                    if (!skip) {
+                    if (!written_files.contains(stat.m_filename)) {
                         mz_zip_writer_add_from_zip_reader(writer.ptr(), reader.ptr(), i);
                     }
                 }
@@ -2479,6 +2918,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         }
     }
 
+    set_error(ErrorCode::Success, "");
     return true;
 }
 

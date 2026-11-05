@@ -79,13 +79,13 @@ enum class Symbol {
 
 // Параметры внешнего вида текстового поля
 struct TextBoxOptions {
-    double width_pt = 220.0;             // Ширина в пунктах
-    double height_pt = 90.0;             // Высота в пунктах
+    double width_pt = 220.0;               // Ширина в пунктах
+    double height_pt = 90.0;               // Высота в пунктах
     std::string fill_color_hex = "F2F4F8"; // Фоновая заливка
     std::string border_color_hex = "1F4E79"; // Цвет границы
-    double border_size_pt = 1.0;         // Толщина рамки в пунктах
-    bool rounded_corners = false;        // Скругленные углы
-    double internal_margin_pt = 7.2;     // Внутренний отступ текста от границ (в пт)
+    double border_size_pt = 1.0;           // Толщина рамки в пунктах
+    bool rounded_corners = false;          // Скругленные углы
+    double internal_margin_pt = 7.2;       // Внутренний отступ текста от границ (в пт)
 };
 
 // Ориентация водяного знака (подложки)
@@ -103,6 +103,22 @@ struct WatermarkOptions {
     WatermarkLayout layout = WatermarkLayout::Diagonal;
     double width_pt = 480.0;          // Ширина надписи в пунктах
     double height_pt = 120.0;         // Высота надписи в пунктах
+    double font_size_pt = 1.0;        // Размер шрифта для VML textpath (1.0 = авто-масштаб по длине пути)
+};
+
+// Типы разрывов внутри абзаца/прогона (<w:br w:type="..."/>)
+enum class BreakType {
+    Page,         // Принудительный разрыв страницы
+    Column,       // Переход в следующую колонку многоколоночного текста
+    TextWrapping  // Перенос строки (аналог Shift+Enter)
+};
+
+// Типы разрывов разделов (<w:sectPr><w:type w:val="..."/></w:sectPr>)
+enum class SectionBreakType {
+    NextPage,     // Новый раздел со следующей страницы (позволяет менять книжную/альбомную ориентацию)
+    Continuous,   // Новый раздел на той же странице (позволяет менять число колонок посреди листа)
+    EvenPage,     // Новый раздел со следующей четной страницы
+    OddPage       // Новый раздел со следующей нечетной страницы
 };
 
 // Базовая точка отсчета отступа границ страницы
@@ -565,8 +581,22 @@ public:
     void set_border(BorderPosition pos, const Border& border);
     void clear_borders();
 
-    // Разрыв страницы внутри абзаца
+    // Управление разрывами страницы, колонок и контролем потока абзаца
     void add_page_break();
+    void add_break(BreakType type);
+    [[nodiscard]] bool has_page_break() const noexcept;
+
+    // Принудительно начинать этот абзац с новой страницы (<w:pageBreakBefore/>)
+    void set_page_break_before(bool enable = true);
+    [[nodiscard]] bool page_break_before() const noexcept;
+
+    // Не отрывать этот абзац от следующего (полезно для заголовков перед таблицами/текстом)
+    void set_keep_with_next(bool enable = true);
+    [[nodiscard]] bool keep_with_next() const noexcept;
+
+    // Не разрывать строки внутри самого абзаца при переходе страницы
+    void set_keep_lines_together(bool enable = true);
+    [[nodiscard]] bool keep_lines_together() const noexcept;
 
     // Гиперссылки внутри абзаца
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
@@ -707,6 +737,7 @@ class Document {
     std::vector<HeaderFooterEntry> m_header_footers;
     std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
+    bool m_different_odd_even = false;
 
     void ensure_namespaces();
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
@@ -729,9 +760,15 @@ public:
     // Полностью очищает содержимое тела документа (оставляя настройки страницы)
     void clear();
 
-    // Разрыв страницы и вставка полностью пустой страницы
+    // Разрыв страницы, колонки и вставка полностью пустой страницы
     void add_page_break();
+    void add_break(BreakType type);
     void add_empty_page();
+
+    // Вставка разрыва раздела (позволяет менять ориентацию Portrait <-> Landscape или колонки прямо внутри документа)
+    void add_section_break(SectionBreakType type = SectionBreakType::NextPage);
+    void add_section_break(PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
+    void add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
 
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
@@ -746,9 +783,13 @@ public:
     void set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
     void clear_page_borders();
 
-    // Управление ориентацией страницы (Portrait / Landscape)
+    // Управление ориентацией страницы (Portrait = Книжная, Landscape = Альбомная)
     void set_page_orientation(PageOrientation orientation);
+    void set_portrait() { set_page_orientation(PageOrientation::Portrait); }
+    void set_landscape() { set_page_orientation(PageOrientation::Landscape); }
     [[nodiscard]] PageOrientation page_orientation() const;
+    [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
+    [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
 
     // Управление размером страницы (холста)
     void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
