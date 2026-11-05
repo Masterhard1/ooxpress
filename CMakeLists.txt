@@ -1,36 +1,116 @@
 cmake_minimum_required(VERSION 3.20)
+
 project(DocxLite LANGUAGES CXX C)
 
+
+
 set(CMAKE_CXX_STANDARD 20)
+
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+
+
+set(CMAKE_C_STANDARD 11)
+
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+
+
 # 1. Собираем ядро как статическую библиотеку
+
 add_library(DocxLite STATIC
+
         src/DocxLite.cpp
+
         src/DocxLite.hpp
+
         vendor/pugixml/pugixml.cpp
+
         vendor/miniz/miniz.c
+
 )
 
-# Указываем пути к сторонним заголовочным файлам.
-# Ключевое слово PUBLIC пробрасывает эти пути всем, кто будет использовать библиотеку.
+
+
+# Пробрасываем пути к заголовочным файлам ядра и зависимостей
+
 target_include_directories(DocxLite PUBLIC
-        vendor/pugixml
-        vendor/miniz
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/pugixml
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/miniz
+
 )
 
-# ... existing code ...
 
-# 2. Создаем исполняемый файл только из main.cpp
+
+# Настройки компиляции и переносимости
+
+if(MSVC)
+
+    target_compile_definitions(DocxLite PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+    target_compile_options(DocxLite PRIVATE /W4 /permissive-)
+
+else()
+
+    target_compile_options(DocxLite PRIVATE -Wall -Wextra -Wpedantic)
+
+endif()
+
+
+
+# Подавляем предупреждения компилятора для сторонних исходников
+
+if(MSVC)
+
+    set_source_files_properties(
+
+            vendor/pugixml/pugixml.cpp
+
+            vendor/miniz/miniz.c
+
+            PROPERTIES COMPILE_OPTIONS "/w"
+
+    )
+
+else()
+
+    set_source_files_properties(
+
+            vendor/pugixml/pugixml.cpp
+
+            vendor/miniz/miniz.c
+
+            PROPERTIES COMPILE_OPTIONS "-w"
+
+    )
+
+endif()
+
+
+
+# 2. Создаем исполняемый файл интеграционных тестов
 
 add_executable(docx_test main.cpp)
 
 
 
-# 3. Линкуем (склеиваем) нашу готовую библиотеку с тестовым файлом
+# 3. Линкуем библиотеку с тестовым файлом
 
 target_link_libraries(docx_test PRIVATE DocxLite)
+
+
+
+if(MSVC)
+
+    target_compile_definitions(docx_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+endif()
 
 
 
