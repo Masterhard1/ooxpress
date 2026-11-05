@@ -20,8 +20,22 @@ target_include_directories(DocxLite PUBLIC
         vendor/miniz
 )
 
+# ... existing code ...
+
 # 2. Создаем исполняемый файл только из main.cpp
+
 add_executable(docx_test main.cpp)
 
+
+
 # 3. Линкуем (склеиваем) нашу готовую библиотеку с тестовым файлом
+
 target_link_libraries(docx_test PRIVATE DocxLite)
+
+
+
+# 4. Включаем CTest для автоматического прогона тестов в CI/CD
+
+enable_testing()
+
+add_test(NAME DocxLiteIntegrationTest COMMAND docx_test)

@@ -1,0 +1,80 @@
+name: DocxLite CI
+
+on:
+push:
+branches: [ main, master ]
+pull_request:
+branches: [ main, master ]
+
+jobs:
+build-and-test:
+name: ${{ matrix.name }}
+runs-on: ${{ matrix.os }}
+
+strategy:
+  fail-fast: false
+  matrix:
+    include:
+      # Linux: GCC (полная поддержка C++20)
+      - name: "Linux (Ubuntu / GCC)"
+        os: ubuntu-latest
+        cc: gcc
+        cxx: g++
+        build_type: Release
+
+      # Linux: Clang
+      - name: "Linux (Ubuntu / Clang)"
+        os: ubuntu-latest
+        cc: clang
+        cxx: clang++
+        build_type: Release
+
+      # Windows: Microsoft Visual Studio (MSVC)
+      - name: "Windows (MSVC 2022)"
+        os: windows-latest
+        cc: cl
+        cxx: cl
+        build_type: Release
+
+      # macOS: AppleClang (Apple Silicon / ARM64)
+      - name: "macOS (AppleClang)"
+        os: macos-latest
+        cc: clang
+        cxx: clang++
+        build_type: Release
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Configure CMake
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    run: >
+      cmake -B build
+      -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+  - name: Build Library and Tests
+    run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+  - name: Run Integration Tests via CTest
+    run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
+
+  - name: Verify Generated Document Exists (Linux / macOS)
+    if: runner.os != 'Windows'
+    run: |
+      test -f output.docx
+      test -s output.docx
+      echo "output.docx успешно создан и не пуст!"
+
+  - name: Verify Generated Document Exists (Windows)
+    if: runner.os == 'Windows'
+    shell: pwsh
+    run: |
+      if ((Test-Path output.docx) -and ((Get-Item output.docx).Length -gt 0)) {
+        Write-Host "output.docx успешно создан и не пуст!"
+      } else {
+        Write-Error "output.docx не найден или пуст!"
+        exit 1
+      }
