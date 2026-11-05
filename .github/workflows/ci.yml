@@ -1,63 +1,94 @@
-name: DocxLite CIon:push:branches: [ main, master ]pull_request:branches: [ main, master ]jobs:build-and-test:name: ${{ matrix.name }}runs-on: ${{ matrix.os }}strategy:fail-fast: falsematrix:include:- name: "Linux (Ubuntu / GCC)"os: ubuntu-latestcc: gcccxx: g++build_type: Release      - name: "Linux (Ubuntu / Clang)"
-                                                                                                                                                                                                                                         os: ubuntu-latest
-                                                                                                                                                                                                                                         cc: clang
-                                                                                                                                                                                                                                         cxx: clang++
-                                                                                                                                                                                                                                         build_type: Release
+name: DocxLite CI
 
-                                                                                                                                                                                                                                     - name: "Windows (MSVC)"
-                                                                                                                                                                                                                                       os: windows-latest
-                                                                                                                                                                                                                                       build_type: Release
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
 
-                                                                                                                                                                                                                                     - name: "macOS (AppleClang)"
-                                                                                                                                                                                                                                       os: macos-latest
-                                                                                                                                                                                                                                       cc: clang
-                                                                                                                                                                                                                                       cxx: clang++
-                                                                                                                                                                                                                                       build_type: Release
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: GCC
+          - name: "Linux (Ubuntu / GCC)"
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Release
 
-  - name: Setup MSVC Developer Command Prompt
-    if: runner.os == 'Windows'
-    uses: ilammy/msvc-dev-cmd@v1
+          # Linux: Clang
+          - name: "Linux (Ubuntu / Clang)"
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
 
-  - name: Configure CMake (Linux / macOS)
-    if: runner.os != 'Windows'
-    env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
-    run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          # Windows: MSVC (Ninja / cl.exe)
+          - name: "Windows (MSVC)"
+            os: windows-latest
+            build_type: Release
 
-  - name: Configure CMake (Windows)
-    if: runner.os == 'Windows'
-    run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          # macOS: AppleClang
+          - name: "macOS (AppleClang)"
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
 
-  - name: Build Library and Tests
-    run: cmake --build build --config ${{ matrix.build_type }} --parallel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Run Integration Tests via CTest
-    run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
+      # Инициализируем среду MSVC для Windows
+      - name: Setup MSVC Developer Command Prompt
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
-  - name: Verify Generated Document Exists (Linux / macOS)
-    if: runner.os != 'Windows'
-    run: |
-      if [ -s "build/output.docx" ] || [ -s "output.docx" ]; then
-        echo "Документ output.docx успешно создан и валиден!"
-      else
-        echo "Ошибка: output.docx не найден или пуст!"
-        exit 1
-      fi
+      # Конфигурация для Linux и macOS
+      - name: Configure CMake (Linux / macOS)
+        if: runner.os != 'Windows'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 
-  - name: Verify Generated Document Exists (Windows)
-    if: runner.os == 'Windows'
-    shell: pwsh
-    run: |
-      $paths = @("build/output.docx", "output.docx", "build/Release/output.docx")
-      $found =$paths | Where-Object { (Test-Path $_) -and ((Get-Item$_).Length -gt 0) }
-      if ($found) {
-        Write-Host "Документ найден: $found"
-      } else {
-        Write-Error "output.docx не найден или пуст!"
-        exit 1
-      }
+      # Конфигурация для Windows (Ninja + cl.exe)
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+      - name: Build Library and Tests
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+      - name: Run Integration Tests via CTest
+        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
+
+      # Проверяем, что бинарник действительно сгенерировал непустой output.docx
+      - name: Verify Generated Document Exists (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          if [ -s "build/output.docx" ] || [ -s "output.docx" ]; then
+            echo "Документ output.docx успешно создан и валиден!"
+          else
+            echo "Ошибка: output.docx не найден или пуст!"
+            exit 1
+          fi
+
+      - name: Verify Generated Document Exists (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @("build/output.docx", "output.docx", "build/Release/output.docx")
+          $found = $paths | Where-Object { (Test-Path $_) -and ((Get-Item $_).Length -gt 0) }
+          if ($found) {
+            Write-Host "Документ найден: $found"
+          } else {
+            Write-Error "output.docx не найден или пуст!"
+            exit 1
+          }
