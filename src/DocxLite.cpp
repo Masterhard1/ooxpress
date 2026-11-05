@@ -2,6 +2,7 @@
 #include "miniz.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -10,7 +11,7 @@
 #include <system_error>
 #include <iterator>
 #include <unordered_set>
-#include <atomic>
+#include <utility>
 
 namespace docxlite {
 
@@ -18,10 +19,10 @@ namespace {
 
 constexpr mz_uint kZipCompression = 6;
 
-constexpr long long pt_to_twip(double pt) noexcept { return static_cast<long long>(std::round(pt * 20.0)); }
-constexpr double twip_to_pt(long long twip) noexcept { return static_cast<double>(twip) / 20.0; }
-constexpr long long px_to_emu(double px) noexcept { return static_cast<long long>(std::round(px * 9525.0)); }
-constexpr long long pt_to_emu(double pt) noexcept { return static_cast<long long>(std::round(pt * 12700.0)); }
+inline long long pt_to_twip(double pt) noexcept { return static_cast<long long>(std::round(pt * 20.0)); }
+inline double twip_to_pt(long long twip) noexcept { return static_cast<double>(twip) / 20.0; }
+inline long long px_to_emu(double px) noexcept { return static_cast<long long>(std::round(px * 9525.0)); }
+inline long long pt_to_emu(double pt) noexcept { return static_cast<long long>(std::round(pt * 12700.0)); }
 
 // Потокобезопасный генератор уникальных ID для DrawingML объектов (wp:docPr)
 std::size_t generate_unique_drawing_id() noexcept {
@@ -65,9 +66,9 @@ std::string_view symbol_to_utf8(Symbol sym) noexcept {
         case Symbol::LessOrEqual:       return "≤";
         case Symbol::GreaterOrEqual:    return "≥";
         case Symbol::ArrowRight:        return "→";
-        case Symbol::ArrowLeft:          return "←";
+        case Symbol::ArrowLeft:         return "←";
         case Symbol::ArrowUpDown:       return "↕";
-        case Symbol::Checkmark:          return "✓";
+        case Symbol::Checkmark:         return "✓";
         case Symbol::BallotBoxCheck:    return "☑";
         case Symbol::BallotBoxCross:    return "☒";
         case Symbol::Copyright:         return "©";
@@ -420,7 +421,6 @@ std::string_view TextRun::text() const noexcept {
 void TextRun::set_text(std::string_view new_text) {
     while (pugi::xml_node n = m_node.child("w:t")) m_node.remove_child(n);
     while (pugi::xml_node n = m_node.child("w:br")) m_node.remove_child(n);
-
     if (new_text.empty()) return;
 
     size_t start = 0;
@@ -2401,7 +2401,6 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
             path = it->second;
         }
         if (!path.starts_with("word/")) path = "word/" + path;
-
         ZipReaderGuard reader;
         if (reader.open_file(m_source_path)) {
             int idx = mz_zip_reader_locate_file(reader.ptr(), path.c_str(), nullptr, 0);
@@ -2548,7 +2547,6 @@ ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) 
                 if (doc.select_node(".//c:lineChart")) cd.type = ChartType::Line;
                 else if (doc.select_node(".//c:pieChart")) cd.type = ChartType::Pie;
                 else cd.type = ChartType::Bar;
-
                 bool cats_loaded = false;
                 for (const auto& ser : doc.select_nodes(".//c:ser")) {
                     if (!cats_loaded) {
