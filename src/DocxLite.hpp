@@ -34,7 +34,7 @@ struct ErrorInfo {
     ErrorCode code = ErrorCode::Success;
     std::string message;
     std::string target_path;
-    int system_code = 0; // Код ошибки операционной системы (errno)
+    int system_code = 0; // Код ошибки операционной системы (errno / GetLastError)
 };
 
 // Набор типовых символов для математики, верстки и типографики
@@ -79,13 +79,13 @@ enum class Symbol {
 
 // Параметры внешнего вида текстового поля
 struct TextBoxOptions {
-    double width_pt = 220.0;               // Ширина в пунктах
-    double height_pt = 90.0;               // Высота в пунктах
-    std::string fill_color_hex = "F2F4F8"; // Фоновая заливка
+    double width_pt = 220.0;                 // Ширина в пунктах
+    double height_pt = 90.0;                 // Высота в пунктах
+    std::string fill_color_hex = "F2F4F8";   // Фоновая заливка
     std::string border_color_hex = "1F4E79"; // Цвет границы
-    double border_size_pt = 1.0;           // Толщина рамки в пунктах
-    bool rounded_corners = false;          // Скругленные углы
-    double internal_margin_pt = 7.2;       // Внутренний отступ текста от границ (в пт)
+    double border_size_pt = 1.0;             // Толщина рамки в пунктах
+    bool rounded_corners = false;            // Скругленные углы
+    double internal_margin_pt = 7.2;         // Внутренний отступ текста от границ (в пт)
 };
 
 // Ориентация водяного знака (подложки)
@@ -228,7 +228,7 @@ enum class BorderStyle {
     Wave
 };
 
-// Позиция границы абзаца
+// Позиция границы абзаца, ячейки или таблицы
 enum class BorderPosition {
     Top,
     Bottom,
@@ -243,6 +243,46 @@ struct Border {
     double size_pt = 0.5;        // Толщина в пунктах (0.5, 1.0, 1.5, 2.0 и т.д.)
     std::string color_hex = "auto";
     double space_pt = 1.0;       // Отступ линии от текста в пунктах
+};
+
+// ============================================================================
+// Типы и структуры для Таблиц Pro (ECMA-376 §17.4)
+// ============================================================================
+
+// Тип вертикального объединения ячеек (<w:vMerge>)
+enum class VerticalMergeType {
+    None,     // Без вертикального объединения
+    Restart,  // Начало вертикально объединенного диапазона (<w:vMerge w:val="restart"/>)
+    Continue  // Продолжение объединенного диапазона (<w:vMerge/>)
+};
+
+// Правило расчета высоты строки таблицы (<w:trHeight w:hRule="..."/>)
+enum class RowHeightRule {
+    Auto,     // Автоматически по высоте содержимого
+    Exact,    // Точная фиксированная высота в пунктах ("exact")
+    AtLeast   // Минимум указанная высота в пунктах ("atLeast")
+};
+
+// Вертикальное выравнивание содержимого внутри ячейки таблицы (<w:vAlign>)
+enum class CellVerticalAlign {
+    Top,
+    Center,
+    Bottom
+};
+
+// Единицы измерения ширины таблицы или ячейки (<w:tblW> / <w:tcW>)
+enum class TableWidthType {
+    Auto,     // Автоподбор ширины ("auto")
+    Exact,    // Точная ширина в пунктах / twips ("dxa")
+    Percent   // Ширина в процентах 0.0..100.0 от области печати ("pct")
+};
+
+// Внутренние поля (отступы) ячейки таблицы в пунктах (<w:tcMar> / <w:tblCellMar>)
+struct CellMargins {
+    double top_pt = 0.0;
+    double bottom_pt = 0.0;
+    double left_pt = 5.4;
+    double right_pt = 5.4;
 };
 
 // Стили встроенных титульных страниц
@@ -367,9 +407,12 @@ class TextRun {
     pugi::xml_node m_node;
 
 public:
+    TextRun() noexcept = default;
     explicit TextRun(pugi::xml_node node) noexcept : m_node(node) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string_view text() const noexcept;
     void set_text(std::string_view new_text);
@@ -514,9 +557,12 @@ class Paragraph {
     pugi::xml_node m_node;
 
 public:
+    Paragraph() noexcept = default;
     explicit Paragraph(pugi::xml_node node) noexcept : m_node(node) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     // Склеивает весь текст абзаца (включая переносы строк и табуляции)
     [[nodiscard]] std::string text() const;
@@ -613,49 +659,138 @@ public:
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
 };
 
-// Ячейка таблицы <w:tc>
+// Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro)
 class TableCell {
     pugi::xml_node m_node;
 
 public:
+    TableCell() noexcept = default;
     explicit TableCell(pugi::xml_node node) noexcept : m_node(node) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
     void set_text(std::string_view text, const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+
+    // Горизонтальное объединение ячеек (<w:gridSpan w:val="..."/>)
+    void set_grid_span(int span);
+    [[nodiscard]] int grid_span() const noexcept;
+
+    // Вертикальное объединение ячеек (<w:vMerge/>)
+    void set_vertical_merge(VerticalMergeType type);
+    [[nodiscard]] VerticalMergeType vertical_merge() const noexcept;
+
+    // Фоновая заливка ячейки (<w:shd w:val="clear" w:color="auto" w:fill="..."/>)
+    void set_background_color(std::string_view hex_color, ThemeColor theme = ThemeColor::None);
+    [[nodiscard]] std::string background_color() const;
+
+    // Вертикальное выравнивание текста внутри ячейки (<w:vAlign w:val="..."/>)
+    void set_vertical_alignment(CellVerticalAlign align);
+    [[nodiscard]] CellVerticalAlign vertical_alignment() const noexcept;
+
+    // Индивидуальные границы ячейки (<w:tcBorders>)
+    void set_border(BorderPosition pos, const Border& border);
+    void clear_borders();
+
+    // Внутренние отступы ячейки (<w:tcMar>)
+    void set_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
+    void set_margins(const CellMargins& margins);
+    [[nodiscard]] CellMargins margins() const noexcept;
+
+    // Запрет переноса слов внутри ячейки (<w:noWrap/>)
+    void set_no_wrap(bool no_wrap = true);
+    [[nodiscard]] bool no_wrap() const noexcept;
+
+    // Ширина ячейки (<w:tcW>)
+    void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
+    [[nodiscard]] double width() const noexcept;
+    [[nodiscard]] TableWidthType width_type() const noexcept;
 };
 
-// Строка таблицы <w:tr>
+// Строка таблицы <w:tr> (с поддержкой функций Таблиц Pro)
 class TableRow {
     pugi::xml_node m_node;
 
 public:
+    TableRow() noexcept = default;
     explicit TableRow(pugi::xml_node node) noexcept : m_node(node) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
+
+    // Повторять строку как заголовок таблицы на каждой новой странице (<w:tblHeader/>)
+    void set_header(bool is_header = true);
+    [[nodiscard]] bool is_header() const noexcept;
+
+    // Запретить разрыв строки таблицы при переходе на следующую страницу (<w:cantSplit/>)
+    void set_cant_split(bool cant_split = true);
+    [[nodiscard]] bool cant_split() const noexcept;
+
+    // Высота строки таблицы (<w:trHeight w:val="..." w:hRule="..."/>)
+    void set_height(double height_pt, RowHeightRule rule = RowHeightRule::AtLeast);
+    [[nodiscard]] double height() const noexcept;
+    [[nodiscard]] RowHeightRule height_rule() const noexcept;
 };
 
-// Таблица документа <w:tbl>
+// Таблица документа <w:tbl> (с поддержкой <w:tblGrid> и функций Таблиц Pro)
 class Table {
     pugi::xml_node m_node;
 
 public:
+    Table() noexcept = default;
     explicit Table(pugi::xml_node node) noexcept : m_node(node) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableRow> rows() const;
     TableRow add_row();
 
     [[nodiscard]] size_t row_count() const noexcept;
+    [[nodiscard]] size_t column_count() const noexcept;
     [[nodiscard]] TableCell cell(size_t row_idx, size_t col_idx) const;
+
+    // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек
+    void set_column_widths(const std::vector<double>& widths_pt);
+    [[nodiscard]] std::vector<double> column_widths() const;
+
+    // Общая ширина таблицы (<w:tblW>)
+    void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
+    [[nodiscard]] double width() const noexcept;
+    [[nodiscard]] TableWidthType width_type() const noexcept;
+
+    // Горизонтальное выравнивание таблицы на странице (<w:jc>)
+    void set_alignment(Alignment align);
+    [[nodiscard]] Alignment alignment() const noexcept;
+
+    // Отступ таблицы от левого поля страницы (<w:tblInd>)
+    void set_indent(double indent_pt);
+    [[nodiscard]] double indent() const noexcept;
+
+    // Внутренние отступы всех ячеек таблицы по умолчанию (<w:tblCellMar>)
+    void set_default_cell_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
+    void set_default_cell_margins(const CellMargins& margins);
+    [[nodiscard]] CellMargins default_cell_margins() const noexcept;
+
+    // Управление границами таблицы (<w:tblBorders>)
+    void set_borders(const Border& border);
+    void set_border(BorderPosition pos, const Border& border);
+    void clear_borders();
+
+    // Высокоуровневое объединение ячеек по горизонтали, вертикали и прямоугольному диапазону
+    void merge_cells_horizontal(size_t row, size_t start_col, size_t span);
+    void merge_cells_vertical(size_t col, size_t start_row, size_t count);
+    void merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);
 };
 
 class Document;
@@ -685,10 +820,10 @@ public:
 
     // Добавление абзаца с динамической нумерацией (например, "Страница " / " из ")
     Paragraph add_page_number(Alignment align = Alignment::Right,
-                             std::string_view prefix = "",
-                             std::string_view infix = "",
-                             std::string_view suffix = "",
-                             const TextStyle& style = {});
+                              std::string_view prefix = "",
+                              std::string_view infix = "",
+                              std::string_view suffix = "",
+                              const TextStyle& style = {});
 };
 
 using Header = HeaderFooter;
@@ -700,6 +835,16 @@ class Document {
     std::filesystem::path m_source_path;
     mutable ErrorInfo m_last_error_info;
 
+    // Сохраненные DOM-деревья служебных пакетов OPC для предотвращения потери связей при редактировании
+    pugi::xml_document m_rels_doc;
+    bool m_has_rels_doc = false;
+
+    pugi::xml_document m_content_types_doc;
+    bool m_has_content_types_doc = false;
+
+    pugi::xml_document m_settings_doc;
+    bool m_has_settings_doc = false;
+
     struct EmbeddedMedia {
         std::string rel_id;
         std::string filename;
@@ -708,6 +853,7 @@ class Document {
         std::string content_type;
         std::string extension;
         std::vector<std::uint8_t> data;
+        bool is_lazy_in_source = false; // Флаг потокового хранения в исходном архиве без загрузки в RAM
     };
 
     struct EmbeddedChart {

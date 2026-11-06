@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
+
+
 project(DocxLite LANGUAGES CXX C)
 
 
@@ -58,7 +60,19 @@ if(MSVC)
 
 else()
 
-    target_compile_options(DocxLite PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(DocxLite PRIVATE
+
+            -Wall
+
+            -Wextra
+
+            -Wpedantic
+
+            -Wno-missing-field-initializers
+
+            -Wno-unused-function
+
+    )
 
 endif()
 
@@ -109,6 +123,18 @@ target_link_libraries(docx_test PRIVATE DocxLite)
 if(MSVC)
 
     target_compile_definitions(docx_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+else()
+
+    target_compile_options(docx_test PRIVATE
+
+            -Wall
+
+            -Wextra
+
+            -Wno-missing-field-initializers
+
+    )
 
 endif()
 
