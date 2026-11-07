@@ -31,10 +31,10 @@ int main() {
     // Таблица позиций с блочными тегами итерации {{#items}} ... {{/items}}
     auto tbl = doc.add_table(2, 4);
     tbl.set_column_widths({40.0, 220.0, 80.0, 120.0});
-    tbl.cell(0, 0).set_text("№", {.bold = true});
-    tbl.cell(0, 1).set_text("Наименование работ / лицензий", {.bold = true});
-    tbl.cell(0, 2).set_text("Кол-во", {.bold = true});
-    tbl.cell(0, 3).set_text("Стоимость", {.bold = true});
+    tbl.cell(0, 0).set_text("№", {.bold = true, .color_hex = ""});
+    tbl.cell(0, 1).set_text("Наименование работ / лицензий", {.bold = true, .color_hex = ""});
+    tbl.cell(0, 2).set_text("Кол-во", {.bold = true, .color_hex = ""});
+    tbl.cell(0, 3).set_text("Стоимость", {.bold = true, .color_hex = ""});
 
     tbl.cell(1, 0).set_text("{{#items}}{{idx}}");
     tbl.cell(1, 1).set_text("{{name}}");
@@ -42,7 +42,7 @@ int main() {
     tbl.cell(1, 3).set_text("{{total}}{{/items}}");
 
     auto tb = doc.add_text_box({.width_pt = 420.0, .height_pt = 65.0, .rounded_corners = true});
-    tb.add_paragraph("Итого к оплате: {{grand_total}}\nКомментарий: {{payment_terms}}", {.bold = true});
+    tb.add_paragraph("Итого к оплате: {{grand_total}}\nКомментарий: {{payment_terms}}", {.bold = true, .color_hex = ""});
 
     // 2. Заполняем шаблон данными за один вызов render_template()
     std::unordered_map<std::string, std::string> fields = {
