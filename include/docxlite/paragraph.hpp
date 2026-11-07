@@ -1,0 +1,120 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+#include "pugixml.hpp"
+#include "docxlite/types.hpp"
+#include "docxlite/text_run.hpp"
+#include "docxlite/objects.hpp"
+
+namespace docxlite {
+
+// Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
+class Paragraph {
+    pugi::xml_node m_node;
+
+public:
+    Paragraph() noexcept = default;
+    explicit Paragraph(pugi::xml_node node) noexcept : m_node(node) {}
+
+    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
+    explicit operator bool() const noexcept { return is_valid(); }
+
+    // Склеивает весь текст абзаца (включая переносы строк и табуляции)
+    [[nodiscard]] std::string text() const;
+
+    // Возвращает список всех форматированных фрагментов внутри абзаца
+    [[nodiscard]] std::vector<TextRun> runs() const;
+
+    // Добавляет новый фрагмент текста в конец абзаца
+    TextRun add_run(std::string_view text = "", const TextStyle& style = {});
+
+    // Удаляет указанный фрагмент из абзаца
+    bool remove_run(const TextRun& run);
+
+    // Полностью очищает содержимое абзаца и записывает новый текст
+    void set_text(std::string_view text, const TextStyle& style = {});
+
+    // Выравнивание абзаца (Left, Center, Right, Justify)
+    [[nodiscard]] Alignment alignment() const noexcept;
+    void set_alignment(Alignment align);
+
+    // Уровень заголовка (0 = обычный текст, 1..6 = Heading 1..6)
+    [[nodiscard]] int heading_level() const noexcept;
+    void set_heading_level(int level);
+
+    // Маркированные и нумерованные списки (level: 0..8 — уровень вложенности списка)
+    [[nodiscard]] ListType list_type() const noexcept;
+    [[nodiscard]] int list_level() const noexcept;
+    void set_list(ListType type, int level = 0);
+
+    // Вставка векторной фигуры в абзац
+    TextRun add_shape(const ShapeInfo& shape);
+
+    // Вставка независимого текстового поля в абзац
+    TextBox add_text_box(const TextBoxOptions& options = {});
+    [[nodiscard]] std::vector<TextBox> text_boxes() const;
+
+    // Вставка математического уравнения Office Math ML
+    Equation add_equation();
+    [[nodiscard]] std::vector<Equation> equations() const;
+
+    // Вставка специального типографического или математического символа
+    TextRun add_symbol(Symbol sym, const TextStyle& style = {});
+
+    // Вставка символа из специфического шрифта OpenXML (Wingdings, Symbol, Webdings)
+    TextRun add_symbol(std::string_view font_name, std::string_view char_hex, const TextStyle& style = {});
+
+    // Возвращает все фигуры и изображения внутри абзаца
+    [[nodiscard]] std::vector<ImageInfo> images() const;
+    [[nodiscard]] std::vector<ShapeInfo> shapes() const;
+    [[nodiscard]] std::vector<ChartInfo> charts() const;
+
+    // Отступы до и после абзаца (в пунктах) и множитель межстрочного интервала (например, 1.15 или 1.5)
+    void set_spacing(double before_pt, double after_pt, double line_multiplier = 1.15);
+
+    // Управление межстрочным интервалом (кратный, точный в пунктах, или минимум)
+    void set_line_spacing(double value, LineSpacingRule rule = LineSpacingRule::Multiple);
+
+    // Фоновая заливка (shading) всего абзаца
+    void set_shading(std::string_view hex_color, ThemeColor theme_color = ThemeColor::None);
+
+    // Управление границами абзаца (верхняя, нижняя, левая, правая, междустрочная)
+    void set_border(BorderPosition pos, const Border& border);
+    void clear_borders();
+
+    // Управление разрывами страницы, колонок и контролем потока абзаца
+    void add_page_break();
+    void add_break(BreakType type);
+    [[nodiscard]] bool has_page_break() const noexcept;
+
+    // Принудительно начинать этот абзац с новой страницы (<w:pageBreakBefore/>)
+    void set_page_break_before(bool enable = true);
+    [[nodiscard]] bool page_break_before() const noexcept;
+
+    // Не отрывать этот абзац от следующего (полезно для заголовков перед таблицами/текстом)
+    void set_keep_with_next(bool enable = true);
+    [[nodiscard]] bool keep_with_next() const noexcept;
+
+    // Не разрывать строки внутри самого абзаца при переходе страницы
+    void set_keep_lines_together(bool enable = true);
+    [[nodiscard]] bool keep_lines_together() const noexcept;
+
+    // Гиперссылки внутри абзаца
+    [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
+
+    // Динамическая нумерация страниц (поля OpenXML PAGE и NUMPAGES)
+    TextRun add_page_number(const TextStyle& style = {});
+    TextRun add_total_pages(const TextStyle& style = {});
+    void add_page_number_fields(std::string_view prefix = "",
+                                std::string_view infix = "",
+                                std::string_view suffix = "",
+                                const TextStyle& style = {});
+
+    // Отступы слева, справа и красной строки (в пунктах)
+    void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
+};
+
+} // namespace docxlite

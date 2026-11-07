@@ -1,8 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-
-
-project(DocxLite LANGUAGES CXX C)
+project(DocxLite VERSION 1.0.0 LANGUAGES C CXX)
 
 
 
@@ -10,23 +8,51 @@ set(CMAKE_CXX_STANDARD 20)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-
-
 set(CMAKE_C_STANDARD 11)
 
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 
 
-# 1. Собираем ядро как статическую библиотеку
+# Собираем модульное ядро DocxLite как статическую библиотеку
 
 add_library(DocxLite STATIC
 
-        src/DocxLite.cpp
+        include/docxlite/types.hpp
+
+        include/docxlite/text_run.hpp
+
+        include/docxlite/objects.hpp
+
+        include/docxlite/paragraph.hpp
+
+        include/docxlite/table.hpp
+
+        include/docxlite/header_footer.hpp
+
+        include/docxlite/document.hpp
+
+        include/docxlite/docxlite.hpp
 
         src/DocxLite.hpp
+
+        src/detail/zip_archive.hpp
+
+        src/detail/xml_utils.hpp
+
+        src/detail/xml_utils.cpp
+
+        src/text_run.cpp
+
+        src/objects.cpp
+
+        src/paragraph.cpp
+
+        src/table.cpp
+
+        src/header_footer.cpp
+
+        src/document.cpp
 
         vendor/pugixml/pugixml.cpp
 
@@ -36,13 +62,17 @@ add_library(DocxLite STATIC
 
 
 
-# Пробрасываем пути к заголовочным файлам ядра и зависимостей
+target_include_directories(DocxLite
 
-target_include_directories(DocxLite PUBLIC
+        PUBLIC
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
 
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 
         ${CMAKE_CURRENT_SOURCE_DIR}/vendor/pugixml
+
+        PRIVATE
 
         ${CMAKE_CURRENT_SOURCE_DIR}/vendor/miniz
 
@@ -50,98 +80,14 @@ target_include_directories(DocxLite PUBLIC
 
 
 
-# Настройки компиляции и переносимости
-
-if(MSVC)
-
-    target_compile_definitions(DocxLite PRIVATE _CRT_SECURE_NO_WARNINGS)
-
-    target_compile_options(DocxLite PRIVATE /W4 /permissive-)
-
-else()
-
-    target_compile_options(DocxLite PRIVATE
-
-            -Wall
-
-            -Wextra
-
-            -Wpedantic
-
-            -Wno-missing-field-initializers
-
-            -Wno-unused-function
-
-    )
-
-endif()
-
-
-
-# Подавляем предупреждения компилятора для сторонних исходников
-
-if(MSVC)
-
-    set_source_files_properties(
-
-            vendor/pugixml/pugixml.cpp
-
-            vendor/miniz/miniz.c
-
-            PROPERTIES COMPILE_OPTIONS "/w"
-
-    )
-
-else()
-
-    set_source_files_properties(
-
-            vendor/pugixml/pugixml.cpp
-
-            vendor/miniz/miniz.c
-
-            PROPERTIES COMPILE_OPTIONS "-w"
-
-    )
-
-endif()
-
-
-
-# 2. Создаем исполняемый файл интеграционных тестов
+# Тестовый исполняемый файл
 
 add_executable(docx_test main.cpp)
-
-
-
-# 3. Линкуем библиотеку с тестовым файлом
 
 target_link_libraries(docx_test PRIVATE DocxLite)
 
 
 
-if(MSVC)
-
-    target_compile_definitions(docx_test PRIVATE _CRT_SECURE_NO_WARNINGS)
-
-else()
-
-    target_compile_options(docx_test PRIVATE
-
-            -Wall
-
-            -Wextra
-
-            -Wno-missing-field-initializers
-
-    )
-
-endif()
-
-
-
-# 4. Включаем CTest для автоматического прогона тестов в CI/CD
-
 enable_testing()
 
-add_test(NAME DocxLiteIntegrationTest COMMAND docx_test)
+add_test(NAME RoundTripIntegrationTest COMMAND docx_test)
