@@ -7,9 +7,9 @@
 
 [Русский](README.md) | **English**
 
-**DocxLite** is a fast, self-contained C++20 library for creating, reading, introspecting, and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
+**DocxLite** is a fast, self-contained, modular C++20 library for creating, reading, introspecting, and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
 
-It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for high-speed XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and compiles out of the box in seconds on Linux, macOS, and Windows.
+It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for high-speed XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and compiles out of the box into a lightweight static library in seconds on Linux, macOS, and Windows.
 
 ---
 
@@ -37,9 +37,10 @@ It requires zero external system dependencies, no COM automation, and no install
 Most C++ libraries targeting `.docx` are either abandoned wrappers that only support basic plain-text paragraphs, require complex third-party dependency chains (`libxml2`, `libzip`, `zlib`, `Boost`), or are expensive commercial SDKs.
 
 **DocxLite** was built to solve this cleanly:
-* **Frictionless Build**: Clone the repository or add it via `add_subdirectory`—it compiles immediately with GCC, Clang, or MSVC under strict warning flags (`-Wall -Wextra -Wpedantic` / `/W4 /permissive-`).
-* **Strict ECMA-376 Schema Compliance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering for child elements inside `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, and `<w:sectPr>`, and requires an explicit `<w:tblGrid>` definition for tables. `DocxLite` automatically sorts property nodes according to the standard and maintains grid integrity so documents open cleanly without corruption prompts.
-* **Safe Round-Trip Editing**: When opening an existing `.docx`, `DocxLite` preserves the original DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`, retains custom styles, themes, and fonts, and streams existing media binaries lazily from the source archive during `save()` without inflating them into RAM.
+* **Modern C++20**: Fully embraces `std::format`, `<concepts>`, `std::span`, `std::string_view`, and strict RAII memory/resource management semantics.
+* **Frictionless Build**: Clone the repository or add it via `add_subdirectory`—it compiles immediately with GCC, Clang, or MSVC under strict warning flags.
+* **Strict ECMA-376 Schema Compliance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering for child elements inside property bags like `<w:pPr>`, `<w:tcPr>`, and `<w:tblPr>`. `DocxLite` automatically sorts property nodes according to the schema so documents open cleanly without corruption prompts.
+* **Safe Round-Trip Editing**: When opening an existing `.docx`, `DocxLite` preserves the original DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`. It also streams existing media binaries lazily from the source archive to the destination without inflating them into RAM (Zero-RAM Streaming).
 
 ---
 
@@ -49,7 +50,7 @@ Most C++ libraries targeting `.docx` are either abandoned wrappers that only sup
 | :--- | :--- |
 | **Page & Sections** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations; section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts with separator lines; page background color and decorative page borders. |
 | **Headers, Footers & Watermarks** | Independent `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; built-in cover page generator (`Modern`, `Corporate`, `Minimalist`); native VML WordArt watermarks with customizable opacity and diagonal/horizontal layout. |
-| **Typography & Lists** | Fonts, point sizes, HEX colors, Office `ThemeColor` (with `shade`/`tint`), bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight markers, run & paragraph shading, custom paragraph borders, indentation, line spacing rules, pagination control (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level bulleted/numbered lists. |
+| **Typography & Lists** | Fonts, point sizes, HEX colors, Office `ThemeColor` (with `shade`/`tint`), bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight markers, run & paragraph shading, custom paragraph borders, indentation, line spacing rules, pagination control, and 9-level bulleted/numbered lists. |
 | **Tables Pro** | Explicit `<w:tblGrid>` column width management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging, repeating header rows (`tblHeader`), non-splitting rows (`cantSplit`), exact/minimum row heights, cell shading, vertical alignment, custom borders, `noWrap`, and cell margins (`tcMar`). |
 | **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, n-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and `N × M` matrices. |
 | **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion from disk or memory buffers; vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); rich `TextBox` containers with nested tables and paragraphs; native DrawingML charts (`Bar`, `Line`, `Pie`). |
@@ -69,12 +70,12 @@ cd DocxLite
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 
-# Run the end-to-end round-trip test suite
+# Run the end-to-end round-trip modular test suite
 ctest --test-dir build --output-on-failure
 ```
 
 ### Embedding in Your Project
-Drop `DocxLite` into your source tree (or fetch it via CMake `FetchContent`) and link against `DocxLite`:
+Drop `DocxLite` into your source tree (or fetch it via CMake `FetchContent`) and link against the target:
 
 ```cmake
 add_subdirectory(external/DocxLite)
@@ -85,9 +86,10 @@ target_link_libraries(your_target PRIVATE DocxLite)
 
 ## Comprehensive API Guide
 
-All classes and types reside in the `docxlite` namespace and require a single header include:
+All classes and types reside in the `docxlite` namespace and require a single modular header include:
 ```cpp
-#include "DocxLite.hpp"
+#include <docxlite/docxlite.hpp> // Modular C++20 API
+// #include "DocxLite.hpp"       // Legacy backwards-compatibility header
 ```
 
 ### 1. Document Lifecycle: Create, Open, Inspect & Save
@@ -110,7 +112,7 @@ std::string full_text = doc.get_text();
 // Append new content
 doc.add_paragraph("Appended paragraph", {.bold = true, .font_size_pt = 12.0});
 
-// Save atomically (writes to a temporary .tmp file first)
+// Save atomically (writes to a temporary .tmp file first to prevent corruption)
 if (!doc.save("output.docx")) {
     const auto& err = doc.last_error_info();
     std::cerr << "Save error [" << err.system_code << "]: " << err.message << "\n";
@@ -359,9 +361,9 @@ If `report.docx` is locked by an open Microsoft Word instance during `save()`, `
 ## Internal Architecture & Reliability Guarantees
 
 1. **Deterministic XSD Sequence Sorting (`sort_pPr`, `sort_tcPr`, `sort_trPr`, `sort_tblPr`, `sort_sect_pr`)**  
-   The ECMA-376 specification mandates a strict child element order (`xsd:sequence`). For instance, inside `<w:tcPr>`, `<w:gridSpan>` must appear after `<w:tcW>` and before `<w:vMerge>`, `<w:tcBorders>`, and `<w:shd>`. `DocxLite` lets you call property setters in any order and automatically sorts the underlying XML nodes to match the schema.
+   The ECMA-376 specification mandates a strict child element order (`xsd:sequence`). `DocxLite` lets you call property setters in any order and automatically sorts the underlying XML nodes using C++20 tag-ranking concepts to perfectly match the schema.
 2. **OPC Relationship & Content-Type Graph Preservation**  
-   When `open()` is called on an existing document, `DocxLite` loads and retains the DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`. During `save()`, new relationships are upserted into the existing graph while untouched parts (themes, custom styles, font tables, footnotes) are copied directly into the output container.
+   When `open()` is called on an existing document, `DocxLite` loads and retains the DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`. During `save()`, new relationships are seamlessly upserted into the existing graph.
 3. **Zero-RAM Lazy Media Streaming**  
    Opening a `.docx` containing hundreds of megabytes of high-resolution images consumes virtually zero extra memory: `DocxLite` indexes only the relationship metadata and streams the compressed binary entries directly from the source ZIP archive into the destination archive during `save()` via `mz_zip_writer_add_from_zip_reader`.
 
@@ -371,14 +373,19 @@ If `report.docx` is locked by an open Microsoft Word instance during `save()`, `
 
 ```text
 DocxLite/
-├── src/
-│   ├── DocxLite.hpp          # Public C++20 API header
-│   └── DocxLite.cpp          # OpenXML transformations, XSD sorting & OPC packaging
-├── vendor/
-│   ├── pugixml/              # Bundled fast XML DOM parser (pugixml)
-│   └── miniz/                # Bundled ZIP/Deflate compression library (miniz)
-├── main.cpp                  # Comprehensive showcase & round-trip integration test
-├── CMakeLists.txt            # CMake build configuration & CTest registration
-├── README.md                 # Russian documentation
-└── README.en.md              # English documentation
+├── include/docxlite/       # Modular C++20 Public API Headers
+│   ├── docxlite.hpp        # Umbrella Header
+│   ├── types.hpp           # Enums, structs, and error codes
+│   ├── text_run.hpp        # Text chunk styling
+│   ├── objects.hpp         # TextBoxes and OMML Equations
+│   ├── paragraph.hpp       # Paragraph formatting and lists
+│   ├── table.hpp           # Tables Pro engine (TableCell, TableRow, Table)
+│   ├── header_footer.hpp   # Headers, footers, and page fields
+│   └── document.hpp        # Central Document Facade
+├── src/                    # Translation Units (*.cpp)
+│   ├── detail/             # Private Core: XSD sorters and RAII ZIP guards
+│   └── DocxLite.hpp        # Legacy backwards-compatibility shim
+├── vendor/                 # Vendored Dependencies: pugixml & miniz
+├── main.cpp                # Comprehensive Showcase & Unit/Integration Tests
+└── CMakeLists.txt          # CMake Static Library Build Configuration
 ```
