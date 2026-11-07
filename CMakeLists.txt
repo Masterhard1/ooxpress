@@ -1,8 +1,24 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(DocxLite VERSION 1.2.0 LANGUAGES C CXX)
 
 
+project(DocxLite
+
+        VERSION 1.0.0
+
+        DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
+
+        LANGUAGES C CXX
+
+)
+
+
+
+# ============================================================================
+
+# C++20 Standard & Global Compiler Flags
+
+# ============================================================================
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -10,21 +26,115 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-
-
-option(DOCXLITE_BUILD_TESTS "Build DocxLite unit and round-trip tests" ON)
-
-option(DOCXLITE_BUILD_EXAMPLES "Build DocxLite usage examples" ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 
 
-add_library(DocxLite STATIC
+option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ON)
+
+option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ON)
+
+option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsanitize=fuzzer)" OFF)
+
+
+
+if(DOCXLITE_BUILD_TESTS)
+
+    enable_testing()
+
+endif()
+
+
+
+# ============================================================================
+
+# Embedded Vendored Dependencies (pugixml & miniz)
+
+# ============================================================================
+
+set(VENDOR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
+
+
+
+add_library(DocxLiteVendor STATIC
+
+        ${VENDOR_DIR}/pugixml/pugixml.cpp
+
+        ${VENDOR_DIR}/pugixml/pugixml.hpp
+
+        ${VENDOR_DIR}/pugixml/pugiconfig.hpp
+
+        ${VENDOR_DIR}/miniz/miniz.c
+
+        ${VENDOR_DIR}/miniz/miniz.h
+
+)
+
+
+
+target_include_directories(DocxLiteVendor
+
+        PUBLIC
+
+        ${VENDOR_DIR}
+
+        ${VENDOR_DIR}/pugixml
+
+        ${VENDOR_DIR}/miniz
+
+)
+
+
+
+if(MSVC)
+
+    target_compile_definitions(DocxLiteVendor PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+    target_compile_options(DocxLiteVendor PRIVATE /W3 /utf-8)
+
+else()
+
+    target_compile_options(DocxLiteVendor PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
+endif()
+
+
+
+# ============================================================================
+
+# Core Static Library: DocxLite
+
+# ============================================================================
+
+set(DOCXLITE_PUBLIC_HEADERS
+
+        include/docxlite/docxlite.hpp
+
+        include/docxlite/types.hpp
+
+        include/docxlite/text_run.hpp
+
+        include/docxlite/objects.hpp
+
+        include/docxlite/paragraph.hpp
+
+        include/docxlite/table.hpp
+
+        include/docxlite/header_footer.hpp
+
+        include/docxlite/document.hpp
+
+)
+
+
+
+set(DOCXLITE_SOURCES
 
         src/text_run.cpp
 
-        src/paragraph.cpp
-
         src/objects.cpp
+
+        src/paragraph.cpp
 
         src/table.cpp
 
@@ -34,9 +144,19 @@ add_library(DocxLite STATIC
 
         src/detail/xml_utils.cpp
 
-        vendor/pugixml/pugixml.cpp
+        src/detail/xml_utils.hpp
 
-        vendor/miniz/miniz.c
+        src/detail/zip_archive.hpp
+
+)
+
+
+
+add_library(DocxLite STATIC
+
+        ${DOCXLITE_PUBLIC_HEADERS}
+
+        ${DOCXLITE_SOURCES}
 
 )
 
@@ -48,37 +168,81 @@ target_include_directories(DocxLite
 
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/pugixml>
-
         $<INSTALL_INTERFACE:include>
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
 
         PRIVATE
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/miniz
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+
+        ${VENDOR_DIR}
+
+        ${VENDOR_DIR}/pugixml
+
+        ${VENDOR_DIR}/miniz
 
 )
 
 
 
+target_link_libraries(DocxLite PUBLIC DocxLiteVendor)
+
+
+
 if(MSVC)
 
-    target_compile_options(DocxLite PRIVATE /W4 /utf-8)
+    target_compile_definitions(DocxLite PUBLIC _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING)
+
+    target_compile_options(DocxLite PRIVATE
+
+            /W4
+
+            /utf-8
+
+            /permissive-
+
+            /Zc:__cplusplus
+
+            $<$<CONFIG:Release>:/O2 /Ob2 /Oi /Ot /GL>
+
+    )
+
+    set_property(TARGET DocxLite PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 else()
 
-    target_compile_options(DocxLite PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(DocxLite PRIVATE
+
+            -Wall
+
+            -Wextra
+
+            -Wpedantic
+
+            -Wconversion
+
+            -Wsign-conversion
+
+            -Wshadow
+
+            -Wnon-virtual-dtor
+
+            $<$<CONFIG:Release>:-O3 -march=native>
+
+    )
 
 endif()
 
 
 
+# ============================================================================
+
+# Modular Test Suites (tests/) & Fuzz Targets (tests/fuzz/)
+
+# ============================================================================
+
 if(DOCXLITE_BUILD_TESTS)
-
-    enable_testing()
-
-
 
     set(DOCXLITE_TEST_TARGETS
 
@@ -94,6 +258,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_roundtrip
 
+            test_advanced_features
+
     )
 
 
@@ -103,6 +269,18 @@ if(DOCXLITE_BUILD_TESTS)
         add_executable(${test_name} tests/${test_name}.cpp)
 
         target_link_libraries(${test_name} PRIVATE DocxLite)
+
+        target_include_directories(${test_name} PRIVATE
+
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+                ${VENDOR_DIR}
+
+                ${VENDOR_DIR}/pugixml
+
+                ${VENDOR_DIR}/miniz
+
+        )
 
         if(MSVC)
 
@@ -118,9 +296,99 @@ if(DOCXLITE_BUILD_TESTS)
 
     endforeach()
 
+
+
+    # Цели фаззинга (tests/fuzz/)
+
+    set(DOCXLITE_FUZZ_TARGETS
+
+            fuzz_open_from_memory
+
+            fuzz_table_merges
+
+            fuzz_template_engine
+
+    )
+
+
+
+    foreach(fuzz_name IN LISTS DOCXLITE_FUZZ_TARGETS)
+
+        add_executable(${fuzz_name} tests/fuzz/${fuzz_name}.cpp)
+
+        target_link_libraries(${fuzz_name} PRIVATE DocxLite)
+
+        target_include_directories(${fuzz_name} PRIVATE
+
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+                ${VENDOR_DIR}
+
+                ${VENDOR_DIR}/pugixml
+
+                ${VENDOR_DIR}/miniz
+
+        )
+
+
+
+        if(DOCXLITE_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+
+            target_compile_definitions(${fuzz_name} PRIVATE DOCXLITE_LIBFUZZER_BUILD=1)
+
+            target_compile_options(${fuzz_name} PRIVATE -fsanitize=fuzzer,address -g -O1)
+
+            target_link_options(${fuzz_name} PRIVATE -fsanitize=fuzzer,address)
+
+        else()
+
+            # В обычном режиме компилируется как smoke-тест
+
+            add_test(NAME ${fuzz_name}_smoke COMMAND ${fuzz_name})
+
+        endif()
+
+    endforeach()
+
+
+
+    # Таргет docx_test для совместимости со старыми раннерами CLion
+
+    add_executable(docx_test tests/test_roundtrip.cpp)
+
+    target_link_libraries(docx_test PRIVATE DocxLite)
+
+    target_include_directories(docx_test PRIVATE
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+            ${VENDOR_DIR}
+
+            ${VENDOR_DIR}/pugixml
+
+            ${VENDOR_DIR}/miniz
+
+    )
+
+    if(MSVC)
+
+        target_compile_options(docx_test PRIVATE /W4 /utf-8)
+
+    else()
+
+        target_compile_options(docx_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    endif()
+
 endif()
 
 
+
+# ============================================================================
+
+# Usage Examples (examples/)
+
+# ============================================================================
 
 if(DOCXLITE_BUILD_EXAMPLES)
 
@@ -141,6 +409,18 @@ if(DOCXLITE_BUILD_EXAMPLES)
         add_executable(${example_name} examples/${example_name}.cpp)
 
         target_link_libraries(${example_name} PRIVATE DocxLite)
+
+        target_include_directories(${example_name} PRIVATE
+
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+                ${VENDOR_DIR}
+
+                ${VENDOR_DIR}/pugixml
+
+                ${VENDOR_DIR}/miniz
+
+        )
 
         if(MSVC)
 

@@ -10,19 +10,25 @@
 
 namespace docxlite {
 
+class Document;
+
 // Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro)
 class TableCell {
     pugi::xml_node m_node;
+    Document* m_document = nullptr;
 
 public:
     TableCell() noexcept = default;
-    explicit TableCell(pugi::xml_node node) noexcept : m_node(node) {}
+    explicit TableCell(pugi::xml_node node, Document* doc = nullptr) noexcept
+        : m_node(node), m_document(doc) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] Document* document() const noexcept { return m_document; }
     [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
     explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
+    [[nodiscard]] std::string get_text() const { return text(); }
     void set_text(std::string_view text, const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
@@ -31,18 +37,22 @@ public:
     // Горизонтальное объединение ячеек (<w:gridSpan w:val="..."/>)
     void set_grid_span(int span);
     [[nodiscard]] int grid_span() const noexcept;
+    [[nodiscard]] int get_grid_span() const noexcept { return grid_span(); }
 
     // Вертикальное объединение ячеек (<w:vMerge/>)
     void set_vertical_merge(VerticalMergeType type);
     [[nodiscard]] VerticalMergeType vertical_merge() const noexcept;
+    [[nodiscard]] VerticalMergeType get_vertical_merge() const noexcept { return vertical_merge(); }
 
     // Фоновая заливка ячейки (<w:shd w:val="clear" w:color="auto" w:fill="..."/>)
     void set_background_color(std::string_view hex_color, ThemeColor theme = ThemeColor::None);
     [[nodiscard]] std::string background_color() const;
+    [[nodiscard]] std::string get_background_color() const { return background_color(); }
 
     // Вертикальное выравнивание текста внутри ячейки (<w:vAlign w:val="..."/>)
     void set_vertical_alignment(CellVerticalAlign align);
     [[nodiscard]] CellVerticalAlign vertical_alignment() const noexcept;
+    [[nodiscard]] CellVerticalAlign get_vertical_alignment() const noexcept { return vertical_alignment(); }
 
     // Индивидуальные границы ячейки (<w:tcBorders>)
     void set_border(BorderPosition pos, const Border& border);
@@ -52,6 +62,7 @@ public:
     void set_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
     void set_margins(const CellMargins& margins);
     [[nodiscard]] CellMargins margins() const noexcept;
+    [[nodiscard]] CellMargins get_margins() const noexcept { return margins(); }
 
     // Запрет переноса слов внутри ячейки (<w:noWrap/>)
     void set_no_wrap(bool no_wrap = true);
@@ -60,18 +71,23 @@ public:
     // Ширина ячейки (<w:tcW>)
     void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
     [[nodiscard]] double width() const noexcept;
+    [[nodiscard]] double get_width() const noexcept { return width(); }
     [[nodiscard]] TableWidthType width_type() const noexcept;
+    [[nodiscard]] TableWidthType get_width_type() const noexcept { return width_type(); }
 };
 
 // Строка таблицы <w:tr> (с поддержкой функций Таблиц Pro)
 class TableRow {
     pugi::xml_node m_node;
+    Document* m_document = nullptr;
 
 public:
     TableRow() noexcept = default;
-    explicit TableRow(pugi::xml_node node) noexcept : m_node(node) {}
+    explicit TableRow(pugi::xml_node node, Document* doc = nullptr) noexcept
+        : m_node(node), m_document(doc) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] Document* document() const noexcept { return m_document; }
     [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
     explicit operator bool() const noexcept { return is_valid(); }
 
@@ -89,23 +105,35 @@ public:
     // Высота строки таблицы (<w:trHeight w:val="..." w:hRule="..."/>)
     void set_height(double height_pt, RowHeightRule rule = RowHeightRule::AtLeast);
     [[nodiscard]] double height() const noexcept;
+    [[nodiscard]] double get_height() const noexcept { return height(); }
     [[nodiscard]] RowHeightRule height_rule() const noexcept;
 };
 
 // Таблица документа <w:tbl> (с поддержкой <w:tblGrid> и функций Таблиц Pro)
 class Table {
     pugi::xml_node m_node;
+    Document* m_document = nullptr;
 
 public:
     Table() noexcept = default;
-    explicit Table(pugi::xml_node node) noexcept : m_node(node) {}
+    explicit Table(pugi::xml_node node, Document* doc = nullptr) noexcept
+        : m_node(node), m_document(doc) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] Document* document() const noexcept { return m_document; }
     [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
     explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableRow> rows() const;
     TableRow add_row();
+
+    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge>
+    TableRow insert_row(size_t index);
+    bool remove_row(size_t index);
+
+    // Именованный стиль таблицы из word/styles.xml (<w:tblStyle w:val="..."/>)
+    [[nodiscard]] std::string style_id() const;
+    void set_style_id(std::string_view id);
 
     [[nodiscard]] size_t row_count() const noexcept;
     [[nodiscard]] size_t column_count() const noexcept;
@@ -114,15 +142,18 @@ public:
     // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек
     void set_column_widths(const std::vector<double>& widths_pt);
     [[nodiscard]] std::vector<double> column_widths() const;
+    [[nodiscard]] std::vector<double> get_column_widths() const { return column_widths(); }
 
     // Общая ширина таблицы (<w:tblW>)
     void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
     [[nodiscard]] double width() const noexcept;
+    [[nodiscard]] double get_width() const noexcept { return width(); }
     [[nodiscard]] TableWidthType width_type() const noexcept;
 
     // Горизонтальное выравнивание таблицы на странице (<w:jc>)
     void set_alignment(Alignment align);
     [[nodiscard]] Alignment alignment() const noexcept;
+    [[nodiscard]] Alignment get_alignment() const noexcept { return alignment(); }
 
     // Отступ таблицы от левого поля страницы (<w:tblInd>)
     void set_indent(double indent_pt);
@@ -139,9 +170,9 @@ public:
     void clear_borders();
 
     // Высокоуровневое объединение ячеек по горизонтали, вертикали и прямоугольному диапазону
-    void merge_cells_horizontal(size_t row, size_t start_col, size_t span);
-    void merge_cells_vertical(size_t col, size_t start_row, size_t count);
-    void merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);
+    bool merge_cells_horizontal(size_t row, size_t start_col, size_t span);
+    bool merge_cells_vertical(size_t col, size_t start_row, size_t count);
+    bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);
 };
 
 } // namespace docxlite

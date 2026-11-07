@@ -20,9 +20,11 @@ public:
     explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string_view text() const noexcept;
+    [[nodiscard]] std::string_view get_text() const noexcept { return text(); }
     void set_text(std::string_view new_text);
 
     [[nodiscard]] TextStyle style() const noexcept;
+    [[nodiscard]] TextStyle get_style() const noexcept { return style(); }
     void set_style(const TextStyle& style);
 
     [[nodiscard]] bool is_bold() const noexcept;

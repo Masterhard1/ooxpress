@@ -11,20 +11,26 @@
 
 namespace docxlite {
 
+class Document;
+
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
 class Paragraph {
     pugi::xml_node m_node;
+    Document* m_document = nullptr;
 
 public:
     Paragraph() noexcept = default;
-    explicit Paragraph(pugi::xml_node node) noexcept : m_node(node) {}
+    explicit Paragraph(pugi::xml_node node, Document* doc = nullptr) noexcept
+        : m_node(node), m_document(doc) {}
 
     [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
+    [[nodiscard]] Document* document() const noexcept { return m_document; }
     [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
     explicit operator bool() const noexcept { return is_valid(); }
 
     // Склеивает весь текст абзаца (включая переносы строк и табуляции)
     [[nodiscard]] std::string text() const;
+    [[nodiscard]] std::string get_text() const { return text(); }
 
     // Возвращает список всех форматированных фрагментов внутри абзаца
     [[nodiscard]] std::vector<TextRun> runs() const;
@@ -47,16 +53,30 @@ public:
 
     // Выравнивание абзаца (Left, Center, Right, Justify)
     [[nodiscard]] Alignment alignment() const noexcept;
+    [[nodiscard]] Alignment get_alignment() const noexcept { return alignment(); }
     void set_alignment(Alignment align);
 
     // Уровень заголовка (0 = обычный текст, 1..6 = Heading 1..6)
     [[nodiscard]] int heading_level() const noexcept;
+    [[nodiscard]] int get_heading_level() const noexcept { return heading_level(); }
     void set_heading_level(int level);
+
+    // Именованный стиль абзаца из word/styles.xml (<w:pStyle w:val="..."/>)
+    [[nodiscard]] std::string style_id() const;
+    void set_style_id(std::string_view id);
 
     // Маркированные и нумерованные списки (level: 0..8 — уровень вложенности списка)
     [[nodiscard]] ListType list_type() const noexcept;
     [[nodiscard]] int list_level() const noexcept;
     void set_list(ListType type, int level = 0);
+
+    // Сноски (Footnotes), концевые сноски (Endnotes) и комментарии рецензирования (Comments)
+    int add_footnote(std::string_view text, const TextStyle& style = {});
+    int add_endnote(std::string_view text, const TextStyle& style = {});
+    int add_comment(std::string_view text,
+                    std::string_view author = "DocxLite",
+                    std::string_view initials = "DL",
+                    std::string_view date_iso8601 = "2026-11-07T00:00:00Z");
 
     // Вставка векторной фигуры в абзац
     TextRun add_shape(const ShapeInfo& shape);

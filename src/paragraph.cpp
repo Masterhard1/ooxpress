@@ -1,4 +1,5 @@
 #include "docxlite/paragraph.hpp"
+#include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <algorithm>
@@ -443,6 +444,61 @@ void Paragraph::set_heading_level(int level) {
         ensure_attr(ensure_child(pPr, "w:outlineLvl"), "w:val").set_value(clamped - 1);
     }
     sort_pPr(pPr);
+}
+
+std::string Paragraph::style_id() const {
+    if (!m_node) return {};
+    pugi::xml_node st = m_node.child("w:pPr").child("w:pStyle");
+    return st ? st.attribute("w:val").as_string() : "";
+}
+
+void Paragraph::set_style_id(std::string_view id) {
+    if (!m_node) return;
+    pugi::xml_node pPr = ensure_pPr(m_node);
+    if (id.empty()) {
+        pPr.remove_child("w:pStyle");
+    } else {
+        ensure_attr(ensure_child(pPr, "w:pStyle"), "w:val").set_value(id.data(), id.size());
+    }
+    sort_pPr(pPr);
+}
+
+int Paragraph::add_footnote(std::string_view text, const TextStyle& style) {
+    if (m_document) {
+        return m_document->add_footnote(*this, text, style);
+    }
+    if (!m_node) return -1;
+    pugi::xml_node r = m_node.append_child("w:r");
+    pugi::xml_node rPr = ensure_rPr(r);
+    ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val") = "superscript";
+    sort_rPr(rPr);
+    pugi::xml_node ref = r.append_child("w:footnoteReference");
+    ensure_attr(ref, "w:id").set_value(1);
+    return 1;
+}
+
+int Paragraph::add_endnote(std::string_view text, const TextStyle& style) {
+    if (m_document) {
+        return m_document->add_endnote(*this, text, style);
+    }
+    if (!m_node) return -1;
+    pugi::xml_node r = m_node.append_child("w:r");
+    pugi::xml_node rPr = ensure_rPr(r);
+    ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val") = "superscript";
+    sort_rPr(rPr);
+    pugi::xml_node ref = r.append_child("w:endnoteReference");
+    ensure_attr(ref, "w:id").set_value(1);
+    return 1;
+}
+
+int Paragraph::add_comment(std::string_view text,
+                           std::string_view author,
+                           std::string_view initials,
+                           std::string_view date_iso8601) {
+    if (m_document) {
+        return m_document->add_comment(*this, text, author, initials, date_iso8601);
+    }
+    return -1;
 }
 
 ListType Paragraph::list_type() const noexcept {

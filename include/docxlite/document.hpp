@@ -20,6 +20,11 @@
 
 namespace docxlite {
 
+namespace detail {
+class ZipReaderGuard;
+class ZipWriterGuard;
+} // namespace detail
+
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
 // C++20 Concept для проверки строковых типов в шаблонизаторе
@@ -30,6 +35,8 @@ class Document {
     pugi::xml_document m_doc;
     pugi::xml_node m_body;
     std::filesystem::path m_source_path;
+    std::vector<std::byte> m_source_memory_archive; // Исходный архив в RAM для Zero-RAM стриминга при open_from_memory
+    SecurityLimits m_security_limits{};
     mutable ErrorInfo m_last_error_info;
 
     // Сохраненные DOM-деревья служебных пакетов OPC для предотвращения потери связей при редактировании
@@ -41,6 +48,18 @@ class Document {
 
     pugi::xml_document m_settings_doc;
     bool m_has_settings_doc = false;
+
+    pugi::xml_document m_styles_doc;
+    bool m_has_styles_doc = false;
+
+    pugi::xml_document m_footnotes_doc;
+    bool m_has_footnotes_doc = false;
+
+    pugi::xml_document m_endnotes_doc;
+    bool m_has_endnotes_doc = false;
+
+    pugi::xml_document m_comments_doc;
+    bool m_has_comments_doc = false;
 
     pugi::xml_document m_core_props_doc;
     bool m_has_core_props_doc = false;
@@ -90,26 +109,53 @@ class Document {
     std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
     int m_next_bookmark_id = 1;
+    int m_next_footnote_id = 1;
+    int m_next_endnote_id = 1;
+    int m_next_comment_id = 1;
     bool m_different_odd_even = false;
 
+    void reset_state();
     void ensure_namespaces();
+    void ensure_styles_initialized();
+    void ensure_footnotes_initialized();
+    void ensure_endnotes_initialized();
+    void ensure_comments_initialized();
+    bool load_from_zip_reader(detail::ZipReaderGuard& reader, std::string_view source_label);
+    bool write_to_zip_writer(detail::ZipWriterGuard& writer, std::string_view target_label) const;
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 
 public:
     Document() = default;
 
-    // Генератор уникальных идентификаторов для графических объектов и закладок
+    // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
     [[nodiscard]] std::size_t next_docpr_id() noexcept { return ++m_next_docpr_id; }
     [[nodiscard]] int next_bookmark_id() noexcept { return ++m_next_bookmark_id; }
+    [[nodiscard]] int next_footnote_id() noexcept { return m_next_footnote_id++; }
+    [[nodiscard]] int next_endnote_id() noexcept { return m_next_endnote_id++; }
+    [[nodiscard]] int next_comment_id() noexcept { return m_next_comment_id++; }
+
+    // Управление лимитами безопасности парсера (защита от ZIP-бомб и переполнения памяти)
+    void set_security_limits(const SecurityLimits& limits) noexcept { m_security_limits = limits; }
+    [[nodiscard]] const SecurityLimits& security_limits() const noexcept { return m_security_limits; }
+
+    // Запись ошибки из дочерних компонентов (например, Table при выходе за границы сетки)
+    void report_error(ErrorCode code, std::string_view msg) const { set_error(code, msg); }
 
     // Получение описания последней ошибки при открытии или сохранении
     [[nodiscard]] std::string last_error() const noexcept { return m_last_error_info.message; }
     [[nodiscard]] ErrorCode last_error_code() const noexcept { return m_last_error_info.code; }
     [[nodiscard]] const ErrorInfo& last_error_info() const noexcept { return m_last_error_info; }
 
-    // Открывает существующий .docx или создает базовую структуру нового документа в памяти
+    // Открывает существующий .docx с диска, из буфера в памяти или создает пустой документ
     bool open(const std::filesystem::path& file_path);
+    bool open_from_memory(std::span<const std::byte> buffer);
+    bool open_from_memory(std::span<const std::uint8_t> buffer);
     void create_empty();
+
+    // Сохраняет документ в файл на диске или напрямую в буфер оперативной памяти
+    bool save(const std::filesystem::path& file_path = {}) const;
+    bool save_to_memory(std::vector<std::byte>& out_buffer) const;
+    bool save_to_memory(std::vector<std::uint8_t>& out_buffer) const;
 
     // Полностью очищает содержимое тела документа (оставляя настройки страницы)
     void clear();
@@ -139,6 +185,27 @@ public:
     // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip
     void set_properties(const DocumentProperties& props);
     [[nodiscard]] const DocumentProperties& properties() const noexcept { return m_properties; }
+
+    // Управление таблицей стилей (word/styles.xml): глобальный шрифт по умолчанию (<w:docDefaults>) и пользовательские стили
+    void set_default_font(std::string_view font_family, double font_size_pt = 11.0, std::string_view color_hex = "");
+    [[nodiscard]] TextStyle default_font() const;
+    void add_style(const StyleDefinition& style_def);
+    [[nodiscard]] bool has_style(std::string_view style_id) const;
+
+    // Сноски (word/footnotes.xml) и концевые сноски (word/endnotes.xml)
+    int add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
+    int add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
+    [[nodiscard]] std::vector<NoteInfo> footnotes() const;
+    [[nodiscard]] std::vector<NoteInfo> endnotes() const;
+
+    // Комментарии рецензирования (word/comments.xml) и санитизация документа (принятие ревизий и удаление комментариев)
+    int add_comment(Paragraph target_paragraph,
+                    std::string_view text,
+                    std::string_view author = "DocxLite",
+                    std::string_view initials = "DL",
+                    std::string_view date_iso8601 = "2026-11-07T00:00:00Z");
+    [[nodiscard]] std::vector<CommentInfo> comments() const;
+    void accept_all_revisions_and_strip_comments();
 
     // Управление цветом фона страницы (Page Background)
     void set_page_color(std::string_view hex_color);
@@ -195,19 +262,14 @@ public:
     void set_different_odd_even_pages(bool different = true);
     [[nodiscard]] bool different_odd_even_pages() const noexcept;
 
-    // Сохраняет документ в файл (перепаковывает архив)
-    bool save(const std::filesystem::path& file_path = {}) const;
-
     // Быстрое извлечение всего сырого текста документа (включая таблицы)
     [[nodiscard]] std::string get_text() const;
 
     // Шаблонизатор (Mail Merge): глобальная замена плейсхолдеров во всех контейнерах документа
-    // (тело документа, таблицы, вложенные таблицы, колонтитулы, TextBox <wps:txbx>, VML-фигуры и подписи)
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
     std::size_t replace_all(const std::unordered_map<std::string, std::string>& replacements);
 
-    // Табличный Mail Merge: клонирование строк <w:tr>, содержащих блочные теги {{#block_name}} ... {{/block_name}},
-    // по числу элементов в rows_data с сохранением геометрии <w:tcPr>, <w:trPr> и границ ячеек
+    // Табличный Mail Merge: клонирование строк <w:tr>, содержащих блочные теги {{#block_name}} ... {{/block_name}}
     std::size_t merge_table_rows(std::string_view block_name, std::span<const TemplateRowData> rows_data);
 
     // Комбинированный проход шаблонизатора: сначала клонирует блочные строки таблиц, затем выполняет глобальную замену
@@ -215,9 +277,10 @@ public:
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
-    // Работа с абзацами
+    // Работа с абзацами (навигация, позиционная вставка до/после и удаление)
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+    Paragraph insert_paragraph_before(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     bool remove_paragraph(const Paragraph& target);
 

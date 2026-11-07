@@ -21,6 +21,9 @@ enum class ErrorCode {
     TempFileRenameFailed,       // Не удалось переименовать временный .tmp в целевой файл
     RelationshipNotFound,       // Не найдена связь rId в word/_rels/document.xml.rels
     MediaReadFailed,            // Не удалось прочитать внешний файл картинки
+    DecompressionLimitExceeded, // Превышен лимит распаковки или обнаружена ZIP-бомба (аномальный коэффициент сжатия)
+    SecurityViolation,          // Обнаружена попытка Path Traversal (../ или абсолютный путь) в связях OPC
+    InvalidTableCoordinates,    // Выход за границы сетки таблицы или поврежденная структура <w:tblGrid>
     UnknownError                // Непредвиденная внутренняя ошибка
 };
 
@@ -30,6 +33,91 @@ struct ErrorInfo {
     std::string message;
     std::string target_path;
     int system_code = 0; // Код ошибки операционной системы (errno / GetLastError)
+};
+
+// Настраиваемые лимиты безопасности при чтении внешних архивов (защита от ZIP-бомб и DoS)
+struct SecurityLimits {
+    std::size_t max_single_part_bytes = 64ULL * 1024ULL * 1024ULL;  // Макс. размер одной распакованной XML-части (64 МБ)
+    std::size_t max_total_xml_bytes = 256ULL * 1024ULL * 1024ULL;   // Суммарный лимит распаковки XML в RAM (256 МБ)
+    double max_compression_ratio = 1000.0;                          // Макс. допустимая степень сжатия (1000:1)
+    std::size_t max_archive_entries = 10000;                        // Макс. количество файлов внутри ZIP-контейнера
+};
+
+// Информация о сноске или концевой сноске (word/footnotes.xml, word/endnotes.xml)
+struct NoteInfo {
+    int id = 0;
+    std::string text;
+    bool is_endnote = false;
+};
+
+// Информация о комментарии рецензирования (word/comments.xml)
+struct CommentInfo {
+    int id = 0;
+    std::string author;
+    std::string initials;
+    std::string date_iso8601 = "2026-11-07T00:00:00Z";
+    std::string text;
+};
+
+enum class Alignment {
+    Left,
+    Center,
+    Right,
+    Justify
+};
+
+// Вертикальное позиционирование текста (обычный, степень/верхний индекс, нижний индекс)
+enum class VerticalAlign {
+    Baseline,
+    Superscript, // Степень (вверху мелким шрифтом)
+    Subscript    // Индекс (внизу мелким шрифтом)
+};
+
+// Цвета системной темы Office/Word
+enum class ThemeColor {
+    None,
+    Dark1,
+    Light1,
+    Dark2,
+    Light2,
+    Accent1,
+    Accent2,
+    Accent3,
+    Accent4,
+    Accent5,
+    Accent6,
+    Hyperlink,
+    FollowedHyperlink
+};
+
+// Параметры форматирования текста (порядок полей фиксирован для C++20 Designated Initializers)
+struct TextStyle {
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    bool strikethrough = false;
+    VerticalAlign vert_align = VerticalAlign::Baseline;
+    double font_size_pt = 0.0;                 // Размер в пунктах (например, 14.0 -> в XML <w:sz w:val="28"/>)
+    std::string color_hex;                     // Цвет текста в HEX без '#', например "FF0000"
+    ThemeColor theme_color = ThemeColor::None; // Цвет из темы Office
+    std::string theme_shade;                   // Тень темы в HEX (например "BF")
+    std::string theme_tint;                    // Осветление темы в HEX (например "80")
+    std::string font_family;                   // Имя шрифта, например "Times New Roman" или "Calibri"
+    std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta"
+    std::string background_hex;                // Фоновая заливка символов текста в HEX (shading)
+};
+
+// Описание пользовательского именованного стиля абзаца или символов для word/styles.xml
+struct StyleDefinition {
+    std::string style_id;
+    std::string name;
+    std::string based_on = "Normal";
+    bool is_character_style = false;
+    Alignment alignment = Alignment::Left;
+    double space_before_pt = 0.0;
+    double space_after_pt = 0.0;
+    double line_spacing_multiplier = 1.15;
+    TextStyle text_style{};
 };
 
 // Набор типовых символов для математики, верстки и типографики
@@ -174,42 +262,11 @@ struct ColumnsConfig {
     bool equal_width = true;     // Колонки равной ширины
 };
 
-enum class Alignment {
-    Left,
-    Center,
-    Right,
-    Justify
-};
-
-// Вертикальное позиционирование текста (обычный, степень/верхний индекс, нижний индекс)
-enum class VerticalAlign {
-    Baseline,
-    Superscript, // Степень (вверху мелким шрифтом)
-    Subscript    // Индекс (внизу мелким шрифтом)
-};
-
 // Режимы расчета межстрочного интервала
 enum class LineSpacingRule {
     Multiple, // Кратный (1.0, 1.15, 1.5, 2.0 строки)
     Exact,    // Точный в пунктах (например, ровно 18 пт)
     AtLeast   // Не менее указанного в пунктах
-};
-
-// Цвета системной темы Office/Word
-enum class ThemeColor {
-    None,
-    Dark1,
-    Light1,
-    Dark2,
-    Light2,
-    Accent1,
-    Accent2,
-    Accent3,
-    Accent4,
-    Accent5,
-    Accent6,
-    Hyperlink,
-    FollowedHyperlink
 };
 
 // Стиль отображения границы
@@ -385,23 +442,6 @@ struct ChartInfo {
     ChartType type = ChartType::Bar;
     double width_px = 0.0;
     double height_px = 0.0;
-};
-
-// Параметры форматирования текста (порядок полей фиксирован для C++20 Designated Initializers)
-struct TextStyle {
-    bool bold = false;
-    bool italic = false;
-    bool underline = false;
-    bool strikethrough = false;
-    VerticalAlign vert_align = VerticalAlign::Baseline;
-    double font_size_pt = 0.0;                 // Размер в пунктах (например, 14.0 -> в XML <w:sz w:val="28"/>)
-    std::string color_hex;                     // Цвет текста в HEX без '#', например "FF0000"
-    ThemeColor theme_color = ThemeColor::None; // Цвет из темы Office
-    std::string theme_shade;                   // Тень темы в HEX (например "BF")
-    std::string theme_tint;                    // Осветление темы в HEX (например "80")
-    std::string font_family;                   // Имя шрифта, например "Times New Roman" или "Calibri"
-    std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta"
-    std::string background_hex;                // Фоновая заливка символов текста в HEX (shading)
 };
 
 // Описание встроенного в документ изображения

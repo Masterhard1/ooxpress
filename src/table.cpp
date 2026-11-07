@@ -1,4 +1,5 @@
 #include "docxlite/table.hpp"
+#include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <algorithm>
@@ -36,7 +37,7 @@ std::vector<Paragraph> TableCell::paragraphs() const {
     std::vector<Paragraph> res;
     if (!m_node) return res;
     for (pugi::xml_node p : m_node.children("w:p")) {
-        res.emplace_back(p);
+        res.emplace_back(p, m_document);
     }
     return res;
 }
@@ -47,13 +48,13 @@ Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style
     // Если в ячейке ровно один полностью пустой <w:p>, переиспользуем его.
     pugi::xml_node first_p = m_node.child("w:p");
     if (first_p && !first_p.next_sibling("w:p") && !first_p.first_child()) {
-        Paragraph para(first_p);
+        Paragraph para(first_p, m_document);
         if (!text.empty()) para.add_run(text, style);
         return para;
     }
 
     pugi::xml_node p = m_node.append_child("w:p");
-    Paragraph para(p);
+    Paragraph para(p, m_document);
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
@@ -64,7 +65,7 @@ void TableCell::set_grid_span(int span) {
     if (span <= 1) {
         tcPr.remove_child("w:gridSpan");
     } else {
-        ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(span);
+        ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(std::clamp(span, 1, 1024));
     }
     sort_tcPr(tcPr);
 }
@@ -72,7 +73,7 @@ void TableCell::set_grid_span(int span) {
 int TableCell::grid_span() const noexcept {
     if (!m_node) return 1;
     pugi::xml_node gs = m_node.child("w:tcPr").child("w:gridSpan");
-    return gs ? std::max(1, gs.attribute("w:val").as_int(1)) : 1;
+    return gs ? std::clamp(gs.attribute("w:val").as_int(1), 1, 1024) : 1;
 }
 
 void TableCell::set_vertical_merge(VerticalMergeType type) {
@@ -281,7 +282,7 @@ std::vector<TableCell> TableRow::cells() const {
     std::vector<TableCell> res;
     if (!m_node) return res;
     for (pugi::xml_node tc : m_node.children("w:tc")) {
-        res.emplace_back(tc);
+        res.emplace_back(tc, m_document);
     }
     return res;
 }
@@ -294,9 +295,9 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     ensure_attr(tcW, "w:w") = "0";
     ensure_attr(tcW, "w:type") = "auto";
     pugi::xml_node p = tc.append_child("w:p");
-    Paragraph para(p);
+    Paragraph para(p, m_document);
     if (!text.empty()) para.add_run(text, style);
-    return TableCell(tc);
+    return TableCell(tc, m_document);
 }
 
 void TableRow::set_header(bool is_header) {
@@ -362,14 +363,119 @@ std::vector<TableRow> Table::rows() const {
     std::vector<TableRow> res;
     if (!m_node) return res;
     for (pugi::xml_node tr : m_node.children("w:tr")) {
-        res.emplace_back(tr);
+        res.emplace_back(tr, m_document);
     }
     return res;
 }
 
 TableRow Table::add_row() {
     if (!m_node) return TableRow{};
-    return TableRow(m_node.append_child("w:tr"));
+    return insert_row(row_count());
+}
+
+TableRow Table::insert_row(size_t index) {
+    if (!m_node) return TableRow{};
+
+    std::vector<pugi::xml_node> tr_nodes;
+    for (pugi::xml_node tr : m_node.children("w:tr")) {
+        tr_nodes.push_back(tr);
+    }
+
+    pugi::xml_node new_tr;
+    if (index >= tr_nodes.size()) {
+        new_tr = m_node.append_child("w:tr");
+        index = tr_nodes.size();
+    } else {
+        new_tr = m_node.insert_child_before("w:tr", tr_nodes[index]);
+    }
+
+    // Определяем число колонок и ширины по <w:tblGrid>
+    std::vector<long long> col_twips;
+    if (pugi::xml_node grid = m_node.child("w:tblGrid")) {
+        for (pugi::xml_node gc : grid.children("w:gridCol")) {
+            col_twips.push_back(gc.attribute("w:w").as_llong(1440));
+        }
+    }
+    if (col_twips.empty()) {
+        const size_t fallback_cols = std::max<size_t>(1, column_count());
+        col_twips.assign(fallback_cols, 1440);
+    }
+
+    for (size_t c = 0; c < col_twips.size(); ++c) {
+        pugi::xml_node tc = new_tr.append_child("w:tc");
+        pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
+        pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
+        ensure_attr(tcW, "w:w").set_value(col_twips[c]);
+        ensure_attr(tcW, "w:type") = "dxa";
+
+        // Если строка вставляется внутрь активного вертикального объединения (<w:vMerge/>),
+        // наследуем статус Continue, чтобы не разорвать вертикальный диапазон
+        if (index > 0 && index < tr_nodes.size()) {
+            TableCell below_cell = cell(index + 1, c);
+            if (below_cell && below_cell.vertical_merge() == VerticalMergeType::Continue) {
+                ensure_child(tcPr, "w:vMerge");
+            }
+        }
+        sort_tcPr(tcPr);
+        tc.append_child("w:p");
+    }
+
+    return TableRow(new_tr, m_document);
+}
+
+bool Table::remove_row(size_t index) {
+    if (!m_node) return false;
+
+    std::vector<pugi::xml_node> tr_nodes;
+    for (pugi::xml_node tr : m_node.children("w:tr")) {
+        tr_nodes.push_back(tr);
+    }
+    if (index >= tr_nodes.size()) {
+        if (m_document) {
+            m_document->report_error(ErrorCode::InvalidTableCoordinates, "Индекс удаляемой строки выходит за пределы таблицы");
+        }
+        return false;
+    }
+
+    // Если удаляемая строка содержала начало вертикального объединения (<w:vMerge w:val="restart"/>),
+    // а следующая строка имеет статус Continue, повышаем следующую строку до Restart
+    if (index + 1 < tr_nodes.size()) {
+        const size_t cols = column_count();
+        for (size_t c = 0; c < cols; ++c) {
+            TableCell curr_c = cell(index, c);
+            TableCell next_c = cell(index + 1, c);
+            if (curr_c && next_c &&
+                curr_c.vertical_merge() == VerticalMergeType::Restart &&
+                next_c.vertical_merge() == VerticalMergeType::Continue) {
+                next_c.set_vertical_merge(VerticalMergeType::Restart);
+            }
+        }
+    }
+
+    m_node.remove_child(tr_nodes[index]);
+
+    // По ECMA-376 таблица обязана содержать хотя бы одну строку <w:tr>
+    if (!m_node.child("w:tr")) {
+        insert_row(0);
+    }
+    return true;
+}
+
+std::string Table::style_id() const {
+    if (!m_node) return {};
+    pugi::xml_node st = m_node.child("w:tblPr").child("w:tblStyle");
+    return st ? st.attribute("w:val").as_string() : "";
+}
+
+void Table::set_style_id(std::string_view id) {
+    if (!m_node) return;
+    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    if (id.empty()) {
+        tblPr.remove_child("w:tblStyle");
+    } else {
+        ensure_attr(ensure_child(tblPr, "w:tblStyle"), "w:val").set_value(id.data(), id.size());
+    }
+    sort_tblPr(tblPr);
 }
 
 size_t Table::row_count() const noexcept {
@@ -379,19 +485,19 @@ size_t Table::row_count() const noexcept {
 
 size_t Table::column_count() const noexcept {
     if (!m_node) return 0;
+    size_t max_cols = 0;
     if (pugi::xml_node grid = m_node.child("w:tblGrid")) {
         auto children = grid.children("w:gridCol");
-        size_t cnt = static_cast<size_t>(std::distance(children.begin(), children.end()));
-        if (cnt > 0) return cnt;
+        max_cols = static_cast<size_t>(std::distance(children.begin(), children.end()));
     }
-    if (pugi::xml_node tr = m_node.child("w:tr")) {
-        size_t total_cols = 0;
+    for (pugi::xml_node tr : m_node.children("w:tr")) {
+        size_t row_cols = 0;
         for (pugi::xml_node tc : tr.children("w:tc")) {
-            total_cols += static_cast<size_t>(TableCell(tc).grid_span());
+            row_cols += static_cast<size_t>(TableCell(tc).grid_span());
         }
-        return total_cols;
+        if (row_cols > max_cols) max_cols = row_cols;
     }
-    return 0;
+    return max_cols;
 }
 
 TableCell Table::cell(size_t r, size_t c) const {
@@ -401,15 +507,22 @@ TableCell Table::cell(size_t r, size_t c) const {
         if (cur_r == r) {
             size_t logical_col = 0;
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                size_t span = static_cast<size_t>(TableCell(tc).grid_span());
+                size_t span = static_cast<size_t>(TableCell(tc, m_document).grid_span());
                 if (c >= logical_col && c < logical_col + span) {
-                    return TableCell(tc);
+                    return TableCell(tc, m_document);
                 }
                 logical_col += span;
             }
-            break;
+            if (m_document) {
+                m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                         "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
+            }
+            return TableCell{};
         }
         ++cur_r;
+    }
+    if (m_document) {
+        m_document->report_error(ErrorCode::InvalidTableCoordinates, "Индекс строки выходит за пределы таблицы");
     }
     return TableCell{};
 }
@@ -440,7 +553,7 @@ void Table::set_column_widths(const std::vector<double>& widths_pt) {
     for (pugi::xml_node tr : m_node.children("w:tr")) {
         size_t col_idx = 0;
         for (pugi::xml_node tc : tr.children("w:tc")) {
-            TableCell cell_wrap(tc);
+            TableCell cell_wrap(tc, m_document);
             size_t span = static_cast<size_t>(cell_wrap.grid_span());
             long long cell_twips = 0;
             for (size_t k = 0; k < span && (col_idx + k) < twips.size(); ++k) {
@@ -623,8 +736,8 @@ void Table::clear_borders() {
     }
 }
 
-void Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
-    if (!m_node || span <= 1) return;
+bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
+    if (!m_node || span <= 1) return false;
     size_t cur_r = 0;
     for (pugi::xml_node tr : m_node.children("w:tr")) {
         if (cur_r == row) {
@@ -635,7 +748,7 @@ void Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
             std::vector<pugi::xml_node> to_remove;
 
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                TableCell cell_wrap(tc);
+                TableCell cell_wrap(tc, m_document);
                 size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
 
                 if (!target_tc && start_col >= logical_col && start_col < logical_col + cell_span) {
@@ -655,7 +768,7 @@ void Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
             }
 
             if (target_tc && accumulated_span > 1) {
-                TableCell target_cell(target_tc);
+                TableCell target_cell(target_tc, m_document);
                 target_cell.set_grid_span(static_cast<int>(accumulated_span));
                 if (accumulated_width_pt > 0.0) {
                     target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
@@ -663,24 +776,68 @@ void Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                 for (pugi::xml_node rem : to_remove) {
                     tr.remove_child(rem);
                 }
+                return true;
             }
-            break;
+            if (m_document) {
+                m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                         "Не удалось выполнить горизонтальное слияние: некорректный диапазон колонок");
+            }
+            return false;
         }
         ++cur_r;
     }
+    if (m_document) {
+        m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                 "Не удалось выполнить горизонтальное слияние: строка не найдена");
+    }
+    return false;
 }
 
-void Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
-    if (!m_node || count <= 1) return;
+bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
+    if (!m_node || count <= 1) return false;
+    const size_t total_rows = row_count();
+    if (start_row >= total_rows || start_row + count > total_rows) {
+        if (m_document) {
+            m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                     "Не удалось выполнить вертикальное слияние: диапазон строк выходит за пределы таблицы");
+        }
+        return false;
+    }
     for (size_t r = start_row; r < start_row + count; ++r) {
         TableCell tc = cell(r, col);
-        if (!tc) break;
+        if (!tc) return false;
+    }
+    for (size_t r = start_row; r < start_row + count; ++r) {
+        TableCell tc = cell(r, col);
         tc.set_vertical_merge(r == start_row ? VerticalMergeType::Restart : VerticalMergeType::Continue);
     }
+    return true;
 }
 
-void Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col) {
-    if (!m_node || bottom_row < top_row || right_col < left_col) return;
+bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col) {
+    if (!m_node || bottom_row < top_row || right_col < left_col) {
+        if (m_document) {
+            m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                     "Некорректные координаты прямоугольного диапазона merge_range");
+        }
+        return false;
+    }
+    const size_t total_rows = row_count();
+    if (bottom_row >= total_rows) {
+        if (m_document) {
+            m_document->report_error(ErrorCode::InvalidTableCoordinates,
+                                     "Нижняя граница merge_range превышает число строк таблицы");
+        }
+        return false;
+    }
+
+    // Предварительная проверка доступности всех ячеек диапазона на случай битой сетки
+    for (size_t r = top_row; r <= bottom_row; ++r) {
+        if (!cell(r, left_col) || !cell(r, right_col)) {
+            return false;
+        }
+    }
+
     const size_t h_span = right_col - left_col + 1;
     const size_t v_count = bottom_row - top_row + 1;
 
@@ -692,9 +849,12 @@ void Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
             }
         }
         if (h_span > 1) {
-            merge_cells_horizontal(r, left_col, h_span);
+            if (!merge_cells_horizontal(r, left_col, h_span)) {
+                return false;
+            }
         }
     }
+    return true;
 }
 
 } // namespace docxlite
