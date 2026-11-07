@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,13 @@ public:
 
     // Полностью очищает содержимое абзаца и записывает новый текст
     void set_text(std::string_view text, const TextStyle& style = {});
+
+    // Очищает шумовые маркеры Word (<w:proofErr>, пустые раны) и склеивает соседние <w:r> с идентичным <w:rPr>
+    void coalesce_runs() noexcept;
+
+    // Заменяет все вхождения плейсхолдера внутри абзаца (включая разорванные между несколькими <w:r>/<w:t>,
+    // с поддержкой переводов строк '\n' -> <w:br/> и сохранением <w:rPr> первого рана)
+    std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
 
     // Выравнивание абзаца (Left, Center, Right, Justify)
     [[nodiscard]] Alignment alignment() const noexcept;
@@ -102,7 +110,23 @@ public:
     void set_keep_lines_together(bool enable = true);
     [[nodiscard]] bool keep_lines_together() const noexcept;
 
-    // Гиперссылки внутри абзаца
+    // Внутренние закладки (Bookmarks: <w:bookmarkStart w:id="..." w:name="..."/> и <w:bookmarkEnd w:id="..."/>)
+    int add_bookmark(std::string_view name, int bookmark_id = -1);
+    TextRun add_bookmarked_run(std::string_view bookmark_name,
+                               std::string_view text,
+                               const TextStyle& style = {},
+                               int bookmark_id = -1);
+    [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
+
+    // Внутренние и внешние гиперссылки внутри абзаца (<w:hyperlink w:anchor="..."/> и <w:hyperlink r:id="..."/>)
+    TextRun add_internal_hyperlink(std::string_view anchor,
+                                   std::string_view text,
+                                   const TextStyle& style = {},
+                                   std::string_view tooltip = "");
+    TextRun add_external_hyperlink_with_rel(std::string_view rel_id,
+                                            std::string_view text,
+                                            const TextStyle& style = {},
+                                            std::string_view tooltip = "");
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
     // Динамическая нумерация страниц (поля OpenXML PAGE и NUMPAGES)

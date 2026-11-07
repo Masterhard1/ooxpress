@@ -82,8 +82,9 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     }
 }
 
-// Потокобезопасный генератор уникальных ID для объектов DrawingML (wp:docPr)
+// Потокобезопасные генераторы уникальных ID для объектов DrawingML (wp:docPr) и закладок (w:bookmarkStart)
 [[nodiscard]] std::size_t generate_unique_drawing_id() noexcept;
+[[nodiscard]] int generate_unique_bookmark_id() noexcept;
 
 // Строковые и конверсионные утилиты
 [[nodiscard]] std::string_view clean_hex(std::string_view hex) noexcept;
@@ -136,5 +137,6 @@ struct StringXmlWriter : pugi::xml_writer {
 [[nodiscard]] std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes = 4096);
 void collect_math_text(pugi::xml_node node, std::string& out);
 [[nodiscard]] bool uses_list_numbering(const pugi::xml_document& doc);
+[[nodiscard]] bool uses_dynamic_fields(const pugi::xml_document& doc);
 
 } // namespace docxlite::detail

@@ -11,6 +11,11 @@ std::size_t generate_unique_drawing_id() noexcept {
     return ++s_id;
 }
 
+int generate_unique_bookmark_id() noexcept {
+    static std::atomic<int> s_bm_id{1};
+    return s_bm_id.fetch_add(1, std::memory_order_relaxed);
+}
+
 std::string_view clean_hex(std::string_view hex) noexcept {
     if (!hex.empty() && hex.front() == '#') {
         hex.remove_prefix(1);
@@ -275,6 +280,7 @@ void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) 
     }
 }
 
+// Полный XSD-сортировщик для <w:rPr> согласно схеме CT_RPr (ISO/IEC 29500-1 / ECMA-376)
 void sort_rPr(pugi::xml_node rPr) {
     sort_children_by_rank(rPr, [](const char* name) noexcept -> int {
         if (std::strcmp(name, "w:rStyle") == 0)          return 10;
@@ -520,6 +526,12 @@ void collect_math_text(pugi::xml_node node, std::string& out) {
 
 bool uses_list_numbering(const pugi::xml_document& doc) {
     return static_cast<bool>(doc.select_node(".//w:numPr"));
+}
+
+bool uses_dynamic_fields(const pugi::xml_document& doc) {
+    return static_cast<bool>(doc.select_node(".//w:fldSimple")) ||
+           static_cast<bool>(doc.select_node(".//w:fldChar")) ||
+           static_cast<bool>(doc.select_node(".//w:instrText"));
 }
 
 } // namespace docxlite::detail

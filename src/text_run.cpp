@@ -86,6 +86,10 @@ void TextRun::set_style(const TextStyle& s) {
     if (!s.font_family.empty()) set_font_family(s.font_family);
     if (!s.highlight_color.empty()) set_highlight(s.highlight_color);
     if (!s.background_hex.empty()) set_background(s.background_hex);
+
+    if (pugi::xml_node rPr = m_node.child("w:rPr")) {
+        sort_rPr(rPr);
+    }
 }
 
 bool TextRun::is_bold() const noexcept {
@@ -94,8 +98,13 @@ bool TextRun::is_bold() const noexcept {
 
 void TextRun::set_bold(bool enable) {
     pugi::xml_node rPr = ensure_rPr(m_node);
-    if (enable) ensure_child(rPr, "w:b");
-    else rPr.remove_child("w:b");
+    if (enable) {
+        ensure_child(rPr, "w:b");
+        ensure_child(rPr, "w:bCs");
+    } else {
+        rPr.remove_child("w:b");
+        rPr.remove_child("w:bCs");
+    }
     sort_rPr(rPr);
 }
 
@@ -105,8 +114,13 @@ bool TextRun::is_italic() const noexcept {
 
 void TextRun::set_italic(bool enable) {
     pugi::xml_node rPr = ensure_rPr(m_node);
-    if (enable) ensure_child(rPr, "w:i");
-    else rPr.remove_child("w:i");
+    if (enable) {
+        ensure_child(rPr, "w:i");
+        ensure_child(rPr, "w:iCs");
+    } else {
+        rPr.remove_child("w:i");
+        rPr.remove_child("w:iCs");
+    }
     sort_rPr(rPr);
 }
 

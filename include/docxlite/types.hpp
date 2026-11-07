@@ -63,7 +63,7 @@ enum class Symbol {
     NonBreakingSpace,   // Неразрывный пробел
     Pilcrow,            // ¶
     Section,            // §
-    Bullet,             // •
+    Bullet,            // •
     GreekAlpha,         // α
     GreekBeta,          // β
     GreekPi,            // π
@@ -166,7 +166,7 @@ struct PageMargins {
     double gutter_pt = 0.0;
 };
 
-// Конфигурация многоколоночного макета
+// Конфигурация многоколоночным макета
 struct ColumnsConfig {
     int count = 1;               // Количество колонок (1, 2, 3 и т.д.)
     double spacing_pt = 36.0;    // Расстояние между колонками (в пт)
@@ -300,11 +300,36 @@ struct CoverPageData {
     CoverPageStyle style = CoverPageStyle::Modern;
 };
 
-// Информация о найденной гиперссылке
+// Метаданные пакета документа (docProps/core.xml и docProps/app.xml)
+struct DocumentProperties {
+    std::string title = "DocxLite Document";
+    std::string subject;
+    std::string author = "DocxLite";
+    std::string keywords;
+    std::string description;
+    std::string last_modified_by = "DocxLite";
+    int revision = 1;
+    std::string category;
+    std::string company = "DocxLite";
+    std::string application = "DocxLite";
+    std::string app_version = "1.0";
+    std::string created_iso8601 = "2026-11-07T00:00:00Z";
+    std::string modified_iso8601 = "2026-11-07T00:00:00Z";
+};
+
+// Информация о найденной гиперссылке (внешней r:id или внутренней w:anchor)
 struct HyperlinkInfo {
     std::string text;
     std::string url;
     std::string relationship_id;
+    std::string anchor;
+    std::string tooltip;
+};
+
+// Информация о закладке внутри документа (<w:bookmarkStart w:id="..." w:name="..."/>)
+struct BookmarkInfo {
+    int id = 0;
+    std::string name;
 };
 
 // Типы верхних и нижних колонтитулов

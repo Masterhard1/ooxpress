@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(DocxLite VERSION 1.0.0 LANGUAGES C CXX)
+project(DocxLite VERSION 1.2.0 LANGUAGES C CXX)
 
 
 
@@ -8,51 +8,31 @@ set(CMAKE_CXX_STANDARD 20)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(CMAKE_C_STANDARD 11)
-
-set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 
 
-# Собираем модульное ядро DocxLite как статическую библиотеку
+option(DOCXLITE_BUILD_TESTS "Build DocxLite unit and round-trip tests" ON)
+
+option(DOCXLITE_BUILD_EXAMPLES "Build DocxLite usage examples" ON)
+
+
 
 add_library(DocxLite STATIC
 
-        include/docxlite/types.hpp
-
-        include/docxlite/text_run.hpp
-
-        include/docxlite/objects.hpp
-
-        include/docxlite/paragraph.hpp
-
-        include/docxlite/table.hpp
-
-        include/docxlite/header_footer.hpp
-
-        include/docxlite/document.hpp
-
-        include/docxlite/docxlite.hpp
-
-        src/DocxLite.hpp
-
-        src/detail/zip_archive.hpp
-
-        src/detail/xml_utils.hpp
-
-        src/detail/xml_utils.cpp
-
         src/text_run.cpp
 
-        src/objects.cpp
-
         src/paragraph.cpp
+
+        src/objects.cpp
 
         src/table.cpp
 
         src/header_footer.cpp
 
         src/document.cpp
+
+        src/detail/xml_utils.cpp
 
         vendor/pugixml/pugixml.cpp
 
@@ -66,11 +46,13 @@ target_include_directories(DocxLite
 
         PUBLIC
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/pugixml
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/pugixml>
+
+        $<INSTALL_INTERFACE:include>
 
         PRIVATE
 
@@ -80,14 +62,96 @@ target_include_directories(DocxLite
 
 
 
-# Тестовый исполняемый файл
+if(MSVC)
 
-add_executable(docx_test main.cpp)
+    target_compile_options(DocxLite PRIVATE /W4 /utf-8)
 
-target_link_libraries(docx_test PRIVATE DocxLite)
+else()
+
+    target_compile_options(DocxLite PRIVATE -Wall -Wextra -Wpedantic)
+
+endif()
 
 
 
-enable_testing()
+if(DOCXLITE_BUILD_TESTS)
 
-add_test(NAME RoundTripIntegrationTest COMMAND docx_test)
+    enable_testing()
+
+
+
+    set(DOCXLITE_TEST_TARGETS
+
+            test_text_run
+
+            test_paragraph
+
+            test_table_pro
+
+            test_omml
+
+            test_template_engine
+
+            test_roundtrip
+
+    )
+
+
+
+    foreach(test_name IN LISTS DOCXLITE_TEST_TARGETS)
+
+        add_executable(${test_name} tests/${test_name}.cpp)
+
+        target_link_libraries(${test_name} PRIVATE DocxLite)
+
+        if(MSVC)
+
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8)
+
+        else()
+
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic)
+
+        endif()
+
+        add_test(NAME ${test_name} COMMAND ${test_name})
+
+    endforeach()
+
+endif()
+
+
+
+if(DOCXLITE_BUILD_EXAMPLES)
+
+    set(DOCXLITE_EXAMPLE_TARGETS
+
+            01_basic_report
+
+            02_tables_and_charts
+
+            03_mail_merge_invoice
+
+    )
+
+
+
+    foreach(example_name IN LISTS DOCXLITE_EXAMPLE_TARGETS)
+
+        add_executable(${example_name} examples/${example_name}.cpp)
+
+        target_link_libraries(${example_name} PRIVATE DocxLite)
+
+        if(MSVC)
+
+            target_compile_options(${example_name} PRIVATE /W4 /utf-8)
+
+        else()
+
+            target_compile_options(${example_name} PRIVATE -Wall -Wextra -Wpedantic)
+
+        endif()
+
+    endforeach()
+
+endif()

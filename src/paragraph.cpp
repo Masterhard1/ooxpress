@@ -11,6 +11,231 @@ namespace docxlite {
 
 using namespace detail;
 
+namespace {
+
+struct TextNodeSegment {
+    pugi::xml_node t_node;
+    std::string text;
+    std::size_t start_offset = 0;
+    std::size_t end_offset = 0;
+    bool modified = false;
+    bool has_multiline_replacement = false;
+};
+
+// Проверяет, содержит ли узел <w:r> нетекстовые элементы, препятствующие удалению или слиянию
+[[nodiscard]] bool has_non_text_run_children(pugi::xml_node r) noexcept {
+    for (pugi::xml_node c : r.children()) {
+        std::string_view name = c.name();
+        if (name != "w:rPr" && name != "w:t") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Проверяет, состоит ли <w:r> исключительно из <w:rPr> и одного/нескольких <w:t>
+[[nodiscard]] bool is_pure_text_run(pugi::xml_node r) noexcept {
+    if (!r || std::strcmp(r.name(), "w:r") != 0) return false;
+    bool has_t = false;
+    for (pugi::xml_node c : r.children()) {
+        std::string_view name = c.name();
+        if (name == "w:t") {
+            has_t = true;
+        } else if (name != "w:rPr") {
+            return false;
+        }
+    }
+    return has_t;
+}
+
+// Сравнивает два XML-поддерева (например, <w:rPr>) на структурную и атрибутивную эквивалентность
+[[nodiscard]] bool xml_nodes_equal(pugi::xml_node a, pugi::xml_node b) noexcept {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    if (std::strcmp(a.name(), b.name()) != 0) return false;
+    if (std::strcmp(a.value(), b.value()) != 0) return false;
+
+    auto attr_a = a.attributes();
+    auto attr_b = b.attributes();
+    if (!std::equal(attr_a.begin(), attr_a.end(), attr_b.begin(), attr_b.end(),
+                    [](pugi::xml_attribute x, pugi::xml_attribute y) noexcept {
+                        return std::strcmp(x.name(), y.name()) == 0 &&
+                               std::strcmp(x.value(), y.value()) == 0;
+                    })) {
+        return false;
+    }
+
+    pugi::xml_node ca = a.first_child();
+    pugi::xml_node cb = b.first_child();
+    while (ca && cb) {
+        if (!xml_nodes_equal(ca, cb)) return false;
+        ca = ca.next_sibling();
+        cb = cb.next_sibling();
+    }
+    return !ca && !cb;
+}
+
+// Схлапывает несколько <w:t> внутри одного чистого текстового рана в единственный <w:t>
+void merge_t_nodes_in_run(pugi::xml_node r) noexcept {
+    pugi::xml_node first_t = r.child("w:t");
+    if (!first_t) return;
+
+    pugi::xml_node next_t = first_t.next_sibling("w:t");
+    if (!next_t) {
+        std::string_view sv = first_t.child_value();
+        if (needs_xml_space_preserve(sv)) {
+            ensure_attr(first_t, "xml:space") = "preserve";
+        } else {
+            first_t.remove_attribute("xml:space");
+        }
+        return;
+    }
+
+    std::string combined = first_t.child_value();
+    while (next_t) {
+        pugi::xml_node to_remove = next_t;
+        next_t = next_t.next_sibling("w:t");
+        combined += to_remove.child_value();
+        r.remove_child(to_remove);
+    }
+
+    first_t.text().set(combined.c_str());
+    if (needs_xml_space_preserve(combined)) {
+        ensure_attr(first_t, "xml:space") = "preserve";
+    } else {
+        first_t.remove_attribute("xml:space");
+    }
+}
+
+// Заменяет одиночный узел <w:t>, содержащий символы '\n', на последовательность <w:t> и <w:br/>
+void set_t_node_text_with_breaks(pugi::xml_node t_node, std::string_view text) noexcept {
+    pugi::xml_node r = t_node.parent();
+    if (!r) return;
+
+    const std::size_t first_nl = text.find('\n');
+    if (first_nl == std::string_view::npos) {
+        t_node.text().set(text.data(), text.size());
+        if (needs_xml_space_preserve(text)) {
+            ensure_attr(t_node, "xml:space") = "preserve";
+        } else {
+            t_node.remove_attribute("xml:space");
+        }
+        return;
+    }
+
+    pugi::xml_node cursor = t_node;
+    std::size_t start = 0;
+    bool first_part = true;
+
+    while (start <= text.size()) {
+        const std::size_t pos = text.find('\n', start);
+        std::string_view part = (pos == std::string_view::npos)
+            ? text.substr(start)
+            : text.substr(start, pos - start);
+
+        pugi::xml_node current_t;
+        if (first_part) {
+            current_t = t_node;
+            first_part = false;
+        } else {
+            current_t = r.insert_child_after("w:t", cursor);
+        }
+
+        current_t.text().set(part.data(), part.size());
+        if (needs_xml_space_preserve(part)) {
+            ensure_attr(current_t, "xml:space") = "preserve";
+        } else {
+            current_t.remove_attribute("xml:space");
+        }
+        cursor = current_t;
+
+        if (pos != std::string_view::npos) {
+            cursor = r.insert_child_after("w:br", cursor);
+            start = pos + 1;
+        } else {
+            break;
+        }
+    }
+}
+
+// Рекурсивно очищает параграф и вложенные inline-контейнеры (например, w:hyperlink)
+// от <w:proofErr>, маркеров ревизий rsid и склеивает соседние раны с одинаковым <w:rPr>
+void coalesce_container_runs(pugi::xml_node container) noexcept {
+    if (!container) return;
+
+    for (pugi::xml_node child = container.first_child(); child;) {
+        pugi::xml_node next = child.next_sibling();
+        std::string_view name = child.name();
+
+        if (name == "w:proofErr") {
+            container.remove_child(child);
+        } else if (name == "w:r") {
+            child.remove_attribute("w:rsidR");
+            child.remove_attribute("w:rsidRPr");
+            child.remove_attribute("w:rsidDel");
+            if (pugi::xml_node rPr = child.child("w:rPr")) {
+                rPr.remove_child("w:lang");
+            }
+        } else if (name == "w:hyperlink" || name == "w:ins" || name == "w:smartTag" || name == "w:fldSimple") {
+            coalesce_container_runs(child);
+        }
+        child = next;
+    }
+
+    for (pugi::xml_node curr = container.first_child(); curr;) {
+        if (!is_pure_text_run(curr)) {
+            curr = curr.next_sibling();
+            continue;
+        }
+
+        merge_t_nodes_in_run(curr);
+        pugi::xml_node next = curr.next_sibling();
+
+        while (next && is_pure_text_run(next)) {
+            if (xml_nodes_equal(curr.child("w:rPr"), next.child("w:rPr"))) {
+                merge_t_nodes_in_run(next);
+                std::string combined = curr.child("w:t").child_value();
+                combined += next.child("w:t").child_value();
+
+                pugi::xml_node t = curr.child("w:t");
+                t.text().set(combined.c_str());
+                if (needs_xml_space_preserve(combined)) {
+                    ensure_attr(t, "xml:space") = "preserve";
+                } else {
+                    t.remove_attribute("xml:space");
+                }
+
+                pugi::xml_node to_delete = next;
+                next = next.next_sibling();
+                container.remove_child(to_delete);
+            } else {
+                break;
+            }
+        }
+        curr = next;
+    }
+}
+
+// Рекурсивно собирает только собственные узлы <w:t> текущего абзаца,
+// игнорируя независимые вложенные контейнеры (рисунки, TextBox, уравнения)
+void collect_paragraph_t_nodes(pugi::xml_node current, std::vector<pugi::xml_node>& out) {
+    for (pugi::xml_node child : current.children()) {
+        std::string_view name = child.name();
+        if (name == "wps:txbx" || name == "w:txbxContent" || name == "w:drawing" ||
+            name == "w:pict" || name == "m:oMath" || name == "m:oMathPara") {
+            continue;
+        }
+
+        if (name == "w:t") {
+            out.push_back(child);
+        } else {
+            collect_paragraph_t_nodes(child, out);
+        }
+    }
+}
+
+} // namespace
+
 std::string Paragraph::text() const {
     std::string res;
     for (pugi::xml_node c : m_node.children()) {
@@ -67,6 +292,122 @@ void Paragraph::set_text(std::string_view text, const TextStyle& style) {
         }
     }
     add_run(text, style);
+}
+
+void Paragraph::coalesce_runs() noexcept {
+    if (!m_node) return;
+    m_node.remove_attribute("w:rsidR");
+    m_node.remove_attribute("w:rsidRPr");
+    m_node.remove_attribute("w:rsidRDefault");
+    m_node.remove_attribute("w:rsidP");
+    coalesce_container_runs(m_node);
+}
+
+std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_view replacement) {
+    if (!m_node || placeholder.empty()) return 0;
+
+    // 1. Предварительный проход нормализации: удаляем <w:proofErr/> и склеиваем соседние раны с одинаковым <w:rPr>
+    coalesce_runs();
+
+    std::vector<pugi::xml_node> t_nodes;
+    collect_paragraph_t_nodes(m_node, t_nodes);
+    if (t_nodes.empty()) return 0;
+
+    // 2. Собираем единый логический текстовый буфер абзаца и строим карту смещений к узлам <w:t>
+    std::vector<TextNodeSegment> segments;
+    segments.reserve(t_nodes.size());
+
+    std::string virtual_text;
+    for (pugi::xml_node node : t_nodes) {
+        std::string val = node.child_value();
+        const std::size_t start = virtual_text.size();
+        virtual_text += val;
+        segments.push_back(TextNodeSegment{
+            .t_node = node,
+            .text = std::move(val),
+            .start_offset = start,
+            .end_offset = virtual_text.size(),
+            .modified = false,
+            .has_multiline_replacement = false
+        });
+    }
+
+    // 3. Находим все непересекающиеся вхождения плейсхолдера в исходном логическом буфере
+    std::vector<std::size_t> match_positions;
+    std::size_t search_pos = 0;
+    while (search_pos <= virtual_text.size()) {
+        const std::size_t pos = virtual_text.find(placeholder, search_pos);
+        if (pos == std::string::npos) break;
+        match_positions.push_back(pos);
+        search_pos = pos + placeholder.size();
+    }
+
+    if (match_positions.empty()) return 0;
+
+    const bool replacement_has_newline = (replacement.find('\n') != std::string_view::npos);
+
+    // 4. Применяем замены от конца к началу, чтобы локальные смещения внутри сегментов оставались валидными
+    for (auto it = match_positions.rbegin(); it != match_positions.rend(); ++it) {
+        const std::size_t match_pos = *it;
+        const std::size_t match_end = match_pos + placeholder.size();
+
+        std::size_t first_seg_idx = segments.size();
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            if (segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
+                first_seg_idx = i;
+                break;
+            }
+        }
+
+        if (first_seg_idx == segments.size()) continue;
+
+        for (std::size_t i = first_seg_idx; i < segments.size(); ++i) {
+            auto& seg = segments[i];
+            if (seg.start_offset >= match_end) break;
+            if (seg.end_offset <= match_pos) continue;
+
+            const std::size_t overlap_start = std::max(seg.start_offset, match_pos);
+            const std::size_t overlap_end = std::min(seg.end_offset, match_end);
+            const std::size_t local_start = overlap_start - seg.start_offset;
+            const std::size_t local_count = overlap_end - overlap_start;
+
+            if (i == first_seg_idx) {
+                seg.text.replace(local_start, local_count, replacement);
+                if (replacement_has_newline) {
+                    seg.has_multiline_replacement = true;
+                }
+            } else {
+                seg.text.erase(local_start, local_count);
+            }
+            seg.modified = true;
+        }
+    }
+
+    // 5. Записываем модифицированные сегменты обратно в DOM с обработкой '\n' -> <w:br/> и xml:space="preserve"
+    for (const auto& seg : segments) {
+        if (!seg.modified) continue;
+
+        pugi::xml_node t = seg.t_node;
+        pugi::xml_node r = t.parent();
+
+        if (seg.text.empty()) {
+            r.remove_child(t);
+            if (r && !has_non_text_run_children(r) && !r.child("w:t")) {
+                r.parent().remove_child(r);
+            }
+        } else if (seg.has_multiline_replacement) {
+            set_t_node_text_with_breaks(t, seg.text);
+        } else {
+            t.text().set(seg.text.c_str());
+            if (needs_xml_space_preserve(seg.text)) {
+                ensure_attr(t, "xml:space") = "preserve";
+            } else {
+                t.remove_attribute("xml:space");
+            }
+        }
+    }
+
+    return match_positions.size();
 }
 
 Alignment Paragraph::alignment() const noexcept {
@@ -452,11 +793,116 @@ bool Paragraph::keep_lines_together() const noexcept {
     return check_openxml_toggle(m_node.child("w:pPr").child("w:keepLines"));
 }
 
+int Paragraph::add_bookmark(std::string_view name, int bookmark_id) {
+    if (!m_node || name.empty()) return -1;
+    const int id = (bookmark_id >= 0) ? bookmark_id : generate_unique_bookmark_id();
+
+    pugi::xml_node bm_start = m_node.append_child("w:bookmarkStart");
+    ensure_attr(bm_start, "w:id").set_value(id);
+    ensure_attr(bm_start, "w:name").set_value(name.data(), name.size());
+
+    pugi::xml_node bm_end = m_node.append_child("w:bookmarkEnd");
+    ensure_attr(bm_end, "w:id").set_value(id);
+    return id;
+}
+
+TextRun Paragraph::add_bookmarked_run(std::string_view bookmark_name,
+                                      std::string_view text,
+                                      const TextStyle& style,
+                                      int bookmark_id) {
+    if (!m_node) return TextRun{};
+    const int id = (bookmark_id >= 0) ? bookmark_id : generate_unique_bookmark_id();
+
+    if (!bookmark_name.empty()) {
+        pugi::xml_node bm_start = m_node.append_child("w:bookmarkStart");
+        ensure_attr(bm_start, "w:id").set_value(id);
+        ensure_attr(bm_start, "w:name").set_value(bookmark_name.data(), bookmark_name.size());
+    }
+
+    TextRun run = add_run(text, style);
+
+    if (!bookmark_name.empty()) {
+        pugi::xml_node bm_end = m_node.append_child("w:bookmarkEnd");
+        ensure_attr(bm_end, "w:id").set_value(id);
+    }
+    return run;
+}
+
+std::vector<BookmarkInfo> Paragraph::bookmarks() const {
+    std::vector<BookmarkInfo> res;
+    if (!m_node) return res;
+    for (pugi::xml_node bm : m_node.children("w:bookmarkStart")) {
+        BookmarkInfo info;
+        info.id = bm.attribute("w:id").as_int(0);
+        info.name = bm.attribute("w:name").as_string();
+        if (!info.name.empty()) {
+            res.push_back(std::move(info));
+        }
+    }
+    return res;
+}
+
+TextRun Paragraph::add_internal_hyperlink(std::string_view anchor,
+                                          std::string_view text,
+                                          const TextStyle& style,
+                                          std::string_view tooltip) {
+    if (!m_node) return TextRun{};
+    if (!anchor.empty() && anchor.front() == '#') {
+        anchor.remove_prefix(1);
+    }
+
+    pugi::xml_node hl_node = m_node.append_child("w:hyperlink");
+    ensure_attr(hl_node, "w:anchor").set_value(anchor.data(), anchor.size());
+    if (!tooltip.empty()) {
+        ensure_attr(hl_node, "w:tooltip").set_value(tooltip.data(), tooltip.size());
+    }
+    ensure_attr(hl_node, "w:history") = "1";
+
+    TextRun run(hl_node.append_child("w:r"));
+    run.set_text(text);
+
+    TextStyle link_style = style;
+    if (link_style.color_hex.empty() && link_style.theme_color == ThemeColor::None) {
+        link_style.color_hex = "0563C1";
+    }
+    link_style.underline = true;
+    run.set_style(link_style);
+    return run;
+}
+
+TextRun Paragraph::add_external_hyperlink_with_rel(std::string_view rel_id,
+                                                   std::string_view text,
+                                                   const TextStyle& style,
+                                                   std::string_view tooltip) {
+    if (!m_node) return TextRun{};
+
+    pugi::xml_node hl_node = m_node.append_child("w:hyperlink");
+    ensure_attr(hl_node, "r:id").set_value(rel_id.data(), rel_id.size());
+    if (!tooltip.empty()) {
+        ensure_attr(hl_node, "w:tooltip").set_value(tooltip.data(), tooltip.size());
+    }
+    ensure_attr(hl_node, "w:history") = "1";
+
+    TextRun run(hl_node.append_child("w:r"));
+    run.set_text(text);
+
+    TextStyle link_style = style;
+    if (link_style.color_hex.empty() && link_style.theme_color == ThemeColor::None) {
+        link_style.color_hex = "0563C1";
+    }
+    link_style.underline = true;
+    run.set_style(link_style);
+    return run;
+}
+
 std::vector<HyperlinkInfo> Paragraph::hyperlinks() const {
     std::vector<HyperlinkInfo> res;
+    if (!m_node) return res;
     for (pugi::xml_node hl : m_node.children("w:hyperlink")) {
         HyperlinkInfo info;
         info.relationship_id = hl.attribute("r:id").as_string();
+        info.anchor = hl.attribute("w:anchor").as_string();
+        info.tooltip = hl.attribute("w:tooltip").as_string();
         for (const pugi::xpath_node& t : hl.select_nodes(".//w:t")) {
             info.text += t.node().child_value();
         }

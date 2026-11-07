@@ -1,9 +1,11 @@
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,6 +19,12 @@
 #include "docxlite/header_footer.hpp"
 
 namespace docxlite {
+
+using TemplateRowData = std::unordered_map<std::string, std::string>;
+
+// C++20 Concept для проверки строковых типов в шаблонизаторе
+template <typename T>
+concept StringLike = std::convertible_to<T, std::string_view>;
 
 class Document {
     pugi::xml_document m_doc;
@@ -33,6 +41,15 @@ class Document {
 
     pugi::xml_document m_settings_doc;
     bool m_has_settings_doc = false;
+
+    pugi::xml_document m_core_props_doc;
+    bool m_has_core_props_doc = false;
+
+    pugi::xml_document m_app_props_doc;
+    bool m_has_app_props_doc = false;
+
+    DocumentProperties m_properties;
+    bool m_update_fields_on_open = false;
 
     struct EmbeddedMedia {
         std::string rel_id;
@@ -72,6 +89,7 @@ class Document {
     std::vector<HeaderFooterEntry> m_header_footers;
     std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
+    int m_next_bookmark_id = 1;
     bool m_different_odd_even = false;
 
     void ensure_namespaces();
@@ -80,8 +98,9 @@ class Document {
 public:
     Document() = default;
 
-    // Генератор уникальных идентификаторов для графических объектов и рисунков
+    // Генератор уникальных идентификаторов для графических объектов и закладок
     [[nodiscard]] std::size_t next_docpr_id() noexcept { return ++m_next_docpr_id; }
+    [[nodiscard]] int next_bookmark_id() noexcept { return ++m_next_bookmark_id; }
 
     // Получение описания последней ошибки при открытии или сохранении
     [[nodiscard]] std::string last_error() const noexcept { return m_last_error_info.message; }
@@ -107,6 +126,19 @@ public:
 
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
+
+    // Автоматическое оглавление (Table of Contents: инструкция TOC \o "1-N" \h \z \u и <w:updateFields w:val="true"/>)
+    void add_table_of_contents(std::string_view title = "Оглавление",
+                               int max_level = 3,
+                               const TextStyle& title_style = {.bold = true, .font_size_pt = 16.0, .color_hex = "1F4E79"});
+
+    // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word
+    void set_update_fields_on_open(bool enable = true) noexcept { m_update_fields_on_open = enable; }
+    [[nodiscard]] bool update_fields_on_open() const noexcept { return m_update_fields_on_open; }
+
+    // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip
+    void set_properties(const DocumentProperties& props);
+    [[nodiscard]] const DocumentProperties& properties() const noexcept { return m_properties; }
 
     // Управление цветом фона страницы (Page Background)
     void set_page_color(std::string_view hex_color);
@@ -169,15 +201,51 @@ public:
     // Быстрое извлечение всего сырого текста документа (включая таблицы)
     [[nodiscard]] std::string get_text() const;
 
+    // Шаблонизатор (Mail Merge): глобальная замена плейсхолдеров во всех контейнерах документа
+    // (тело документа, таблицы, вложенные таблицы, колонтитулы, TextBox <wps:txbx>, VML-фигуры и подписи)
+    std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
+    std::size_t replace_all(const std::unordered_map<std::string, std::string>& replacements);
+
+    // Табличный Mail Merge: клонирование строк <w:tr>, содержащих блочные теги {{#block_name}} ... {{/block_name}},
+    // по числу элементов в rows_data с сохранением геометрии <w:tcPr>, <w:trPr> и границ ячеек
+    std::size_t merge_table_rows(std::string_view block_name, std::span<const TemplateRowData> rows_data);
+
+    // Комбинированный проход шаблонизатора: сначала клонирует блочные строки таблиц, затем выполняет глобальную замену
+    std::size_t render_template(
+        const std::unordered_map<std::string, std::string>& global_replacements,
+        const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
+
     // Работа с абзацами
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     bool remove_paragraph(const Paragraph& target);
 
-    // Работа с гиперссылками
-    TextRun add_hyperlink(Paragraph target_paragraph, std::string_view text, std::string_view url, const TextStyle& style = {});
-    Paragraph add_hyperlink(std::string_view text, std::string_view url, const TextStyle& style = {}, Alignment align = Alignment::Left);
+    // Работа с внешними и внутренними гиперссылками и закладками (Bookmarks)
+    TextRun add_hyperlink(Paragraph target_paragraph,
+                          std::string_view text,
+                          std::string_view url,
+                          const TextStyle& style = {},
+                          std::string_view tooltip = "");
+    Paragraph add_hyperlink(std::string_view text,
+                            std::string_view url,
+                            const TextStyle& style = {},
+                            Alignment align = Alignment::Left,
+                            std::string_view tooltip = "");
+
+    TextRun add_internal_hyperlink(Paragraph target_paragraph,
+                                   std::string_view text,
+                                   std::string_view anchor,
+                                   const TextStyle& style = {},
+                                   std::string_view tooltip = "");
+    Paragraph add_internal_hyperlink(std::string_view text,
+                                     std::string_view anchor,
+                                     const TextStyle& style = {},
+                                     Alignment align = Alignment::Left,
+                                     std::string_view tooltip = "");
+
+    int add_bookmark(Paragraph target_paragraph, std::string_view bookmark_name);
+    [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
     // Работа с таблицами
