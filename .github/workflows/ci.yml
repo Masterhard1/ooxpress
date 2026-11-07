@@ -15,81 +15,83 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux: GCC (стартует мгновенно)
           - name: "Linux (Ubuntu / GCC)"
             os: ubuntu-latest
             cc: gcc
             cxx: g++
             build_type: Release
 
-          # Linux: Clang (аналог AppleClang по стандарту C++20)
           - name: "Linux (Ubuntu / Clang)"
             os: ubuntu-latest
             cc: clang
             cxx: clang++
             build_type: Release
 
-          # Windows: MSVC (Ninja / cl.exe)
           - name: "Windows (MSVC)"
             os: windows-latest
             build_type: Release
-
-          # macOS временно отключен из-за долгих очередей ожидания раннеров GitHub (5-15 мин).
-          # Раскомментируйте перед финальным релизом:
-          # - name: "macOS (AppleClang)"
-          #   os: macos-14
-          #   cc: clang
-          #   cxx: clang++
-          #   build_type: Release
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Инициализируем среду MSVC для Windows
       - name: Setup MSVC Developer Command Prompt
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      # Конфигурация для Linux и macOS
       - name: Configure CMake (Linux / macOS)
         if: runner.os != 'Windows'
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
-        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
 
-      # Конфигурация для Windows (Ninja + cl.exe)
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
-        run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
 
-      - name: Build Library and Tests
+      - name: Build Library, Tests and Examples
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
 
       - name: Run Integration Tests via CTest
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
-      # Проверяем создание непустого output.docx
-      - name: Verify Generated Document Exists (Linux / macOS)
+      - name: Run Examples (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
-          if [ -s "build/output.docx" ] || [ -s "output.docx" ]; then
-            echo "Документ output.docx успешно создан и валиден!"
-          else
-            echo "Ошибка: output.docx не найден или пуст!"
-            exit 1
-          fi
+          cd build
+          ./01_basic_report
+          ./02_tables_and_charts
+          ./03_mail_merge_invoice
 
-      - name: Verify Generated Document Exists (Windows)
+      - name: Run Examples (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $paths = @("build/output.docx", "output.docx", "build/Release/output.docx")
+          cd build
+          & "./01_basic_report.exe"
+          & "./02_tables_and_charts.exe"
+          & "./03_mail_merge_invoice.exe"
+
+      - name: Verify Generated Examples Output (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          if [ -s "build/01_basic_report.docx" ] || [ -s "01_basic_report.docx" ]; then
+            echo "Примеры успешно сгенерировали .docx файлы!"
+          else
+            echo "Ошибка: выходные файлы примеров не найдены!"
+            exit 1
+          fi
+
+      - name: Verify Generated Examples Output (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @("build/01_basic_report.docx", "01_basic_report.docx", "build/Release/01_basic_report.docx")
           $found = $paths | Where-Object { (Test-Path $_) -and ((Get-Item $_).Length -gt 0) }
           if ($found) {
-            Write-Host "Документ найден: $found"
+            Write-Host "Файлы примеров успешно найдены: $found"
           } else {
-            Write-Error "output.docx не найден или пуст!"
+            Write-Error "Выходные файлы примеров не найдены!"
             exit 1
           }
