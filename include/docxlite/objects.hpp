@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "pugixml.hpp"
+#include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 
 namespace docxlite {
@@ -14,18 +14,20 @@ class Table;
 
 // Полноценный контейнер текстового поля (TextBox), внутри которого можно размещать
 // форматированные абзацы, списки и таблицы
-class TextBox {
-    pugi::xml_node m_shape_node;
-    pugi::xml_node m_content_node; // <w:txbxContent>
+class DOCXLITE_API TextBox {
+    detail::XmlNodeHandle m_shape_handle;
+    detail::XmlNodeHandle m_content_handle; // <w:txbxContent>
 
 public:
-    TextBox() noexcept = default;
-    TextBox(pugi::xml_node shape, pugi::xml_node content) noexcept
-        : m_shape_node(shape), m_content_node(content) {}
+    constexpr TextBox() noexcept = default;
+    constexpr TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content) noexcept
+        : m_shape_handle(shape), m_content_handle(content) {}
 
-    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_shape_node; }
-    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_content_node); }
-    explicit operator bool() const noexcept { return is_valid(); }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_shape_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_shape_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle content_handle() const noexcept { return m_content_handle; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_content_handle.is_valid(); }
+    constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
 
@@ -37,16 +39,17 @@ public:
 };
 
 // Полноценная работа с математическими уравнениями Office Math ML (<m:oMath>)
-class Equation {
-    pugi::xml_node m_node; // <m:oMath>
+class DOCXLITE_API Equation {
+    detail::XmlNodeHandle m_handle; // <m:oMath>
 
 public:
-    Equation() noexcept = default;
-    explicit Equation(pugi::xml_node node) noexcept : m_node(node) {}
+    constexpr Equation() noexcept = default;
+    constexpr explicit Equation(detail::XmlNodeHandle handle) noexcept : m_handle(handle) {}
 
-    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
-    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
-    explicit operator bool() const noexcept { return is_valid(); }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     // Добавление обычного математического текста/переменных (x, y, sin, cos)
     Equation& add_text(std::string_view text);

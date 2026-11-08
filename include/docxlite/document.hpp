@@ -10,7 +10,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "pugixml.hpp"
+#include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 #include "docxlite/text_run.hpp"
 #include "docxlite/objects.hpp"
@@ -20,131 +20,45 @@
 
 namespace docxlite {
 
-namespace detail {
-class ZipReaderGuard;
-class ZipWriterGuard;
-} // namespace detail
-
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
 // C++20 Concept для проверки строковых типов в шаблонизаторе
 template <typename T>
 concept StringLike = std::convertible_to<T, std::string_view>;
 
-class Document {
-    pugi::xml_document m_doc;
-    pugi::xml_node m_body;
-    std::filesystem::path m_source_path;
-    std::vector<std::byte> m_source_memory_archive; // Исходный архив в RAM для Zero-RAM стриминга при open_from_memory
-    SecurityLimits m_security_limits{};
-    mutable ErrorInfo m_last_error_info;
-
-    // Сохраненные DOM-деревья служебных пакетов OPC для предотвращения потери связей при редактировании
-    pugi::xml_document m_rels_doc;
-    bool m_has_rels_doc = false;
-
-    pugi::xml_document m_content_types_doc;
-    bool m_has_content_types_doc = false;
-
-    pugi::xml_document m_settings_doc;
-    bool m_has_settings_doc = false;
-
-    pugi::xml_document m_styles_doc;
-    bool m_has_styles_doc = false;
-
-    pugi::xml_document m_footnotes_doc;
-    bool m_has_footnotes_doc = false;
-
-    pugi::xml_document m_endnotes_doc;
-    bool m_has_endnotes_doc = false;
-
-    pugi::xml_document m_comments_doc;
-    bool m_has_comments_doc = false;
-
-    pugi::xml_document m_core_props_doc;
-    bool m_has_core_props_doc = false;
-
-    pugi::xml_document m_app_props_doc;
-    bool m_has_app_props_doc = false;
-
-    DocumentProperties m_properties;
-    bool m_update_fields_on_open = false;
-
-    struct EmbeddedMedia {
-        std::string rel_id;
-        std::string filename;
-        std::string target_in_word;
-        std::string archive_path;
-        std::string content_type;
-        std::string extension;
-        std::vector<std::uint8_t> data;
-        bool is_lazy_in_source = false; // Флаг потокового хранения в исходном архиве без загрузки в RAM
-    };
-
-    struct EmbeddedChart {
-        std::string rel_id;
-        std::string target_in_word;
-        std::string archive_path;
-        std::string xml_content;
-    };
-
-    struct EmbeddedHyperlink {
-        std::string rel_id;
-        std::string url;
-    };
-
-    struct HeaderFooterEntry {
-        bool is_header = true;
-        HeaderFooterType type = HeaderFooterType::Default;
-        std::string rel_id;
-        std::string filename;
-        std::string archive_path;
-        std::shared_ptr<pugi::xml_document> xml_doc;
-    };
-
-    std::vector<EmbeddedMedia> m_media;
-    std::vector<EmbeddedChart> m_charts;
-    std::vector<EmbeddedHyperlink> m_hyperlinks;
-    std::vector<HeaderFooterEntry> m_header_footers;
-    std::unordered_map<std::string, std::string> m_known_rels;
-    std::size_t m_next_docpr_id = 100;
-    int m_next_bookmark_id = 1;
-    int m_next_footnote_id = 1;
-    int m_next_endnote_id = 1;
-    int m_next_comment_id = 1;
-    bool m_different_odd_even = false;
-
-    void reset_state();
-    void ensure_namespaces();
-    void ensure_styles_initialized();
-    void ensure_footnotes_initialized();
-    void ensure_endnotes_initialized();
-    void ensure_comments_initialized();
-    bool load_from_zip_reader(detail::ZipReaderGuard& reader, std::string_view source_label);
-    bool write_to_zip_writer(detail::ZipWriterGuard& writer, std::string_view target_label) const;
-    void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
+// Главный класс документа .docx, реализующий идиому PIMPL для полной изоляции pugixml и miniz
+class DOCXLITE_API Document {
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
 
 public:
-    Document() = default;
+    Document();
+    ~Document();
+
+    Document(Document&&) noexcept;
+    Document& operator=(Document&&) noexcept;
+
+    Document(const Document&) = delete;
+    Document& operator=(const Document&) = delete;
 
     // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
-    [[nodiscard]] std::size_t next_docpr_id() noexcept { return ++m_next_docpr_id; }
-    [[nodiscard]] int next_bookmark_id() noexcept { return ++m_next_bookmark_id; }
-    [[nodiscard]] int next_footnote_id() noexcept { return m_next_footnote_id++; }
-    [[nodiscard]] int next_endnote_id() noexcept { return m_next_endnote_id++; }
-    [[nodiscard]] int next_comment_id() noexcept { return m_next_comment_id++; }
+    [[nodiscard]] std::size_t next_docpr_id() noexcept;
+    [[nodiscard]] int next_bookmark_id() noexcept;
+    [[nodiscard]] int next_footnote_id() noexcept;
+    [[nodiscard]] int next_endnote_id() noexcept;
+    [[nodiscard]] int next_comment_id() noexcept;
 
     // Управление лимитами безопасности парсера (защита от ZIP-бомб и переполнения памяти)
-    void set_security_limits(const SecurityLimits& limits) noexcept { m_security_limits = limits; }
-    [[nodiscard]] const SecurityLimits& security_limits() const noexcept { return m_security_limits; }
+    void set_security_limits(const SecurityLimits& limits) noexcept;
+    [[nodiscard]] const SecurityLimits& security_limits() const noexcept;
 
     // Запись ошибки из дочерних компонентов (например, Table при выходе за границы сетки)
-    void report_error(ErrorCode code, std::string_view msg) const { set_error(code, msg); }
+    void report_error(ErrorCode code, std::string_view msg) const;
 
     // Получение описания последней ошибки при открытии или сохранении
-    [[nodiscard]] std::string last_error() const noexcept { return m_last_error_info.message; }
-    [[nodiscard]] ErrorCode last_error_code() const noexcept { return m_last_error_info.code; }
-    [[nodiscard]] const ErrorInfo& last_error_info() const noexcept { return m_last_error_info; }
+    [[nodiscard]] std::string last_error() const noexcept;
+    [[nodiscard]] ErrorCode last_error_code() const noexcept;
+    [[nodiscard]] const ErrorInfo& last_error_info() const noexcept;
 
     // Открывает существующий .docx с диска, из буфера в памяти или создает пустой документ
     bool open(const std::filesystem::path& file_path);
@@ -179,12 +93,12 @@ public:
                                const TextStyle& title_style = {.bold = true, .font_size_pt = 16.0, .color_hex = "1F4E79"});
 
     // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word
-    void set_update_fields_on_open(bool enable = true) noexcept { m_update_fields_on_open = enable; }
-    [[nodiscard]] bool update_fields_on_open() const noexcept { return m_update_fields_on_open; }
+    void set_update_fields_on_open(bool enable = true) noexcept;
+    [[nodiscard]] bool update_fields_on_open() const noexcept;
 
     // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip
     void set_properties(const DocumentProperties& props);
-    [[nodiscard]] const DocumentProperties& properties() const noexcept { return m_properties; }
+    [[nodiscard]] const DocumentProperties& properties() const noexcept;
 
     // Управление таблицей стилей (word/styles.xml): глобальный шрифт по умолчанию (<w:docDefaults>) и пользовательские стили
     void set_default_font(std::string_view font_family, double font_size_pt = 11.0, std::string_view color_hex = "");

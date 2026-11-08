@@ -26,42 +26,46 @@ std::string TableCell::text() const {
 }
 
 void TableCell::set_text(std::string_view text, const TextStyle& style) {
-    if (!m_node) return;
-    while (pugi::xml_node p = m_node.child("w:p")) {
-        m_node.remove_child(p);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    while (pugi::xml_node p = node.child("w:p")) {
+        node.remove_child(p);
     }
     add_paragraph(text, style);
 }
 
 std::vector<Paragraph> TableCell::paragraphs() const {
     std::vector<Paragraph> res;
-    if (!m_node) return res;
-    for (pugi::xml_node p : m_node.children("w:p")) {
-        res.emplace_back(p, m_document);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    for (pugi::xml_node p : node.children("w:p")) {
+        res.emplace_back(to_handle(p), m_document);
     }
     return res;
 }
 
 Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style) {
-    if (!m_node) return Paragraph{};
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return Paragraph{};
     // По ECMA-376 пустая ячейка создается с одним пустым <w:p/>.
     // Если в ячейке ровно один полностью пустой <w:p>, переиспользуем его.
-    pugi::xml_node first_p = m_node.child("w:p");
+    pugi::xml_node first_p = node.child("w:p");
     if (first_p && !first_p.next_sibling("w:p") && !first_p.first_child()) {
-        Paragraph para(first_p, m_document);
+        Paragraph para(to_handle(first_p), m_document);
         if (!text.empty()) para.add_run(text, style);
         return para;
     }
 
-    pugi::xml_node p = m_node.append_child("w:p");
-    Paragraph para(p, m_document);
+    pugi::xml_node p = node.append_child("w:p");
+    Paragraph para(to_handle(p), m_document);
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
 
 void TableCell::set_grid_span(int span) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     if (span <= 1) {
         tcPr.remove_child("w:gridSpan");
     } else {
@@ -71,14 +75,16 @@ void TableCell::set_grid_span(int span) {
 }
 
 int TableCell::grid_span() const noexcept {
-    if (!m_node) return 1;
-    pugi::xml_node gs = m_node.child("w:tcPr").child("w:gridSpan");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 1;
+    pugi::xml_node gs = node.child("w:tcPr").child("w:gridSpan");
     return gs ? std::clamp(gs.attribute("w:val").as_int(1), 1, 1024) : 1;
 }
 
 void TableCell::set_vertical_merge(VerticalMergeType type) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     if (type == VerticalMergeType::None) {
         tcPr.remove_child("w:vMerge");
     } else {
@@ -93,8 +99,9 @@ void TableCell::set_vertical_merge(VerticalMergeType type) {
 }
 
 VerticalMergeType TableCell::vertical_merge() const noexcept {
-    if (!m_node) return VerticalMergeType::None;
-    pugi::xml_node vm = m_node.child("w:tcPr").child("w:vMerge");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return VerticalMergeType::None;
+    pugi::xml_node vm = node.child("w:tcPr").child("w:vMerge");
     if (!vm) return VerticalMergeType::None;
     std::string_view val = vm.attribute("w:val").as_string();
     if (val == "restart") return VerticalMergeType::Restart;
@@ -102,8 +109,9 @@ VerticalMergeType TableCell::vertical_merge() const noexcept {
 }
 
 void TableCell::set_background_color(std::string_view hex_color, ThemeColor theme) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     if (hex_color.empty() && theme == ThemeColor::None) {
         tcPr.remove_child("w:shd");
     } else {
@@ -126,14 +134,16 @@ void TableCell::set_background_color(std::string_view hex_color, ThemeColor them
 }
 
 std::string TableCell::background_color() const {
-    if (!m_node) return {};
-    pugi::xml_node shd = m_node.child("w:tcPr").child("w:shd");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return {};
+    pugi::xml_node shd = node.child("w:tcPr").child("w:shd");
     return shd ? shd.attribute("w:fill").as_string() : "";
 }
 
 void TableCell::set_vertical_alignment(CellVerticalAlign align) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     const char* val = "top";
     switch (align) {
         case CellVerticalAlign::Top:    val = "top"; break;
@@ -145,8 +155,9 @@ void TableCell::set_vertical_alignment(CellVerticalAlign align) {
 }
 
 CellVerticalAlign TableCell::vertical_alignment() const noexcept {
-    if (!m_node) return CellVerticalAlign::Top;
-    pugi::xml_node va = m_node.child("w:tcPr").child("w:vAlign");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return CellVerticalAlign::Top;
+    pugi::xml_node va = node.child("w:tcPr").child("w:vAlign");
     if (!va) return CellVerticalAlign::Top;
     std::string_view val = va.attribute("w:val").as_string();
     if (val == "center") return CellVerticalAlign::Center;
@@ -155,8 +166,9 @@ CellVerticalAlign TableCell::vertical_alignment() const noexcept {
 }
 
 void TableCell::set_border(BorderPosition pos, const Border& border) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     pugi::xml_node tcBorders = ensure_child(tcPr, "w:tcBorders");
 
     auto apply_tag = [&](const char* tag) {
@@ -179,15 +191,17 @@ void TableCell::set_border(BorderPosition pos, const Border& border) {
 }
 
 void TableCell::clear_borders() {
-    if (!m_node) return;
-    if (pugi::xml_node tcPr = m_node.child("w:tcPr")) {
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    if (pugi::xml_node tcPr = node.child("w:tcPr")) {
         tcPr.remove_child("w:tcBorders");
     }
 }
 
 void TableCell::set_margins(double top_pt, double bottom_pt, double left_pt, double right_pt) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     pugi::xml_node mar = ensure_child(tcPr, "w:tcMar");
 
     auto set_side = [&](const char* tag, double pt) {
@@ -210,8 +224,9 @@ void TableCell::set_margins(const CellMargins& m) {
 
 CellMargins TableCell::margins() const noexcept {
     CellMargins res;
-    if (!m_node) return res;
-    pugi::xml_node mar = m_node.child("w:tcPr").child("w:tcMar");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    pugi::xml_node mar = node.child("w:tcPr").child("w:tcMar");
     if (!mar) return res;
     if (pugi::xml_node n = mar.child("w:top"))    res.top_pt    = twip_to_pt(n.attribute("w:w").as_llong(0));
     if (pugi::xml_node n = mar.child("w:bottom")) res.bottom_pt = twip_to_pt(n.attribute("w:w").as_llong(0));
@@ -221,21 +236,24 @@ CellMargins TableCell::margins() const noexcept {
 }
 
 void TableCell::set_no_wrap(bool enable) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     if (enable) ensure_child(tcPr, "w:noWrap");
     else tcPr.remove_child("w:noWrap");
     sort_tcPr(tcPr);
 }
 
 bool TableCell::no_wrap() const noexcept {
-    if (!m_node) return false;
-    return check_openxml_toggle(m_node.child("w:tcPr").child("w:noWrap"));
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return false;
+    return check_openxml_toggle(node.child("w:tcPr").child("w:noWrap"));
 }
 
 void TableCell::set_width(double width_pt, TableWidthType type) {
-    if (!m_node) return;
-    pugi::xml_node tcPr = ensure_tcPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tcPr = ensure_tcPr(node);
     pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
     switch (type) {
         case TableWidthType::Auto:
@@ -255,8 +273,9 @@ void TableCell::set_width(double width_pt, TableWidthType type) {
 }
 
 double TableCell::width() const noexcept {
-    if (!m_node) return 0.0;
-    pugi::xml_node tcW = m_node.child("w:tcPr").child("w:tcW");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0.0;
+    pugi::xml_node tcW = node.child("w:tcPr").child("w:tcW");
     if (!tcW) return 0.0;
     std::string_view t = tcW.attribute("w:type").as_string();
     if (t == "pct") return fiftieths_to_pct(tcW.attribute("w:w").as_llong(0));
@@ -265,8 +284,9 @@ double TableCell::width() const noexcept {
 }
 
 TableWidthType TableCell::width_type() const noexcept {
-    if (!m_node) return TableWidthType::Auto;
-    pugi::xml_node tcW = m_node.child("w:tcPr").child("w:tcW");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return TableWidthType::Auto;
+    pugi::xml_node tcW = node.child("w:tcPr").child("w:tcW");
     if (!tcW) return TableWidthType::Auto;
     std::string_view t = tcW.attribute("w:type").as_string();
     if (t == "dxa") return TableWidthType::Exact;
@@ -280,55 +300,62 @@ TableWidthType TableCell::width_type() const noexcept {
 
 std::vector<TableCell> TableRow::cells() const {
     std::vector<TableCell> res;
-    if (!m_node) return res;
-    for (pugi::xml_node tc : m_node.children("w:tc")) {
-        res.emplace_back(tc, m_document);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    for (pugi::xml_node tc : node.children("w:tc")) {
+        res.emplace_back(to_handle(tc), m_document);
     }
     return res;
 }
 
 TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
-    if (!m_node) return TableCell{};
-    pugi::xml_node tc = m_node.append_child("w:tc");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return TableCell{};
+    pugi::xml_node tc = node.append_child("w:tc");
     pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
     pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
     ensure_attr(tcW, "w:w") = "0";
     ensure_attr(tcW, "w:type") = "auto";
     pugi::xml_node p = tc.append_child("w:p");
-    Paragraph para(p, m_document);
+    Paragraph para(to_handle(p), m_document);
     if (!text.empty()) para.add_run(text, style);
-    return TableCell(tc, m_document);
+    return TableCell(to_handle(tc), m_document);
 }
 
 void TableRow::set_header(bool is_header) {
-    if (!m_node) return;
-    pugi::xml_node trPr = ensure_trPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node trPr = ensure_trPr(node);
     if (is_header) ensure_child(trPr, "w:tblHeader");
     else trPr.remove_child("w:tblHeader");
     sort_trPr(trPr);
 }
 
 bool TableRow::is_header() const noexcept {
-    if (!m_node) return false;
-    return check_openxml_toggle(m_node.child("w:trPr").child("w:tblHeader"));
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return false;
+    return check_openxml_toggle(node.child("w:trPr").child("w:tblHeader"));
 }
 
 void TableRow::set_cant_split(bool cant_split) {
-    if (!m_node) return;
-    pugi::xml_node trPr = ensure_trPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node trPr = ensure_trPr(node);
     if (cant_split) ensure_child(trPr, "w:cantSplit");
     else trPr.remove_child("w:cantSplit");
     sort_trPr(trPr);
 }
 
 bool TableRow::cant_split() const noexcept {
-    if (!m_node) return false;
-    return check_openxml_toggle(m_node.child("w:trPr").child("w:cantSplit"));
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return false;
+    return check_openxml_toggle(node.child("w:trPr").child("w:cantSplit"));
 }
 
 void TableRow::set_height(double height_pt, RowHeightRule rule) {
-    if (!m_node) return;
-    pugi::xml_node trPr = ensure_trPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node trPr = ensure_trPr(node);
     if (rule == RowHeightRule::Auto || height_pt <= 0.0) {
         trPr.remove_child("w:trHeight");
     } else {
@@ -340,14 +367,16 @@ void TableRow::set_height(double height_pt, RowHeightRule rule) {
 }
 
 double TableRow::height() const noexcept {
-    if (!m_node) return 0.0;
-    pugi::xml_node trH = m_node.child("w:trPr").child("w:trHeight");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0.0;
+    pugi::xml_node trH = node.child("w:trPr").child("w:trHeight");
     return trH ? twip_to_pt(trH.attribute("w:val").as_llong(0)) : 0.0;
 }
 
 RowHeightRule TableRow::height_rule() const noexcept {
-    if (!m_node) return RowHeightRule::Auto;
-    pugi::xml_node trH = m_node.child("w:trPr").child("w:trHeight");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return RowHeightRule::Auto;
+    pugi::xml_node trH = node.child("w:trPr").child("w:trHeight");
     if (!trH) return RowHeightRule::Auto;
     std::string_view r = trH.attribute("w:hRule").as_string();
     if (r == "exact") return RowHeightRule::Exact;
@@ -361,37 +390,39 @@ RowHeightRule TableRow::height_rule() const noexcept {
 
 std::vector<TableRow> Table::rows() const {
     std::vector<TableRow> res;
-    if (!m_node) return res;
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
-        res.emplace_back(tr, m_document);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    for (pugi::xml_node tr : node.children("w:tr")) {
+        res.emplace_back(to_handle(tr), m_document);
     }
     return res;
 }
 
 TableRow Table::add_row() {
-    if (!m_node) return TableRow{};
+    if (!m_handle) return TableRow{};
     return insert_row(row_count());
 }
 
 TableRow Table::insert_row(size_t index) {
-    if (!m_node) return TableRow{};
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return TableRow{};
 
     std::vector<pugi::xml_node> tr_nodes;
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         tr_nodes.push_back(tr);
     }
 
     pugi::xml_node new_tr;
     if (index >= tr_nodes.size()) {
-        new_tr = m_node.append_child("w:tr");
+        new_tr = node.append_child("w:tr");
         index = tr_nodes.size();
     } else {
-        new_tr = m_node.insert_child_before("w:tr", tr_nodes[index]);
+        new_tr = node.insert_child_before("w:tr", tr_nodes[index]);
     }
 
     // Определяем число колонок и ширины по <w:tblGrid>
     std::vector<long long> col_twips;
-    if (pugi::xml_node grid = m_node.child("w:tblGrid")) {
+    if (pugi::xml_node grid = node.child("w:tblGrid")) {
         for (pugi::xml_node gc : grid.children("w:gridCol")) {
             col_twips.push_back(gc.attribute("w:w").as_llong(1440));
         }
@@ -420,14 +451,15 @@ TableRow Table::insert_row(size_t index) {
         tc.append_child("w:p");
     }
 
-    return TableRow(new_tr, m_document);
+    return TableRow(to_handle(new_tr), m_document);
 }
 
 bool Table::remove_row(size_t index) {
-    if (!m_node) return false;
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return false;
 
     std::vector<pugi::xml_node> tr_nodes;
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         tr_nodes.push_back(tr);
     }
     if (index >= tr_nodes.size()) {
@@ -452,24 +484,26 @@ bool Table::remove_row(size_t index) {
         }
     }
 
-    m_node.remove_child(tr_nodes[index]);
+    node.remove_child(tr_nodes[index]);
 
     // По ECMA-376 таблица обязана содержать хотя бы одну строку <w:tr>
-    if (!m_node.child("w:tr")) {
+    if (!node.child("w:tr")) {
         insert_row(0);
     }
     return true;
 }
 
 std::string Table::style_id() const {
-    if (!m_node) return {};
-    pugi::xml_node st = m_node.child("w:tblPr").child("w:tblStyle");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return {};
+    pugi::xml_node st = node.child("w:tblPr").child("w:tblStyle");
     return st ? st.attribute("w:val").as_string() : "";
 }
 
 void Table::set_style_id(std::string_view id) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     if (id.empty()) {
         tblPr.remove_child("w:tblStyle");
     } else {
@@ -479,21 +513,23 @@ void Table::set_style_id(std::string_view id) {
 }
 
 size_t Table::row_count() const noexcept {
-    if (!m_node) return 0;
-    return static_cast<size_t>(std::distance(m_node.children("w:tr").begin(), m_node.children("w:tr").end()));
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0;
+    return static_cast<size_t>(std::distance(node.children("w:tr").begin(), node.children("w:tr").end()));
 }
 
 size_t Table::column_count() const noexcept {
-    if (!m_node) return 0;
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0;
     size_t max_cols = 0;
-    if (pugi::xml_node grid = m_node.child("w:tblGrid")) {
+    if (pugi::xml_node grid = node.child("w:tblGrid")) {
         auto children = grid.children("w:gridCol");
         max_cols = static_cast<size_t>(std::distance(children.begin(), children.end()));
     }
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         size_t row_cols = 0;
         for (pugi::xml_node tc : tr.children("w:tc")) {
-            row_cols += static_cast<size_t>(TableCell(tc).grid_span());
+            row_cols += static_cast<size_t>(TableCell(to_handle(tc)).grid_span());
         }
         if (row_cols > max_cols) max_cols = row_cols;
     }
@@ -501,15 +537,16 @@ size_t Table::column_count() const noexcept {
 }
 
 TableCell Table::cell(size_t r, size_t c) const {
-    if (!m_node) return TableCell{};
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return TableCell{};
     size_t cur_r = 0;
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         if (cur_r == r) {
             size_t logical_col = 0;
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                size_t span = static_cast<size_t>(TableCell(tc, m_document).grid_span());
+                size_t span = static_cast<size_t>(TableCell(to_handle(tc), m_document).grid_span());
                 if (c >= logical_col && c < logical_col + span) {
-                    return TableCell(tc, m_document);
+                    return TableCell(to_handle(tc), m_document);
                 }
                 logical_col += span;
             }
@@ -528,8 +565,9 @@ TableCell Table::cell(size_t r, size_t c) const {
 }
 
 void Table::set_column_widths(const std::vector<double>& widths_pt) {
-    if (!m_node || widths_pt.empty()) return;
-    pugi::xml_node grid = ensure_tblGrid(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node || widths_pt.empty()) return;
+    pugi::xml_node grid = ensure_tblGrid(node);
     while (pugi::xml_node gc = grid.first_child()) {
         grid.remove_child(gc);
     }
@@ -544,16 +582,16 @@ void Table::set_column_widths(const std::vector<double>& widths_pt) {
         ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(tw);
     }
 
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node tblPr = ensure_tblPr(node);
     pugi::xml_node tblW = ensure_child(tblPr, "w:tblW");
     ensure_attr(tblW, "w:w").set_value(total_twips);
     ensure_attr(tblW, "w:type") = "dxa";
     sort_tblPr(tblPr);
 
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         size_t col_idx = 0;
         for (pugi::xml_node tc : tr.children("w:tc")) {
-            TableCell cell_wrap(tc, m_document);
+            TableCell cell_wrap(to_handle(tc), m_document);
             size_t span = static_cast<size_t>(cell_wrap.grid_span());
             long long cell_twips = 0;
             for (size_t k = 0; k < span && (col_idx + k) < twips.size(); ++k) {
@@ -573,8 +611,9 @@ void Table::set_column_widths(const std::vector<double>& widths_pt) {
 
 std::vector<double> Table::column_widths() const {
     std::vector<double> res;
-    if (!m_node) return res;
-    pugi::xml_node grid = m_node.child("w:tblGrid");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    pugi::xml_node grid = node.child("w:tblGrid");
     if (!grid) return res;
     for (pugi::xml_node gc : grid.children("w:gridCol")) {
         res.push_back(twip_to_pt(gc.attribute("w:w").as_llong(0)));
@@ -583,8 +622,9 @@ std::vector<double> Table::column_widths() const {
 }
 
 void Table::set_width(double width_pt, TableWidthType type) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     pugi::xml_node tblW = ensure_child(tblPr, "w:tblW");
     switch (type) {
         case TableWidthType::Auto:
@@ -604,8 +644,9 @@ void Table::set_width(double width_pt, TableWidthType type) {
 }
 
 double Table::width() const noexcept {
-    if (!m_node) return 0.0;
-    pugi::xml_node tblW = m_node.child("w:tblPr").child("w:tblW");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0.0;
+    pugi::xml_node tblW = node.child("w:tblPr").child("w:tblW");
     if (!tblW) return 0.0;
     std::string_view t = tblW.attribute("w:type").as_string();
     if (t == "pct") return fiftieths_to_pct(tblW.attribute("w:w").as_llong(0));
@@ -614,8 +655,9 @@ double Table::width() const noexcept {
 }
 
 TableWidthType Table::width_type() const noexcept {
-    if (!m_node) return TableWidthType::Auto;
-    pugi::xml_node tblW = m_node.child("w:tblPr").child("w:tblW");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return TableWidthType::Auto;
+    pugi::xml_node tblW = node.child("w:tblPr").child("w:tblW");
     if (!tblW) return TableWidthType::Auto;
     std::string_view t = tblW.attribute("w:type").as_string();
     if (t == "dxa") return TableWidthType::Exact;
@@ -624,8 +666,9 @@ TableWidthType Table::width_type() const noexcept {
 }
 
 void Table::set_alignment(Alignment align) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     const char* val = "left";
     switch (align) {
         case Alignment::Left:
@@ -638,8 +681,9 @@ void Table::set_alignment(Alignment align) {
 }
 
 Alignment Table::alignment() const noexcept {
-    if (!m_node) return Alignment::Left;
-    pugi::xml_node jc = m_node.child("w:tblPr").child("w:jc");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return Alignment::Left;
+    pugi::xml_node jc = node.child("w:tblPr").child("w:jc");
     if (!jc) return Alignment::Left;
     std::string_view val = jc.attribute("w:val").as_string();
     if (val == "center") return Alignment::Center;
@@ -648,8 +692,9 @@ Alignment Table::alignment() const noexcept {
 }
 
 void Table::set_indent(double indent_pt) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     pugi::xml_node ind = ensure_child(tblPr, "w:tblInd");
     ensure_attr(ind, "w:w").set_value(pt_to_twip(indent_pt));
     ensure_attr(ind, "w:type") = "dxa";
@@ -657,14 +702,16 @@ void Table::set_indent(double indent_pt) {
 }
 
 double Table::indent() const noexcept {
-    if (!m_node) return 0.0;
-    pugi::xml_node ind = m_node.child("w:tblPr").child("w:tblInd");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return 0.0;
+    pugi::xml_node ind = node.child("w:tblPr").child("w:tblInd");
     return ind ? twip_to_pt(ind.attribute("w:w").as_llong(0)) : 0.0;
 }
 
 void Table::set_default_cell_margins(double top_pt, double bottom_pt, double left_pt, double right_pt) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     pugi::xml_node mar = ensure_child(tblPr, "w:tblCellMar");
 
     auto set_side = [&](const char* tag, double pt) {
@@ -687,8 +734,9 @@ void Table::set_default_cell_margins(const CellMargins& m) {
 
 CellMargins Table::default_cell_margins() const noexcept {
     CellMargins res;
-    if (!m_node) return res;
-    pugi::xml_node mar = m_node.child("w:tblPr").child("w:tblCellMar");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return res;
+    pugi::xml_node mar = node.child("w:tblPr").child("w:tblCellMar");
     if (!mar) return res;
     if (pugi::xml_node n = mar.child("w:top"))    res.top_pt    = twip_to_pt(n.attribute("w:w").as_llong(0));
     if (pugi::xml_node n = mar.child("w:bottom")) res.bottom_pt = twip_to_pt(n.attribute("w:w").as_llong(0));
@@ -706,8 +754,9 @@ void Table::set_borders(const Border& border) {
 }
 
 void Table::set_border(BorderPosition pos, const Border& border) {
-    if (!m_node) return;
-    pugi::xml_node tblPr = ensure_tblPr(m_node);
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    pugi::xml_node tblPr = ensure_tblPr(node);
     pugi::xml_node tblBorders = ensure_child(tblPr, "w:tblBorders");
 
     auto apply_tag = [&](const char* tag) {
@@ -730,16 +779,18 @@ void Table::set_border(BorderPosition pos, const Border& border) {
 }
 
 void Table::clear_borders() {
-    if (!m_node) return;
-    if (pugi::xml_node tblPr = m_node.child("w:tblPr")) {
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return;
+    if (pugi::xml_node tblPr = node.child("w:tblPr")) {
         tblPr.remove_child("w:tblBorders");
     }
 }
 
 bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
-    if (!m_node || span <= 1) return false;
+    pugi::xml_node node = to_node(m_handle);
+    if (!node || span <= 1) return false;
     size_t cur_r = 0;
-    for (pugi::xml_node tr : m_node.children("w:tr")) {
+    for (pugi::xml_node tr : node.children("w:tr")) {
         if (cur_r == row) {
             size_t logical_col = 0;
             pugi::xml_node target_tc;
@@ -748,7 +799,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
             std::vector<pugi::xml_node> to_remove;
 
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                TableCell cell_wrap(tc, m_document);
+                TableCell cell_wrap(to_handle(tc), m_document);
                 size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
 
                 if (!target_tc && start_col >= logical_col && start_col < logical_col + cell_span) {
@@ -768,7 +819,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
             }
 
             if (target_tc && accumulated_span > 1) {
-                TableCell target_cell(target_tc, m_document);
+                TableCell target_cell(to_handle(target_tc), m_document);
                 target_cell.set_grid_span(static_cast<int>(accumulated_span));
                 if (accumulated_width_pt > 0.0) {
                     target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
@@ -794,7 +845,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
 }
 
 bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
-    if (!m_node || count <= 1) return false;
+    if (!m_handle || count <= 1) return false;
     const size_t total_rows = row_count();
     if (start_row >= total_rows || start_row + count > total_rows) {
         if (m_document) {
@@ -815,7 +866,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
 }
 
 bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col) {
-    if (!m_node || bottom_row < top_row || right_col < left_col) {
+    if (!m_handle || bottom_row < top_row || right_col < left_col) {
         if (m_document) {
             m_document->report_error(ErrorCode::InvalidTableCoordinates,
                                      "Некорректные координаты прямоугольного диапазона merge_range");

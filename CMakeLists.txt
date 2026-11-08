@@ -30,6 +30,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 
 
+option(BUILD_SHARED_LIBS "Build DocxLite as a shared library (DLL / .so / .dylib)" OFF)
+
 option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ON)
 
 option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ON)
@@ -48,7 +50,7 @@ endif()
 
 # ============================================================================
 
-# Embedded Vendored Dependencies (pugixml & miniz)
+# Embedded Vendored Dependencies (pugixml & miniz) - PRIVATE OBJECT LIBRARY
 
 # ============================================================================
 
@@ -56,7 +58,7 @@ set(VENDOR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 
 
 
-add_library(DocxLiteVendor STATIC
+add_library(DocxLiteVendor OBJECT
 
         ${VENDOR_DIR}/pugixml/pugixml.cpp
 
@@ -67,6 +69,20 @@ add_library(DocxLiteVendor STATIC
         ${VENDOR_DIR}/miniz/miniz.c
 
         ${VENDOR_DIR}/miniz/miniz.h
+
+)
+
+
+
+set_target_properties(DocxLiteVendor PROPERTIES
+
+        POSITION_INDEPENDENT_CODE ON
+
+        C_VISIBILITY_PRESET hidden
+
+        CXX_VISIBILITY_PRESET hidden
+
+        VISIBILITY_INLINES_HIDDEN ON
 
 )
 
@@ -102,11 +118,13 @@ endif()
 
 # ============================================================================
 
-# Core Static Library: DocxLite
+# Core Library: DocxLite (Supports both STATIC and SHARED via BUILD_SHARED_LIBS)
 
 # ============================================================================
 
 set(DOCXLITE_PUBLIC_HEADERS
+
+        include/docxlite/export.hpp
 
         include/docxlite/docxlite.hpp
 
@@ -148,11 +166,13 @@ set(DOCXLITE_SOURCES
 
         src/detail/zip_archive.hpp
 
+        $<TARGET_OBJECTS:DocxLiteVendor>
+
 )
 
 
 
-add_library(DocxLite STATIC
+add_library(DocxLite
 
         ${DOCXLITE_PUBLIC_HEADERS}
 
@@ -162,6 +182,46 @@ add_library(DocxLite STATIC
 
 
 
+set_target_properties(DocxLite PROPERTIES
+
+        POSITION_INDEPENDENT_CODE ON
+
+        CXX_VISIBILITY_PRESET hidden
+
+        VISIBILITY_INLINES_HIDDEN ON
+
+        VERSION ${PROJECT_VERSION}
+
+        SOVERSION 1
+
+)
+
+
+
+if(BUILD_SHARED_LIBS)
+
+    target_compile_definitions(DocxLite
+
+            PRIVATE DOCXLITE_EXPORTS
+
+            INTERFACE DOCXLITE_SHARED_DEFINE
+
+    )
+
+else()
+
+    target_compile_definitions(DocxLite
+
+            PUBLIC DOCXLITE_STATIC_DEFINE
+
+    )
+
+endif()
+
+
+
+# Изоляция заголовков: внешние пользователи получают ТОЛЬКО include/
+
 target_include_directories(DocxLite
 
         PUBLIC
@@ -169,8 +229,6 @@ target_include_directories(DocxLite
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 
         $<INSTALL_INTERFACE:include>
-
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
 
         PRIVATE
 
@@ -186,13 +244,9 @@ target_include_directories(DocxLite
 
 
 
-target_link_libraries(DocxLite PUBLIC DocxLiteVendor)
-
-
-
 if(MSVC)
 
-    target_compile_definitions(DocxLite PUBLIC _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING)
+    target_compile_definitions(DocxLite PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING)
 
     target_compile_options(DocxLite PRIVATE
 
@@ -220,6 +274,8 @@ else()
 
             -Wpedantic
 
+            -Wno-missing-field-initializers
+
             -Wconversion
 
             -Wsign-conversion
@@ -244,7 +300,29 @@ endif()
 
 if(DOCXLITE_BUILD_TESTS)
 
-    set(DOCXLITE_TEST_TARGETS
+    # 1. Чистый тест изоляции ABI (НЕ имеет доступа к путям vendor/pugixml и vendor/miniz)
+
+    add_executable(test_abi_isolation tests/test_abi_isolation.cpp)
+
+    target_link_libraries(test_abi_isolation PRIVATE DocxLite)
+
+    if(MSVC)
+
+        target_compile_options(test_abi_isolation PRIVATE /W4 /utf-8)
+
+    else()
+
+        target_compile_options(test_abi_isolation PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+
+    endif()
+
+    add_test(NAME test_abi_isolation COMMAND test_abi_isolation)
+
+
+
+    # 2. Внутренние white-box тесты (инспектируют XML-узлы и ZIP-архивы напрямую)
+
+    set(DOCXLITE_WHITEBOX_TEST_TARGETS
 
             test_text_run
 
@@ -264,15 +342,13 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    foreach(test_name IN LISTS DOCXLITE_TEST_TARGETS)
+    foreach(test_name IN LISTS DOCXLITE_WHITEBOX_TEST_TARGETS)
 
         add_executable(${test_name} tests/${test_name}.cpp)
 
-        target_link_libraries(${test_name} PRIVATE DocxLite)
+        target_link_libraries(${test_name} PRIVATE DocxLite $<TARGET_OBJECTS:DocxLiteVendor>)
 
         target_include_directories(${test_name} PRIVATE
-
-                ${CMAKE_CURRENT_SOURCE_DIR}/include
 
                 ${VENDOR_DIR}
 
@@ -282,13 +358,17 @@ if(DOCXLITE_BUILD_TESTS)
 
         )
 
+        # Подключаем pugixml.hpp перед заголовками теста через флаг компилятора,
+
+        # чтобы активировать white-box мост XmlNodeHandle -> pugi::xml_node
+
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8)
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8 /FIpugixml.hpp)
 
         else()
 
-            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic)
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -include pugixml.hpp)
 
         endif()
 
@@ -318,18 +398,6 @@ if(DOCXLITE_BUILD_TESTS)
 
         target_link_libraries(${fuzz_name} PRIVATE DocxLite)
 
-        target_include_directories(${fuzz_name} PRIVATE
-
-                ${CMAKE_CURRENT_SOURCE_DIR}/include
-
-                ${VENDOR_DIR}
-
-                ${VENDOR_DIR}/pugixml
-
-                ${VENDOR_DIR}/miniz
-
-        )
-
 
 
         if(DOCXLITE_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -342,7 +410,11 @@ if(DOCXLITE_BUILD_TESTS)
 
         else()
 
-            # В обычном режиме компилируется как smoke-тест
+            if(NOT MSVC)
+
+                target_compile_options(${fuzz_name} PRIVATE -Wno-missing-field-initializers)
+
+            endif()
 
             add_test(NAME ${fuzz_name}_smoke COMMAND ${fuzz_name})
 
@@ -352,15 +424,11 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    # Таргет docx_test для совместимости со старыми раннерами CLion
-
     add_executable(docx_test tests/test_roundtrip.cpp)
 
-    target_link_libraries(docx_test PRIVATE DocxLite)
+    target_link_libraries(docx_test PRIVATE DocxLite $<TARGET_OBJECTS:DocxLiteVendor>)
 
     target_include_directories(docx_test PRIVATE
-
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
 
             ${VENDOR_DIR}
 
@@ -372,11 +440,11 @@ if(DOCXLITE_BUILD_TESTS)
 
     if(MSVC)
 
-        target_compile_options(docx_test PRIVATE /W4 /utf-8)
+        target_compile_options(docx_test PRIVATE /W4 /utf-8 /FIpugixml.hpp)
 
     else()
 
-        target_compile_options(docx_test PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(docx_test PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -include pugixml.hpp)
 
     endif()
 
@@ -386,7 +454,7 @@ endif()
 
 # ============================================================================
 
-# Usage Examples (examples/)
+# Usage Examples (examples/) - Чистые внешние таргеты без доступа к vendor/
 
 # ============================================================================
 
@@ -410,25 +478,13 @@ if(DOCXLITE_BUILD_EXAMPLES)
 
         target_link_libraries(${example_name} PRIVATE DocxLite)
 
-        target_include_directories(${example_name} PRIVATE
-
-                ${CMAKE_CURRENT_SOURCE_DIR}/include
-
-                ${VENDOR_DIR}
-
-                ${VENDOR_DIR}/pugixml
-
-                ${VENDOR_DIR}/miniz
-
-        )
-
         if(MSVC)
 
             target_compile_options(${example_name} PRIVATE /W4 /utf-8)
 
         else()
 
-            target_compile_options(${example_name} PRIVATE -Wall -Wextra -Wpedantic)
+            target_compile_options(${example_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
         endif()
 

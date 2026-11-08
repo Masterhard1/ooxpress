@@ -1,5 +1,6 @@
 #pragma once
 
+#include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 #include "pugixml.hpp"
 
@@ -13,6 +14,15 @@
 #include <vector>
 
 namespace docxlite::detail {
+
+// Мост между непрозрачным дескриптором публичного API (XmlNodeHandle) и pugi::xml_node
+[[nodiscard]] inline XmlNodeHandle to_handle(pugi::xml_node node) noexcept {
+    return XmlNodeHandle{node.internal_object()};
+}
+
+[[nodiscard]] inline pugi::xml_node to_node(XmlNodeHandle handle) noexcept {
+    return pugi::xml_node{static_cast<pugi::xml_node_struct*>(handle.internal_ptr)};
+}
 
 // C++20 концепт для арифметических типов (целых и вещественных)
 template <typename T>

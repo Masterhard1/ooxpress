@@ -22,33 +22,39 @@ std::string TextBox::text() const {
 
 std::vector<Paragraph> TextBox::paragraphs() const {
     std::vector<Paragraph> res;
-    if (!m_content_node) return res;
-    for (pugi::xml_node p : m_content_node.children("w:p")) {
-        res.emplace_back(p);
+    pugi::xml_node content_node = to_node(m_content_handle);
+    if (!content_node) return res;
+    for (pugi::xml_node p : content_node.children("w:p")) {
+        res.emplace_back(to_handle(p));
     }
     return res;
 }
 
 Paragraph TextBox::add_paragraph(std::string_view text, const TextStyle& style) {
-    pugi::xml_node p = m_content_node.append_child("w:p");
-    Paragraph para(p);
+    pugi::xml_node content_node = to_node(m_content_handle);
+    if (!content_node) return Paragraph{};
+    pugi::xml_node p = content_node.append_child("w:p");
+    Paragraph para(to_handle(p));
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
 
 std::vector<Table> TextBox::tables() const {
     std::vector<Table> res;
-    if (!m_content_node) return res;
-    for (pugi::xml_node tbl : m_content_node.children("w:tbl")) {
-        res.emplace_back(tbl);
+    pugi::xml_node content_node = to_node(m_content_handle);
+    if (!content_node) return res;
+    for (pugi::xml_node tbl : content_node.children("w:tbl")) {
+        res.emplace_back(to_handle(tbl));
     }
     return res;
 }
 
 Table TextBox::add_table(size_t rows, size_t cols) {
-    pugi::xml_node tbl = m_content_node.append_child("w:tbl");
+    pugi::xml_node content_node = to_node(m_content_handle);
+    if (!content_node) return Table{};
+    pugi::xml_node tbl = content_node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
-    return Table(tbl);
+    return Table(to_handle(tbl));
 }
 
 // ============================================================================
@@ -56,20 +62,26 @@ Table TextBox::add_table(size_t rows, size_t cols) {
 // ============================================================================
 
 Equation& Equation::add_text(std::string_view text) {
-    pugi::xml_node r = m_node.append_child("m:r");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node r = node.append_child("m:r");
     r.append_child("m:t").text().set(text.data(), text.size());
     return *this;
 }
 
 Equation& Equation::add_fraction(std::string_view num, std::string_view den) {
-    pugi::xml_node f = m_node.append_child("m:f");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node f = node.append_child("m:f");
     f.append_child("m:num").append_child("m:r").append_child("m:t").text().set(num.data(), num.size());
     f.append_child("m:den").append_child("m:r").append_child("m:t").text().set(den.data(), den.size());
     return *this;
 }
 
 Equation& Equation::add_radical(std::string_view base, std::string_view degree) {
-    pugi::xml_node rad = m_node.append_child("m:rad");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node rad = node.append_child("m:rad");
     pugi::xml_node radPr = rad.append_child("m:radPr");
     pugi::xml_node deg_node = rad.append_child("m:deg");
     pugi::xml_node e_node = rad.append_child("m:e");
@@ -83,21 +95,27 @@ Equation& Equation::add_radical(std::string_view base, std::string_view degree) 
 }
 
 Equation& Equation::add_superscript(std::string_view base, std::string_view exponent) {
-    pugi::xml_node sSup = m_node.append_child("m:sSup");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node sSup = node.append_child("m:sSup");
     sSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
     sSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(exponent.data(), exponent.size());
     return *this;
 }
 
 Equation& Equation::add_subscript(std::string_view base, std::string_view subscript) {
-    pugi::xml_node sSub = m_node.append_child("m:sSub");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node sSub = node.append_child("m:sSub");
     sSub.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
     sSub.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(subscript.data(), subscript.size());
     return *this;
 }
 
 Equation& Equation::add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent) {
-    pugi::xml_node sSubSup = m_node.append_child("m:sSubSup");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node sSubSup = node.append_child("m:sSubSup");
     sSubSup.append_child("m:e").append_child("m:r").append_child("m:t").text().set(base.data(), base.size());
     sSubSup.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(subscript.data(), subscript.size());
     sSubSup.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(exponent.data(), exponent.size());
@@ -105,13 +123,17 @@ Equation& Equation::add_sub_superscript(std::string_view base, std::string_view 
 }
 
 Equation& Equation::add_parentheses(std::string_view expression) {
-    pugi::xml_node d = m_node.append_child("m:d");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node d = node.append_child("m:d");
     d.append_child("m:e").append_child("m:r").append_child("m:t").text().set(expression.data(), expression.size());
     return *this;
 }
 
 Equation& Equation::add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand) {
-    pugi::xml_node nary = m_node.append_child("m:nary");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node nary = node.append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∫";
     nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(lower_limit.data(), lower_limit.size());
     nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(upper_limit.data(), upper_limit.size());
@@ -120,7 +142,9 @@ Equation& Equation::add_integral(std::string_view lower_limit, std::string_view 
 }
 
 Equation& Equation::add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term) {
-    pugi::xml_node nary = m_node.append_child("m:nary");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node nary = node.append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∑";
     nary.append_child("m:sub").append_child("m:r").append_child("m:t").text().set(lower_limit.data(), lower_limit.size());
     nary.append_child("m:sup").append_child("m:r").append_child("m:t").text().set(upper_limit.data(), upper_limit.size());
@@ -129,7 +153,9 @@ Equation& Equation::add_summation(std::string_view lower_limit, std::string_view
 }
 
 Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells) {
-    pugi::xml_node m = m_node.append_child("m:m");
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return *this;
+    pugi::xml_node m = node.append_child("m:m");
     std::size_t idx = 0;
     for (std::size_t r = 0; r < rows; ++r) {
         pugi::xml_node mr = m.append_child("m:mr");
@@ -143,13 +169,17 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
 
 std::string Equation::to_text() const {
     std::string res;
-    collect_math_text(m_node, res);
+    if (pugi::xml_node node = to_node(m_handle)) {
+        collect_math_text(node, res);
+    }
     return res;
 }
 
 std::string Equation::raw_xml() const {
     StringXmlWriter writer;
-    m_node.print(writer);
+    if (pugi::xml_node node = to_node(m_handle)) {
+        node.print(writer);
+    }
     return writer.xml;
 }
 

@@ -2,22 +2,24 @@
 
 #include <string>
 #include <string_view>
-#include "pugixml.hpp"
+#include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 
 namespace docxlite {
 
-// Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем)
-class TextRun {
-    pugi::xml_node m_node;
+// Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем).
+// Хранит только непрозрачный дескриптор detail::XmlNodeHandle без заголовков pugixml.
+class DOCXLITE_API TextRun {
+    detail::XmlNodeHandle m_handle;
 
 public:
-    TextRun() noexcept = default;
-    explicit TextRun(pugi::xml_node node) noexcept : m_node(node) {}
+    constexpr TextRun() noexcept = default;
+    constexpr explicit TextRun(detail::XmlNodeHandle handle) noexcept : m_handle(handle) {}
 
-    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
-    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
-    explicit operator bool() const noexcept { return is_valid(); }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string_view text() const noexcept;
     [[nodiscard]] std::string_view get_text() const noexcept { return text(); }

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "docxlite/export.hpp"
 
 namespace docxlite {
 
@@ -132,7 +134,7 @@ enum class Symbol {
     AlmostEqual,        // ≈
     NotEqual,           // ≠
     LessOrEqual,        // ≤
-    GreaterOrEqual,     // ≥
+    GreaterOrEqual,    // ≥
     ArrowRight,         // →
     ArrowLeft,          // ←
     ArrowUpDown,        // ↕
@@ -151,7 +153,7 @@ enum class Symbol {
     NonBreakingSpace,   // Неразрывный пробел
     Pilcrow,            // ¶
     Section,            // §
-    Bullet,            // •
+    Bullet,             // •
     GreekAlpha,         // α
     GreekBeta,          // β
     GreekPi,            // π

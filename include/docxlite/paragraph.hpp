@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "pugixml.hpp"
+#include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 #include "docxlite/text_run.hpp"
 #include "docxlite/objects.hpp"
@@ -14,19 +14,20 @@ namespace docxlite {
 class Document;
 
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
-class Paragraph {
-    pugi::xml_node m_node;
+class DOCXLITE_API Paragraph {
+    detail::XmlNodeHandle m_handle;
     Document* m_document = nullptr;
 
 public:
-    Paragraph() noexcept = default;
-    explicit Paragraph(pugi::xml_node node, Document* doc = nullptr) noexcept
-        : m_node(node), m_document(doc) {}
+    constexpr Paragraph() noexcept = default;
+    constexpr explicit Paragraph(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept
+        : m_handle(handle), m_document(doc) {}
 
-    [[nodiscard]] pugi::xml_node raw_node() const noexcept { return m_node; }
-    [[nodiscard]] Document* document() const noexcept { return m_document; }
-    [[nodiscard]] bool is_valid() const noexcept { return static_cast<bool>(m_node); }
-    explicit operator bool() const noexcept { return is_valid(); }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_document; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     // Склеивает весь текст абзаца (включая переносы строк и табуляции)
     [[nodiscard]] std::string text() const;
