@@ -9,6 +9,7 @@
 #include "docxlite/text_run.hpp"
 #include "docxlite/objects.hpp"
 
+
 namespace docxlite {
 
 class Document;

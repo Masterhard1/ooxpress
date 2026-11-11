@@ -36,6 +36,10 @@ option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ON)
 
 option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ON)
 
+option(DOCXLITE_STRICT_WARNINGS "Treat compiler warnings as errors (-Werror / /WX)" OFF)
+
+option(DOCXLITE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
 option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsanitize=fuzzer)" OFF)
 
 
@@ -220,7 +224,7 @@ endif()
 
 
 
-# Изоляция заголовков: внешние пользователи получают ТОЛЬКО include/
+# Изоляция заголовков: внешние потребители получают ТОЛЬКО include/
 
 target_include_directories(DocxLite
 
@@ -246,7 +250,13 @@ target_include_directories(DocxLite
 
 if(MSVC)
 
-    target_compile_definitions(DocxLite PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING)
+    target_compile_definitions(DocxLite PRIVATE
+
+            _CRT_SECURE_NO_WARNINGS
+
+            _SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING
+
+    )
 
     target_compile_options(DocxLite PRIVATE
 
@@ -257,6 +267,8 @@ if(MSVC)
             /permissive-
 
             /Zc:__cplusplus
+
+            $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:/WX>
 
             $<$<CONFIG:Release>:/O2 /Ob2 /Oi /Ot /GL>
 
@@ -274,8 +286,6 @@ else()
 
             -Wpedantic
 
-            -Wno-missing-field-initializers
-
             -Wconversion
 
             -Wsign-conversion
@@ -284,9 +294,23 @@ else()
 
             -Wnon-virtual-dtor
 
+            -Wno-missing-field-initializers
+
+            $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:-Werror>
+
             $<$<CONFIG:Release>:-O3 -march=native>
 
     )
+
+endif()
+
+
+
+if(DOCXLITE_ENABLE_SANITIZERS AND NOT MSVC)
+
+    target_compile_options(DocxLite PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+
+    target_link_options(DocxLite PUBLIC -fsanitize=address,undefined)
 
 endif()
 
@@ -300,11 +324,17 @@ endif()
 
 if(DOCXLITE_BUILD_TESTS)
 
-    # 1. Чистый тест изоляции ABI (НЕ имеет доступа к путям vendor/pugixml и vendor/miniz)
+    # 1. Тест строгой изоляции ABI (проверяет отсутствие pugixml/miniz в публичном пространстве)
 
     add_executable(test_abi_isolation tests/test_abi_isolation.cpp)
 
     target_link_libraries(test_abi_isolation PRIVATE DocxLite)
+
+    target_include_directories(test_abi_isolation PRIVATE
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+    )
 
     if(MSVC)
 
@@ -320,7 +350,7 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    # 2. Внутренние white-box тесты (инспектируют XML-узлы и ZIP-архивы напрямую)
+    # 2. Внутренние white-box тесты ядра (используют DOCXLITE_INTERNAL_TEST для инспекции DOM)
 
     set(DOCXLITE_WHITEBOX_TEST_TARGETS
 
@@ -338,6 +368,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_advanced_features
 
+            test_ecma376_validation
+
     )
 
 
@@ -350,6 +382,8 @@ if(DOCXLITE_BUILD_TESTS)
 
         target_include_directories(${test_name} PRIVATE
 
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
                 ${VENDOR_DIR}
 
                 ${VENDOR_DIR}/pugixml
@@ -358,17 +392,15 @@ if(DOCXLITE_BUILD_TESTS)
 
         )
 
-        # Подключаем pugixml.hpp перед заголовками теста через флаг компилятора,
-
-        # чтобы активировать white-box мост XmlNodeHandle -> pugi::xml_node
+        target_compile_definitions(${test_name} PRIVATE DOCXLITE_INTERNAL_TEST=1)
 
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8 /FIpugixml.hpp)
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8)
 
         else()
 
-            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -include pugixml.hpp)
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
         endif()
 
@@ -378,7 +410,7 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    # Цели фаззинга (tests/fuzz/)
+    # 3. Цели фаззинга (tests/fuzz/)
 
     set(DOCXLITE_FUZZ_TARGETS
 
@@ -398,6 +430,12 @@ if(DOCXLITE_BUILD_TESTS)
 
         target_link_libraries(${fuzz_name} PRIVATE DocxLite)
 
+        target_include_directories(${fuzz_name} PRIVATE
+
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+        )
+
 
 
         if(DOCXLITE_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -409,12 +447,6 @@ if(DOCXLITE_BUILD_TESTS)
             target_link_options(${fuzz_name} PRIVATE -fsanitize=fuzzer,address)
 
         else()
-
-            if(NOT MSVC)
-
-                target_compile_options(${fuzz_name} PRIVATE -Wno-missing-field-initializers)
-
-            endif()
 
             add_test(NAME ${fuzz_name}_smoke COMMAND ${fuzz_name})
 
@@ -430,6 +462,8 @@ if(DOCXLITE_BUILD_TESTS)
 
     target_include_directories(docx_test PRIVATE
 
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+
             ${VENDOR_DIR}
 
             ${VENDOR_DIR}/pugixml
@@ -438,13 +472,15 @@ if(DOCXLITE_BUILD_TESTS)
 
     )
 
+    target_compile_definitions(docx_test PRIVATE DOCXLITE_INTERNAL_TEST=1)
+
     if(MSVC)
 
-        target_compile_options(docx_test PRIVATE /W4 /utf-8 /FIpugixml.hpp)
+        target_compile_options(docx_test PRIVATE /W4 /utf-8)
 
     else()
 
-        target_compile_options(docx_test PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -include pugixml.hpp)
+        target_compile_options(docx_test PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
     endif()
 
@@ -454,7 +490,7 @@ endif()
 
 # ============================================================================
 
-# Usage Examples (examples/) - Чистые внешние таргеты без доступа к vendor/
+# Usage Examples (examples/) - Strict Public Interface
 
 # ============================================================================
 
@@ -477,6 +513,12 @@ if(DOCXLITE_BUILD_EXAMPLES)
         add_executable(${example_name} examples/${example_name}.cpp)
 
         target_link_libraries(${example_name} PRIVATE DocxLite)
+
+        target_include_directories(${example_name} PRIVATE
+
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+        )
 
         if(MSVC)
 

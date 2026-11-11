@@ -1,4 +1,5 @@
-#include <docxlite/docxlite.hpp>
+#include "docxlite/docxlite.hpp"
+#include "pugixml.hpp"
 
 #include <cstdio>
 #include <cstring>

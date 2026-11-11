@@ -1,0 +1,84 @@
+from conan import ConanFile
+from conan.tools.build import check_min_cppstd
+from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout
+from conan.tools.files import copy
+import os
+
+
+class DocxLiteConan(ConanFile):
+    name = "docxlite"
+    version = "1.0.0"
+    description = "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
+    license = "MIT"
+    url = "https://github.com/docxlite/docxlite"
+    homepage = "https://github.com/docxlite/docxlite"
+    topics = ("docx", "openxml", "ecma-376", "word", "document", "cpp20")
+    package_type = "library"
+
+    settings = "os", "arch", "compiler", "build_type"
+    options = {
+        "shared": [True, False],
+        "fPIC": [True, False],
+    }
+    default_options = {
+        "shared": False,
+        "fPIC": True,
+    }
+
+    exports_sources = (
+        "CMakeLists.txt",
+        "cmake/*",
+        "include/*",
+        "src/*",
+        "vendor/*",
+        "LICENSE*",
+    )
+
+    def config_options(self):
+        if self.settings.os == "Windows":
+            del self.options.fPIC
+
+    def configure(self):
+        if self.options.shared:
+            self.options.rm_safe("fPIC")
+
+    def layout(self):
+        cmake_layout(self)
+
+    def validate(self):
+        if self.settings.compiler.get_safe("cppstd"):
+            check_min_cppstd(self, 20)
+
+    def generate(self):
+        tc = CMakeToolchain(self)
+        tc.variables["DOCXLITE_BUILD_TESTS"] = False
+        tc.variables["DOCXLITE_BUILD_EXAMPLES"] = False
+        tc.variables["DOCXLITE_STRICT_WARNINGS"] = False
+        tc.generate()
+
+    def build(self):
+        cmake = CMake(self)
+        cmake.configure()
+        cmake.build()
+
+    def package(self):
+        copy(
+            self,
+            pattern="LICENSE*",
+            src=self.source_folder,
+            dst=os.path.join(self.package_folder, "licenses"),
+        )
+        cmake = CMake(self)
+        cmake.install()
+
+    def package_info(self):
+        self.cpp_info.set_property("cmake_file_name", "DocxLite")
+        self.cpp_info.set_property("cmake_target_name", "DocxLite::DocxLite")
+        self.cpp_info.set_property("pkg_config_name", "docxlite")
+
+        self.cpp_info.libs = ["DocxLite"]
+
+        if self.options.shared:
+            self.cpp_info.defines.append("DOCXLITE_SHARED_DEFINE")
+        else:
+            self.cpp_info.defines.append("DOCXLITE_STATIC_DEFINE")

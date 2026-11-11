@@ -23,6 +23,12 @@
 #  endif
 #endif
 
+// Безопасный мост для внутренних white-box тестов:
+// Включается В ГЛОБАЛЬНОЙ ОБЛАСТИ (до namespace), чтобы не ломать <variant>, <format> и std::
+#if defined(DOCXLITE_INTERNAL_TEST) && !defined(HEADER_PUGIXML_HPP)
+#  include "pugixml.hpp"
+#endif
+
 namespace docxlite::detail {
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.
@@ -43,11 +49,8 @@ struct XmlNodeHandle {
         return a.internal_ptr != b.internal_ptr;
     }
 
-    // Безопасный мост для внутренних white-box тестов:
-    // Активируется ТОЛЬКО если файл теста сам явно подключил "pugixml.hpp" до заголовков DocxLite.
-    // Для всех внешних пользователей библиотека остается на 100% изолированной от pugixml.
 #if defined(HEADER_PUGIXML_HPP)
-    constexpr operator pugi::xml_node() const noexcept {
+    operator pugi::xml_node() const noexcept {
         return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)};
     }
     [[nodiscard]] pugi::xml_node child(const char* name) const noexcept {
@@ -58,6 +61,12 @@ struct XmlNodeHandle {
     }
     [[nodiscard]] pugi::xml_object_range<pugi::xml_node_iterator> children() const noexcept {
         return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)}.children();
+    }
+    [[nodiscard]] pugi::xml_attribute attribute(const char* name) const noexcept {
+        return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)}.attribute(name);
+    }
+    [[nodiscard]] pugi::xml_text text() const noexcept {
+        return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)}.text();
     }
     pugi::xml_attribute append_attribute(const char* name) {
         return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)}.append_attribute(name);
