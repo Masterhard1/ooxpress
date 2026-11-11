@@ -14,6 +14,12 @@ project(DocxLite
 
 
 
+include(GNUInstallDirs)
+
+include(CMakePackageConfigHelpers)
+
+
+
 # ============================================================================
 
 # C++20 Standard & Global Compiler Flags
@@ -184,6 +190,8 @@ add_library(DocxLite
 
 )
 
+add_library(DocxLite::DocxLite ALIAS DocxLite)
+
 
 
 set_target_properties(DocxLite PROPERTIES
@@ -212,6 +220,8 @@ if(BUILD_SHARED_LIBS)
 
     )
 
+    set(DOCXLITE_PC_CFLAGS "-DDOCXLITE_SHARED_DEFINE")
+
 else()
 
     target_compile_definitions(DocxLite
@@ -219,6 +229,8 @@ else()
             PUBLIC DOCXLITE_STATIC_DEFINE
 
     )
+
+    set(DOCXLITE_PC_CFLAGS "-DDOCXLITE_STATIC_DEFINE")
 
 endif()
 
@@ -232,7 +244,7 @@ target_include_directories(DocxLite
 
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 
-        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 
         PRIVATE
 
@@ -298,7 +310,7 @@ else()
 
             $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:-Werror>
 
-            $<$<CONFIG:Release>:-O3 -march=native>
+            $<$<CONFIG:Release>:-O3>
 
     )
 
@@ -313,6 +325,104 @@ if(DOCXLITE_ENABLE_SANITIZERS AND NOT MSVC)
     target_link_options(DocxLite PUBLIC -fsanitize=address,undefined)
 
 endif()
+
+
+
+# ============================================================================
+
+# Installation & Package Configuration (CMake Config + pkg-config for vcpkg/Conan)
+
+# ============================================================================
+
+install(TARGETS DocxLite
+
+        EXPORT DocxLiteTargets
+
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+
+)
+
+
+
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/docxlite
+
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+
+)
+
+
+
+write_basic_package_version_file(
+
+        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfigVersion.cmake"
+
+        VERSION ${PROJECT_VERSION}
+
+        COMPATIBILITY SameMajorVersion
+
+)
+
+
+
+configure_package_config_file(
+
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DocxLiteConfig.cmake.in"
+
+        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfig.cmake"
+
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+
+)
+
+
+
+install(EXPORT DocxLiteTargets
+
+        FILE DocxLiteTargets.cmake
+
+        NAMESPACE DocxLite::
+
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+
+)
+
+
+
+install(FILES
+
+        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfig.cmake"
+
+        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfigVersion.cmake"
+
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+
+)
+
+
+
+configure_file(
+
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/docxlite.pc.in"
+
+        "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
+
+        @ONLY
+
+)
+
+
+
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
+
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+
+)
 
 
 

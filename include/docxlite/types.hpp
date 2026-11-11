@@ -134,7 +134,7 @@ enum class Symbol {
     AlmostEqual,        // ≈
     NotEqual,           // ≠
     LessOrEqual,        // ≤
-    GreaterOrEqual,    // ≥
+    GreaterOrEqual,     // ≥
     ArrowRight,         // →
     ArrowLeft,          // ←
     ArrowUpDown,        // ↕
@@ -256,7 +256,7 @@ struct PageMargins {
     double gutter_pt = 0.0;
 };
 
-// Конфигурация многоколоночным макета
+// Конфигурация многоколоночного макета
 struct ColumnsConfig {
     int count = 1;               // Количество колонок (1, 2, 3 и т.д.)
     double spacing_pt = 36.0;    // Расстояние между колонками (в пт)

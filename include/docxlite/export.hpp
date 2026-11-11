@@ -46,6 +46,7 @@ namespace docxlite::detail {
 
 // Тип косвенной привязки к владельцу Document (хранится в куче внутри Document::Impl),
 // предотвращающий появление висячих указателей (Use-After-Free) при std::move(Document)
+// и автоматически инвалидирующийся при переоткрытии документа (open / create_empty)
 using DocumentAnchorPtr = Document* const*;
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.

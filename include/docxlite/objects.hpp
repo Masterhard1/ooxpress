@@ -50,14 +50,22 @@ public:
 // Полноценная работа с математическими уравнениями Office Math ML (<m:oMath>)
 class DOCXLITE_API Equation {
     detail::XmlNodeHandle m_handle; // <m:oMath>
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr Equation() noexcept = default;
-    constexpr explicit Equation(detail::XmlNodeHandle handle) noexcept : m_handle(handle) {}
+    constexpr explicit Equation(detail::XmlNodeHandle handle,
+                                detail::DocumentAnchorPtr anchor = nullptr) noexcept
+        : m_handle(handle), m_doc_anchor(anchor) {}
+    Equation(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     // Добавление обычного математического текста/переменных (x, y, sin, cos)

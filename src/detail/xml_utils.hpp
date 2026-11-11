@@ -8,9 +8,13 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace docxlite::detail {
@@ -24,6 +28,35 @@ namespace docxlite::detail {
     return pugi::xml_node{static_cast<pugi::xml_node_struct*>(handle.internal_ptr)};
 }
 
+// Прозрачный хешер и компаратор C++20 для гетерогенного поиска (Heterogeneous Lookup)
+// в std::unordered_set и std::unordered_map без аллокации временных std::string
+struct TransparentStringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::string_view sv) const noexcept {
+        return std::hash<std::string_view>{}(sv);
+    }
+    [[nodiscard]] std::size_t operator()(const std::string& s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+    }
+    [[nodiscard]] std::size_t operator()(const char* s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+    }
+};
+
+using StringSet = std::unordered_set<std::string, TransparentStringHash, std::equal_to<>>;
+
+template <typename ValueT>
+using StringMap = std::unordered_map<std::string, ValueT, TransparentStringHash, std::equal_to<>>;
+
+// Безопасная кроссплатформенная конвертация std::filesystem::path в UTF-8 std::string
+// (предотвращает исключения std::system_error и искажение кириллицы/Unicode на Windows)
+[[nodiscard]] std::string path_to_utf8(const std::filesystem::path& p);
+
+// Нормализация пути Target из связей OPC (.rels) относительно каталога word/
+// (корректно обрабатывает как ведущий слэш "/word/media/...", так и относительный "media/...")
+[[nodiscard]] std::string normalize_opc_target(std::string_view target, std::string_view default_dir = "word");
+
 // C++20 концепт для арифметических типов (целых и вещественных)
 template <typename T>
 concept Arithmetic = std::integral<T> || std::floating_point<T>;
@@ -33,7 +66,7 @@ template <typename Fn>
 concept TagRanker = std::regular_invocable<Fn, const char*> &&
                     std::convertible_to<std::invoke_result_t<Fn, const char*>, int>;
 
-// Безопасное масштабирование и округление вещественных величин с защитой от UB при NaN / Infinity / переполнении (пункт 3.4)
+// Безопасное масштабирование и округление вещественных величин с защитой от UB при NaN / Infinity / переполнении
 [[nodiscard]] inline long long safe_scale_round(double val,
                                                 double factor,
                                                 long long min_allowed = -1'000'000'000'000LL,
@@ -92,7 +125,6 @@ inline double fiftieths_to_pct(long long val) noexcept {
 }
 
 // Обобщенная сортировка дочерних узлов DOM-дерева с проверкой концепта TagRanker
-// Оптимизация (пункт 4.2): проверка предварительной отсортированности узлов перед перемещением
 template <TagRanker RankFn>
 inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     if (!parent) return;
@@ -126,6 +158,9 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
         parent.append_move(c);
     }
 }
+
+// Быстрый безаллокационный поиск первого вложенного узла по имени тега (без компиляции XPath)
+[[nodiscard]] pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept;
 
 // Потокобезопасные генераторы уникальных ID для объектов DrawingML (wp:docPr) и закладок (w:bookmarkStart)
 // с функциями синхронизации нижней границы при открытии существующих документов
@@ -174,6 +209,8 @@ void sort_trPr(pugi::xml_node trPr);
 void sort_tblPr(pugi::xml_node tblPr);
 void sort_sect_pr(pugi::xml_node sect);
 void sort_pg_borders(pugi::xml_node borders);
+void sort_settings(pugi::xml_node settings);
+void sort_app_props(pugi::xml_node props);
 
 // Сериализация XML и вспомогательные функции документа
 struct StringXmlWriter : pugi::xml_writer {
@@ -185,7 +222,7 @@ struct StringXmlWriter : pugi::xml_writer {
 
 [[nodiscard]] std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes = 4096);
 void collect_math_text(pugi::xml_node node, std::string& out);
-[[nodiscard]] bool uses_list_numbering(const pugi::xml_document& doc);
-[[nodiscard]] bool uses_dynamic_fields(const pugi::xml_document& doc);
+[[nodiscard]] bool uses_list_numbering(const pugi::xml_node& root) noexcept;
+[[nodiscard]] bool uses_dynamic_fields(const pugi::xml_node& root) noexcept;
 
 } // namespace docxlite::detail

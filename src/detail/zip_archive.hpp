@@ -25,14 +25,33 @@
 namespace docxlite::detail {
 
 inline constexpr mz_uint kZipCompression = 6;
+inline constexpr mz_uint kZipNoCompression = 0;
 
+// Выбор оптимального уровня сжатия для медиа-ресурсов:
+// PNG, JPEG и GIF уже сжаты, поэтому записываются с уровнем 0 (STORE) без двойного прогона DEFLATE
+[[nodiscard]] inline mz_uint choose_media_compression(std::string_view ext) noexcept {
+    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif") {
+        return kZipNoCompression;
+    }
+    return kZipCompression;
+}
+
+// Делитер для буферов, выделенных внутренним аллокатором miniz (mz_zip_writer_finalize_heap_archive)
 struct MzFreeDeleter {
     void operator()(void* p) const noexcept {
         if (p) mz_free(p);
     }
 };
 
+// Делитер для потоковых буферов распаковки, выделенных через std::malloc / std::realloc
+struct StdFreeDeleter {
+    void operator()(void* p) const noexcept {
+        if (p) std::free(p);
+    }
+};
+
 using MzHeapBuffer = std::unique_ptr<void, MzFreeDeleter>;
+using ExtractedPartBuffer = std::unique_ptr<void, StdFreeDeleter>;
 
 // Валидация путей пакетов OPC против атак Path Traversal (../, абсолютные пути, нулевые байты, Windows drive letters)
 [[nodiscard]] inline bool is_safe_opc_path(std::string_view path) noexcept {
@@ -41,7 +60,7 @@ using MzHeapBuffer = std::unique_ptr<void, MzFreeDeleter>;
     if (path.find('\\') != std::string_view::npos) return false;
     if (path.find(':') != std::string_view::npos) return false;
 
-    // Разрешаем одиночный ведущий '/' только для PartName в [Content_Types].xml, но запрещаем "//"
+    // Разрешаем одиночный ведущий '/' для корневых путей OPC, но запрещаем "//"
     if (path.starts_with("//")) return false;
     if (path.front() == '/') path.remove_prefix(1);
     if (path.empty()) return false;
@@ -68,7 +87,7 @@ class ZipReaderGuard {
     bool m_initialized = false;
     std::size_t m_total_extracted_bytes = 0;
 
-    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size в заголовках ZIP (пункт 3.3)
+    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size в заголовках ZIP
     struct SafeExtractStreamCtx {
         unsigned char* buffer = nullptr;
         std::size_t capacity = 0;
@@ -139,9 +158,9 @@ public:
     bool open_file(const std::filesystem::path& path) noexcept {
         close();
 #ifdef _WIN32
-        m_file = _wfopen(path.wstring().c_str(), L"rb");
+        m_file = _wfopen(path.c_str(), L"rb");
 #else
-        m_file = std::fopen(path.string().c_str(), "rb");
+        m_file = std::fopen(path.c_str(), "rb");
 #endif
         if (!m_file) return false;
         m_initialized = (mz_zip_reader_init_cfile(&m_zip, m_file, 0, 0) != 0);
@@ -159,11 +178,11 @@ public:
         return m_initialized;
     }
 
-    [[nodiscard]] MzHeapBuffer extract_part_safe(int file_index,
-                                                 const SecurityLimits& limits,
-                                                 std::size_t& out_size,
-                                                 ErrorCode& out_err,
-                                                 std::string& out_msg) noexcept {
+    [[nodiscard]] ExtractedPartBuffer extract_part_safe(int file_index,
+                                                        const SecurityLimits& limits,
+                                                        std::size_t& out_size,
+                                                        ErrorCode& out_err,
+                                                        std::string& out_msg) {
         out_size = 0;
         out_err = ErrorCode::Success;
         if (!m_initialized || file_index < 0) {
@@ -251,7 +270,7 @@ public:
 
         m_total_extracted_bytes += ctx.size;
         out_size = ctx.size;
-        return MzHeapBuffer(ctx.buffer);
+        return ExtractedPartBuffer(ctx.buffer);
     }
 
     void close() noexcept {
@@ -287,9 +306,9 @@ public:
     bool open_file(const std::filesystem::path& path) noexcept {
         close();
 #ifdef _WIN32
-        m_file = _wfopen(path.wstring().c_str(), L"wb");
+        m_file = _wfopen(path.c_str(), L"wb");
 #else
-        m_file = std::fopen(path.string().c_str(), "wb");
+        m_file = std::fopen(path.c_str(), "wb");
 #endif
         if (!m_file) return false;
         m_is_heap = false;
@@ -316,11 +335,10 @@ public:
         return m_finalized;
     }
 
-    // Оптимизация (пункт 4.4): прямая финализация как в std::vector<std::byte>, так и в std::vector<std::uint8_t>
-    // без промежуточного буфера и двойного копирования в куче
+    // Прямая финализация как в std::vector<std::byte>, так и в std::vector<std::uint8_t>
     template <typename ByteT>
         requires (sizeof(ByteT) == 1)
-    bool finalize_to_memory(std::vector<ByteT>& out_buffer) noexcept {
+    bool finalize_to_memory(std::vector<ByteT>& out_buffer) {
         if (!m_initialized || !m_is_heap || m_finalized) return false;
         void* buf = nullptr;
         size_t sz = 0;

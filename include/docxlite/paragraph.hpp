@@ -52,13 +52,13 @@ public:
     void set_text(std::string_view text, const TextStyle& style = {});
 
     // Очищает шумовые маркеры Word (<w:proofErr>, пустые раны) и склеивает соседние <w:r> с идентичным <w:rPr>
-    void coalesce_runs() noexcept;
+    void coalesce_runs();
 
     // Заменяет все вхождения плейсхолдера внутри абзаца (включая разорванные между несколькими <w:r>/<w:t>,
     // с поддержкой переводов строк '\n' -> <w:br/> и сохранением <w:rPr> первого рана)
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
 
-    // Пакетная замена набора плейсхолдеров за один проход нормализации DOM и сборки буфера (пункт 4.3)
+    // Пакетная замена набора плейсхолдеров за один проход нормализации DOM и сборки буфера
     std::size_t replace_all(std::span<const std::pair<std::string_view, std::string_view>> replacements);
 
     // Выравнивание абзаца (Left, Center, Right, Justify)

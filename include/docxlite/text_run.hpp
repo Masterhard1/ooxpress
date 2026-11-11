@@ -28,8 +28,8 @@ public:
     [[nodiscard]] std::string get_text() const { return text(); }
     void set_text(std::string_view new_text);
 
-    [[nodiscard]] TextStyle style() const noexcept;
-    [[nodiscard]] TextStyle get_style() const noexcept { return style(); }
+    [[nodiscard]] TextStyle style() const;
+    [[nodiscard]] TextStyle get_style() const { return style(); }
     void set_style(const TextStyle& style);
 
     [[nodiscard]] bool is_bold() const noexcept;
@@ -72,20 +72,20 @@ public:
 
     // Поддержка специальных символов шрифтов OpenXML (<w:sym>)
     [[nodiscard]] bool is_symbol() const noexcept;
-    [[nodiscard]] std::string symbol_font() const noexcept;
-    [[nodiscard]] std::string symbol_char() const noexcept;
+    [[nodiscard]] std::string symbol_font() const;
+    [[nodiscard]] std::string symbol_char() const;
     void set_symbol(std::string_view font_name, std::string_view char_hex);
 
     // Проверка и чтение картинки/фигуры внутри этого прогона <w:r>
     [[nodiscard]] bool has_image() const noexcept;
-    [[nodiscard]] ImageInfo image_info() const noexcept;
+    [[nodiscard]] ImageInfo image_info() const;
 
     [[nodiscard]] bool has_shape() const noexcept;
-    [[nodiscard]] ShapeInfo shape_info() const noexcept;
+    [[nodiscard]] ShapeInfo shape_info() const;
 
     // Проверка и метаданные диаграммы внутри прогона
     [[nodiscard]] bool has_chart() const noexcept;
-    [[nodiscard]] ChartInfo chart_info() const noexcept;
+    [[nodiscard]] ChartInfo chart_info() const;
 };
 
 } // namespace docxlite

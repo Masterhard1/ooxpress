@@ -15,6 +15,13 @@ std::string HeaderFooter::text() const {
         res += p.text();
         res += '\n';
     }
+    for (const auto& tbl : tables()) {
+        for (const auto& row : tbl.rows()) {
+            for (const auto& cell : row.cells()) {
+                res += cell.text();
+            }
+        }
+    }
     return res;
 }
 

@@ -13,6 +13,11 @@
 #include <unordered_map>
 #include <vector>
 
+#ifndef _WIN32
+#  include <sys/wait.h>
+#  include <unistd.h>
+#endif
+
 namespace {
 
 int g_failures = 0;
@@ -188,6 +193,38 @@ int rank_sectPr(std::string_view name) noexcept {
     return 999;
 }
 
+// Ранжирование тегов внутри <Properties> (docProps/app.xml) согласно shared-documentPropertiesExtended.xsd
+int rank_app_props(std::string_view name) noexcept {
+    if (name == "Template")             return 10;
+    if (name == "Manager")              return 20;
+    if (name == "Company")              return 30;
+    if (name == "Pages")                return 40;
+    if (name == "Words")                return 50;
+    if (name == "Characters")           return 60;
+    if (name == "PresentationFormat")   return 70;
+    if (name == "Lines")                return 80;
+    if (name == "Paragraphs")           return 90;
+    if (name == "Slides")               return 100;
+    if (name == "Notes")                return 110;
+    if (name == "TotalTime")            return 120;
+    if (name == "HiddenSlides")         return 130;
+    if (name == "MMClips")              return 140;
+    if (name == "ScaleCrop")            return 150;
+    if (name == "HeadingPairs")         return 160;
+    if (name == "TitlesOfParts")        return 170;
+    if (name == "LinksUpToDate")        return 180;
+    if (name == "CharactersWithSpaces") return 190;
+    if (name == "SharedDoc")            return 200;
+    if (name == "HyperlinkBase")        return 210;
+    if (name == "HLinks")               return 220;
+    if (name == "HyperlinksChanged")    return 230;
+    if (name == "DigSig")               return 240;
+    if (name == "Application")          return 250;
+    if (name == "AppVersion")           return 260;
+    if (name == "DocSecurity")          return 270;
+    return 999;
+}
+
 template <typename RankFn>
 void verify_sequence_order(pugi::xml_node parent, RankFn rank_fn, std::string_view context_label) {
     int prev_rank = -1;
@@ -221,12 +258,23 @@ void validate_xml_tree_ecma376(const pugi::xml_document& doc, std::string_view p
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:sectPr")) {
         verify_sequence_order(xp.node(), rank_sectPr, std::string(part_name) + " -> w:sectPr");
     }
-    // Каждая ячейка таблицы <w:tc> по схеме CT_Tc обязана заканчиваться блочным элементом (обычно <w:p>)
+    if (pugi::xml_node props = doc.child("Properties")) {
+        verify_sequence_order(props, rank_app_props, std::string(part_name) + " -> Properties");
+    }
+    for (const pugi::xpath_node& xp : doc.select_nodes(".//w:hdr | .//w:ftr")) {
+        pugi::xml_node hf = xp.node();
+        const bool has_block = static_cast<bool>(hf.child("w:p")) || static_cast<bool>(hf.child("w:tbl"));
+        TEST_CHECK_MSG(has_block, std::string(part_name) + ": w:hdr/w:ftr must contain at least one w:p or w:tbl");
+    }
+    for (const pugi::xpath_node& xp : doc.select_nodes(".//w:txbxContent")) {
+        pugi::xml_node txbx = xp.node();
+        const bool has_block = static_cast<bool>(txbx.child("w:p")) || static_cast<bool>(txbx.child("w:tbl"));
+        TEST_CHECK_MSG(has_block, std::string(part_name) + ": w:txbxContent must contain at least one w:p or w:tbl");
+    }
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:tc")) {
         pugi::xml_node tc = xp.node();
         TEST_CHECK_MSG(static_cast<bool>(tc.child("w:p")), std::string(part_name) + ": w:tc must contain w:p");
     }
-    // Каждая таблица <w:tbl> обязана иметь <w:tblPr>, <w:tblGrid> и хотя бы один <w:tr>
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:tbl")) {
         pugi::xml_node tbl = xp.node();
         TEST_CHECK_MSG(static_cast<bool>(tbl.child("w:tblPr")), std::string(part_name) + ": w:tbl missing w:tblPr");
@@ -235,16 +283,34 @@ void validate_xml_tree_ecma376(const pugi::xml_document& doc, std::string_view p
     }
 }
 
-bool command_available(const char* cmd) {
-    return std::system(cmd) == 0;
+#ifndef _WIN32
+// Безопасный запуск внешнего процесса через fork + execvp без интерпретатора командной оболочки (защита от Command Injection)
+int run_process_no_shell(const char* prog, const std::vector<std::string>& args) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(prog));
+        for (const auto& a : args) {
+            argv.push_back(const_cast<char*>(a.c_str()));
+        }
+        argv.push_back(nullptr);
+        execvp(prog, argv.data());
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return -1;
 }
+#endif
 
 } // namespace
 
 int main() {
     using namespace docxlite;
 
-    // 1. Создаем документ со всеми конструкциями стандарта ECMA-376
     Document doc;
     doc.create_empty();
     doc.set_properties({
@@ -316,7 +382,6 @@ int main() {
     Paragraph li2 = doc.add_paragraph("Nested numbered item");
     li2.set_list(ListType::Numbered, 1);
 
-    // 2. Таблицы Pro и OMML
     Paragraph h2 = doc.add_paragraph("2. Tables Pro & Office Math ML");
     h2.set_heading_level(2);
 
@@ -367,9 +432,11 @@ int main() {
     TEST_CHECK(std::filesystem::exists(out_docx));
     TEST_CHECK(std::filesystem::file_size(out_docx) > 1024);
 
-    // 3. Распаковка всех частей архива и проверка структуры XML + порядка тегов ECMA-376
+    std::vector<std::byte> mem_docx;
+    TEST_CHECK(doc.save_to_memory(mem_docx));
+
     mz_zip_archive zip{};
-    TEST_CHECK(mz_zip_reader_init_file(&zip, out_docx.string().c_str(), 0) != 0);
+    TEST_CHECK(mz_zip_reader_init_mem(&zip, mem_docx.data(), mem_docx.size(), 0) != 0);
 
     const char* required_parts[] = {
         "[Content_Types].xml",
@@ -404,17 +471,21 @@ int main() {
     }
     mz_zip_reader_end(&zip);
 
-    // 4. Если в системе установлен LibreOffice, выполняем Headless-конвертацию в PDF
 #ifndef _WIN32
-    if (command_available("command -v libreoffice >/dev/null 2>&1")) {
+    if (run_process_no_shell("libreoffice", {"--version"}) == 0) {
         const std::filesystem::path out_dir = std::filesystem::temp_directory_path();
         const std::filesystem::path expected_pdf = out_dir / "docxlite_ecma376_validation.pdf";
         std::error_code ec;
         std::filesystem::remove(expected_pdf, ec);
 
-        const std::string cmd = "libreoffice --headless --convert-to pdf --outdir \"" +
-                                out_dir.string() + "\" \"" + out_docx.string() + "\" >/dev/null 2>&1";
-        const int ret = std::system(cmd.c_str());
+        const int ret = run_process_no_shell("libreoffice", {
+            "--headless",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            out_dir.string(),
+            out_docx.string()
+        });
         TEST_CHECK_MSG(ret == 0, "libreoffice --headless --convert-to pdf returned non-zero");
         TEST_CHECK_MSG(std::filesystem::exists(expected_pdf), "PDF file was not created by LibreOffice");
         if (std::filesystem::exists(expected_pdf)) {

@@ -18,6 +18,11 @@ std::string TextRun::text() const {
         if (name == "w:t") {
             res += c.child_value();
         } else if (name == "w:br") {
+            std::string_view br_type = c.attribute("w:type").as_string();
+            if (br_type.empty() || br_type == "textWrapping") {
+                res += '\n';
+            }
+        } else if (name == "w:cr") {
             res += '\n';
         } else if (name == "w:tab") {
             res += '\t';
@@ -29,8 +34,21 @@ std::string TextRun::text() const {
 void TextRun::set_text(std::string_view new_text) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return;
-    while (pugi::xml_node n = node.child("w:t")) node.remove_child(n);
-    while (pugi::xml_node n = node.child("w:br")) node.remove_child(n);
+
+    for (pugi::xml_node c = node.first_child(); c;) {
+        pugi::xml_node next = c.next_sibling();
+        std::string_view name = c.name();
+        if (name == "w:t" || name == "w:tab" || name == "w:cr" || name == "w:sym") {
+            node.remove_child(c);
+        } else if (name == "w:br") {
+            std::string_view br_type = c.attribute("w:type").as_string();
+            if (br_type.empty() || br_type == "textWrapping") {
+                node.remove_child(c);
+            }
+        }
+        c = next;
+    }
+
     if (new_text.empty()) return;
 
     std::size_t start = 0;
@@ -54,7 +72,7 @@ void TextRun::set_text(std::string_view new_text) {
     }
 }
 
-TextStyle TextRun::style() const noexcept {
+TextStyle TextRun::style() const {
     TextStyle s;
     pugi::xml_node rPr = to_node(m_handle).child("w:rPr");
     if (!rPr) return s;
@@ -90,13 +108,10 @@ TextStyle TextRun::style() const noexcept {
     return s;
 }
 
-// Оптимизация (пункт 4.2): пакетная запись стиля без создания пустых <w:rPr/>
-// и с вызовом sort_rPr строго один раз вместо 12 повторных запусков
 void TextRun::set_style(const TextStyle& s) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return;
 
-    // Быстрая проверка: если передан пустой TextStyle по умолчанию и в узле нет rPr, ничего не создаем
     const bool is_empty_style = !s.bold && !s.italic && !s.underline && !s.strikethrough &&
                                 s.vert_align == VerticalAlign::Baseline && s.font_size_pt <= 0.0 &&
                                 s.color_hex.empty() && s.theme_color == ThemeColor::None &&
@@ -104,6 +119,9 @@ void TextRun::set_style(const TextStyle& s) {
 
     pugi::xml_node rPr = node.child("w:rPr");
     if (is_empty_style) {
+        if (rPr) {
+            node.remove_child(rPr);
+        }
         return;
     }
 
@@ -150,25 +168,41 @@ void TextRun::set_style(const TextStyle& s) {
         const long long half_pts = safe_scale_round(s.font_size_pt, 2.0, 1LL, 3276LL);
         ensure_attr(ensure_child(rPr, "w:sz"), "w:val").set_value(half_pts);
         ensure_attr(ensure_child(rPr, "w:szCs"), "w:val").set_value(half_pts);
-    }
-
-    if (!s.color_hex.empty()) {
-        auto clean = clean_hex(s.color_hex);
-        ensure_attr(ensure_child(rPr, "w:color"), "w:val").set_value(clean.data(), clean.size());
+    } else {
+        rPr.remove_child("w:sz");
+        rPr.remove_child("w:szCs");
     }
 
     if (s.theme_color != ThemeColor::None) {
         pugi::xml_node col = ensure_child(rPr, "w:color");
-        ensure_attr(col, "w:val") = "auto";
+        if (!s.color_hex.empty()) {
+            auto clean = clean_hex(s.color_hex);
+            ensure_attr(col, "w:val").set_value(clean.data(), clean.size());
+        } else {
+            ensure_attr(col, "w:val") = "auto";
+        }
         ensure_attr(col, "w:themeColor") = theme_color_to_string(s.theme_color);
         if (!s.theme_shade.empty()) {
             auto sh = clean_hex(s.theme_shade);
             ensure_attr(col, "w:themeShade").set_value(sh.data(), sh.size());
+        } else {
+            col.remove_attribute("w:themeShade");
         }
         if (!s.theme_tint.empty()) {
             auto ti = clean_hex(s.theme_tint);
             ensure_attr(col, "w:themeTint").set_value(ti.data(), ti.size());
+        } else {
+            col.remove_attribute("w:themeTint");
         }
+    } else if (!s.color_hex.empty()) {
+        pugi::xml_node col = ensure_child(rPr, "w:color");
+        auto clean = clean_hex(s.color_hex);
+        ensure_attr(col, "w:val").set_value(clean.data(), clean.size());
+        col.remove_attribute("w:themeColor");
+        col.remove_attribute("w:themeShade");
+        col.remove_attribute("w:themeTint");
+    } else {
+        rPr.remove_child("w:color");
     }
 
     if (!s.font_family.empty()) {
@@ -176,6 +210,8 @@ void TextRun::set_style(const TextStyle& s) {
         ensure_attr(f, "w:ascii").set_value(s.font_family.data(), s.font_family.size());
         ensure_attr(f, "w:hAnsi").set_value(s.font_family.data(), s.font_family.size());
         ensure_attr(f, "w:cs").set_value(s.font_family.data(), s.font_family.size());
+    } else {
+        rPr.remove_child("w:rFonts");
     }
 
     if (!s.highlight_color.empty() && s.highlight_color != "none") {
@@ -191,6 +227,8 @@ void TextRun::set_style(const TextStyle& s) {
         ensure_attr(shd, "w:color") = "auto";
         auto clean = clean_hex(s.background_hex);
         ensure_attr(shd, "w:fill").set_value(clean.data(), clean.size());
+    } else {
+        rPr.remove_child("w:shd");
     }
 
     sort_rPr(rPr);
@@ -395,12 +433,12 @@ bool TextRun::is_symbol() const noexcept {
     return static_cast<bool>(to_node(m_handle).child("w:sym"));
 }
 
-std::string TextRun::symbol_font() const noexcept {
+std::string TextRun::symbol_font() const {
     pugi::xml_node s = to_node(m_handle).child("w:sym");
     return s ? s.attribute("w:font").as_string() : "";
 }
 
-std::string TextRun::symbol_char() const noexcept {
+std::string TextRun::symbol_char() const {
     pugi::xml_node s = to_node(m_handle).child("w:sym");
     return s ? s.attribute("w:char").as_string() : "";
 }
@@ -416,54 +454,83 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
 }
 
 bool TextRun::has_image() const noexcept {
-    return static_cast<bool>(to_node(m_handle).select_node(".//a:blip"));
+    return static_cast<bool>(find_descendant(to_node(m_handle), "a:blip"));
 }
 
-ImageInfo TextRun::image_info() const noexcept {
+ImageInfo TextRun::image_info() const {
     ImageInfo info;
     pugi::xml_node node = to_node(m_handle);
-    pugi::xpath_node blip = node.select_node(".//a:blip");
+    pugi::xml_node blip = find_descendant(node, "a:blip");
     if (!blip) return info;
-    info.relationship_id = blip.node().attribute("r:embed").as_string();
-    pugi::xpath_node ext = node.select_node(".//wp:extent");
-    if (ext) {
-        info.width_px = emu_to_px(ext.node().attribute("cx").as_llong(0));
-        info.height_px = emu_to_px(ext.node().attribute("cy").as_llong(0));
+    info.relationship_id = blip.attribute("r:embed").as_string();
+    if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
+        info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
+        info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
     }
     return info;
 }
 
 bool TextRun::has_shape() const noexcept {
-    return static_cast<bool>(to_node(m_handle).select_node(".//wps:wsp"));
+    return static_cast<bool>(find_descendant(to_node(m_handle), "wps:wsp"));
 }
 
-ShapeInfo TextRun::shape_info() const noexcept {
+ShapeInfo TextRun::shape_info() const {
     ShapeInfo s;
     pugi::xml_node node = to_node(m_handle);
-    pugi::xpath_node wsp = node.select_node(".//wps:wsp");
+    pugi::xml_node wsp = find_descendant(node, "wps:wsp");
     if (!wsp) return s;
-    pugi::xpath_node ext = node.select_node(".//wp:extent");
-    if (ext) {
-        s.width_pt = emu_to_pt(ext.node().attribute("cx").as_llong(0));
-        s.height_pt = emu_to_pt(ext.node().attribute("cy").as_llong(0));
+
+    if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
+        s.width_pt = emu_to_pt(ext.attribute("cx").as_llong(0));
+        s.height_pt = emu_to_pt(ext.attribute("cy").as_llong(0));
+    }
+
+    if (pugi::xml_node spPr = wsp.child("wps:spPr")) {
+        if (pugi::xml_node prst = spPr.child("a:prstGeom")) {
+            std::string_view geom = prst.attribute("prst").as_string();
+            if (geom == "roundRect") s.type = ShapeType::RoundedRectangle;
+            else if (geom == "ellipse") s.type = ShapeType::Ellipse;
+            else if (geom == "line") s.type = ShapeType::Line;
+            else s.type = ShapeType::Rectangle;
+        }
+        if (pugi::xml_node fill_clr = spPr.child("a:solidFill").child("a:srgbClr")) {
+            s.fill_color_hex = fill_clr.attribute("val").as_string();
+        }
+        if (pugi::xml_node ln = spPr.child("a:ln")) {
+            if (pugi::xml_attribute w_attr = ln.attribute("w")) {
+                s.stroke_weight_pt = emu_to_pt(w_attr.as_llong(0));
+            }
+            if (pugi::xml_node stroke_clr = ln.child("a:solidFill").child("a:srgbClr")) {
+                s.stroke_color_hex = stroke_clr.attribute("val").as_string();
+            }
+        }
+    }
+
+    if (pugi::xml_node txbx = wsp.child("wps:txbx").child("w:txbxContent")) {
+        for (pugi::xml_node p : txbx.children("w:p")) {
+            for (pugi::xml_node r : p.children("w:r")) {
+                for (pugi::xml_node t : r.children("w:t")) {
+                    s.text += t.child_value();
+                }
+            }
+        }
     }
     return s;
 }
 
 bool TextRun::has_chart() const noexcept {
-    return static_cast<bool>(to_node(m_handle).select_node(".//c:chart"));
+    return static_cast<bool>(find_descendant(to_node(m_handle), "c:chart"));
 }
 
-ChartInfo TextRun::chart_info() const noexcept {
+ChartInfo TextRun::chart_info() const {
     ChartInfo info;
     pugi::xml_node node = to_node(m_handle);
-    pugi::xpath_node ch = node.select_node(".//c:chart");
+    pugi::xml_node ch = find_descendant(node, "c:chart");
     if (!ch) return info;
-    info.relationship_id = ch.node().attribute("r:id").as_string();
-    pugi::xpath_node ext = node.select_node(".//wp:extent");
-    if (ext) {
-        info.width_px = emu_to_px(ext.node().attribute("cx").as_llong(0));
-        info.height_px = emu_to_px(ext.node().attribute("cy").as_llong(0));
+    info.relationship_id = ch.attribute("r:id").as_string();
+    if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
+        info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
+        info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
     }
     return info;
 }

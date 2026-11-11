@@ -95,7 +95,8 @@ public:
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
 
-    // Стабильный косвенный указатель на текущий экземпляр Document (переживает std::move)
+    // Стабильный косвенный указатель на текущий активный экземпляр Document (переживает std::move,
+    // но автоматически обнуляется при переоткрытии документа через open / create_empty)
     [[nodiscard]] detail::DocumentAnchorPtr self_anchor() const noexcept;
 
     // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
@@ -113,14 +114,15 @@ public:
     void report_error(ErrorCode code, std::string_view msg) const;
 
     // Получение описания последней ошибки при открытии или сохранении (потокобезопасно)
-    [[nodiscard]] std::string last_error() const noexcept;
+    [[nodiscard]] std::string last_error() const;
     [[nodiscard]] ErrorCode last_error_code() const noexcept;
-    [[nodiscard]] ErrorInfo last_error_info() const noexcept;
+    [[nodiscard]] ErrorInfo last_error_info() const;
 
     // Открывает существующий .docx с диска, из буфера в памяти или создает пустой документ
     bool open(const std::filesystem::path& file_path);
     bool open_from_memory(std::span<const std::byte> buffer);
     bool open_from_memory(std::span<const std::uint8_t> buffer);
+    bool open_from_memory(std::vector<std::byte>&& buffer);
     void create_empty();
 
     // Сохраняет документ в файл на диске или напрямую в буфер оперативной памяти
@@ -141,7 +143,7 @@ public:
     void add_section_break(PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
     void add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
 
-    // Работа с разделами документа (ECMA-376 Multi-Section, пункт 5.4)
+    // Работа с разделами документа (ECMA-376 Multi-Section)
     [[nodiscard]] std::vector<Section> sections();
     [[nodiscard]] std::vector<Section> sections() const;
     [[nodiscard]] std::size_t section_count() const noexcept;
@@ -241,7 +243,7 @@ public:
     void set_different_odd_even_pages(bool different = true);
     [[nodiscard]] bool different_odd_even_pages() const noexcept;
 
-    // Быстрое извлечение всего сырого текста документа (включая таблицы)
+    // Быстрое извлечение всего сырого текста документа (включая таблицы, вложенные таблицы, SDT и текстовые поля)
     [[nodiscard]] std::string get_text() const;
 
     // Шаблонизатор (Mail Merge): глобальная замена плейсхолдеров во всех контейнерах документа
@@ -256,7 +258,7 @@ public:
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
-    // Работа с абзацами (навигация, позиционная вставка до/после и удаление) — устранен const_cast (пункт 5.2)
+    // Работа с абзацами (навигация, позиционная вставка до/после и удаление)
     [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
@@ -291,7 +293,7 @@ public:
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
-    // Работа с таблицами — устранен const_cast (пункт 5.2)
+    // Работа с таблицами
     [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
