@@ -7,9 +7,9 @@
 
 [Русский](README.md) | **English**
 
-**DocxLite** is a fast, self-contained, modular C++20 library for creating, reading, introspecting, and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
+**DocxLite** is a high-performance, self-contained, modular C++20 library for creating, reading, introspecting, templating (Mail Merge), and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
 
-It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for high-speed XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and compiles out of the box into a lightweight static library in seconds on Linux, macOS, and Windows.
+It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for fast XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and strictly isolated behind a clean PIMPL ABI boundary.
 
 ---
 
@@ -17,16 +17,18 @@ It requires zero external system dependencies, no COM automation, and no install
 
 1. [Why DocxLite?](#-why-docxlite)
 2. [Feature Matrix](#-feature-matrix)
-3. [Building & CMake Integration](#-building--cmake-integration)
+3. [Building, Installation & CMake Integration](#-building-installation--cmake-integration)
 4. [Comprehensive API Guide](#-comprehensive-api-guide)
-   - [Document Lifecycle: Create, Open, Inspect & Save](#1-document-lifecycle-create-open-inspect--save)
-   - [Page Geometry, Margins, Borders & Multi-Section Layouts](#2-page-geometry-margins-borders--multi-section-layouts)
-   - [Headers, Footers, Page Numbering, Cover Pages & Watermarks](#3-headers-footers-page-numbering-cover-pages--watermarks)
-   - [Typography, Paragraphs, Symbols & Multilevel Lists](#4-typography-paragraphs-symbols--multilevel-lists)
-   - [Tables Pro: Grid Layout, Cell Merging & Styling](#5-tables-pro-grid-layout-cell-merging--styling)
-   - [Office Math ML (OMML) Equations](#6-office-math-ml-omml-equations)
-   - [Images, Vector Shapes, TextBoxes & Native Charts](#7-images-vector-shapes-textboxes--native-charts)
-5. [Exception-Free Error Handling](#-exception-free-error-handling)
+   - [1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata](#1-document-lifecycle-disk-in-memory-zero-copy--metadata)
+   - [2. Template Engine (Mail Merge) & Split-Run Coalescing](#2-template-engine-mail-merge--split-run-coalescing)
+   - [3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)](#3-page-geometry-margins-borders--multi-section-management-section)
+   - [4. Headers, Footers, Page Numbering, TOC, Cover Pages & Watermarks](#4-headers-footers-page-numbering-toc-cover-pages--watermarks)
+   - [5. Typography, Custom Styles, Hyperlinks, Bookmarks & Lists](#5-typography-custom-styles-hyperlinks-bookmarks--lists)
+   - [6. Footnotes, Endnotes, Comments & Revision Sanitization](#6-footnotes-endnotes-comments--revision-sanitization)
+   - [7. Tables Pro: Grid Layout, Cell Merging & Dynamic Rows](#7-tables-pro-grid-layout-cell-merging--dynamic-rows)
+   - [8. Office Math ML (OMML) Equations](#8-office-math-ml-omml-equations)
+   - [9. Images, Vector Shapes, TextBoxes & Native Charts](#9-images-vector-shapes-textboxes--native-charts)
+5. [Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling](#-security-hardening-zip-bomb--path-traversal-protection--error-handling)
 6. [Internal Architecture & Reliability Guarantees](#-internal-architecture--reliability-guarantees)
 7. [Repository Layout](#-repository-layout)
 
@@ -34,13 +36,11 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ## Why DocxLite?
 
-Most C++ libraries targeting `.docx` are either abandoned wrappers that only support basic plain-text paragraphs, require complex third-party dependency chains (`libxml2`, `libzip`, `zlib`, `Boost`), or are expensive commercial SDKs.
-
-**DocxLite** was built to solve this cleanly:
-* **Modern C++20**: Fully embraces `std::format`, `<concepts>`, `std::span`, `std::string_view`, and strict RAII memory/resource management semantics.
-* **Frictionless Build**: Clone the repository or add it via `add_subdirectory`—it compiles immediately with GCC, Clang, or MSVC under strict warning flags.
-* **Strict ECMA-376 Schema Compliance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering for child elements inside property bags like `<w:pPr>`, `<w:tcPr>`, and `<w:tblPr>`. `DocxLite` automatically sorts property nodes according to the schema so documents open cleanly without corruption prompts.
-* **Safe Round-Trip Editing**: When opening an existing `.docx`, `DocxLite` preserves the original DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`. It also streams existing media binaries lazily from the source archive to the destination without inflating them into RAM (Zero-RAM Streaming).
+* **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
+* **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)` and automatically invalidates stale handles when a document is reopened or cleared.
+* **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `DocxLite` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
+* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers.
+* **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
 
 ---
 
@@ -48,92 +48,123 @@ Most C++ libraries targeting `.docx` are either abandoned wrappers that only sup
 
 | Module | Supported Capabilities |
 | :--- | :--- |
-| **Page & Sections** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations; section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts with separator lines; page background color and decorative page borders. |
-| **Headers, Footers & Watermarks** | Independent `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; built-in cover page generator (`Modern`, `Corporate`, `Minimalist`); native VML WordArt watermarks with customizable opacity and diagonal/horizontal layout. |
-| **Typography & Lists** | Fonts, point sizes, HEX colors, Office `ThemeColor` (with `shade`/`tint`), bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight markers, run & paragraph shading, custom paragraph borders, indentation, line spacing rules, pagination control, and 9-level bulleted/numbered lists. |
-| **Tables Pro** | Explicit `<w:tblGrid>` column width management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging, repeating header rows (`tblHeader`), non-splitting rows (`cantSplit`), exact/minimum row heights, cell shading, vertical alignment, custom borders, `noWrap`, and cell margins (`tcMar`). |
-| **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, n-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and `N × M` matrices. |
-| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion from disk or memory buffers; vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); rich `TextBox` containers with nested tables and paragraphs; native DrawingML charts (`Bar`, `Line`, `Pie`). |
+| **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`); configurable `SecurityLimits`. |
+| **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations; section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
+| **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`). |
+| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style`); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists. |
+| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), and `render_template`; split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
+| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`). |
+| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging; dynamic row insertion/removal (`insert_row`, `remove_row`) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
+| **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices. |
+| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with data extraction. |
 
 ---
 
-## Building & CMake Integration
+## Building, Installation & CMake Integration
 
 ### Requirements
-* **C++20** compiler (`GCC 10+`, `Clang 11+`, `MSVC 2019+`)
+* **C++20** compiler (`GCC 11+`, `Clang 13+`, `MSVC 2022+`)
 * **CMake** `3.20` or newer
 
-### Standalone Build & Integration Test
+### Standalone Build & Test Suite
 ```bash
-git clone https://github.com/Masterhard1/DocxLite.git
-cd DocxLite
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+git clone https://github.com/docxlite/docxlite.git
+cd docxlite
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+cmake --build build --parallel
 
-# Run the end-to-end round-trip modular test suite
+# Run the modular unit and round-trip test suite
 ctest --test-dir build --output-on-failure
 ```
 
-### Embedding in Your Project
-Drop `DocxLite` into your source tree (or fetch it via CMake `FetchContent`) and link against the target:
-
+### Installing & Linking in CMake (`find_package` or `add_subdirectory`)
+```bash
+cmake --install build --prefix /usr/local
+```
+In your `CMakeLists.txt`:
 ```cmake
-add_subdirectory(external/DocxLite)
-target_link_libraries(your_target PRIVATE DocxLite)
+# Option 1: Installed package (CMake Config / vcpkg / Conan)
+find_package(DocxLite CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
+
+# Option 2: Vendored source tree
+add_subdirectory(external/docxlite)
+target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
 ```
 
 ---
 
 ## Comprehensive API Guide
 
-All classes and types reside in the `docxlite` namespace and require a single modular header include:
+Include the single umbrella header:
 ```cpp
-#include <docxlite/docxlite.hpp> // Modular C++20 API
-// #include "DocxLite.hpp"       // Legacy backwards-compatibility header
+#include <docxlite/docxlite.hpp>
 ```
 
-### 1. Document Lifecycle: Create, Open, Inspect & Save
+### 1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata
 
 ```cpp
 docxlite::Document doc;
-
-// Option A: Initialize a new blank document in memory
 doc.create_empty();
 
-// Option B: Open an existing .docx file for inspection or modification
-if (!doc.open("input.docx")) {
-    std::cerr << "Open failed: " << doc.last_error() << "\n";
-    return;
+// Configure package metadata (docProps/core.xml and docProps/app.xml)
+doc.set_properties({
+    .title = "Architecture Report",
+    .subject = "ECMA-376 Specification",
+    .author = "Systems Engineering",
+    .keywords = "C++20, OpenXML, DOCX",
+    .revision = 3,
+    .company = "DocxLite Engineering"
+});
+
+// Serialize directly into a memory buffer without touching disk
+std::vector<std::byte> archive_bytes;
+doc.save_to_memory(archive_bytes);
+
+// Open from memory using zero-copy move semantics
+docxlite::Document doc_in_ram;
+if (doc_in_ram.open_from_memory(std::move(archive_bytes))) {
+    std::string full_text = doc_in_ram.get_text();
 }
 
-// Extract all plain text (including paragraphs, tables, and equations)
-std::string full_text = doc.get_text();
-
-// Append new content
-doc.add_paragraph("Appended paragraph", {.bold = true, .font_size_pt = 12.0});
-
-// Save atomically (writes to a temporary .tmp file first to prevent corruption)
-if (!doc.save("output.docx")) {
-    const auto& err = doc.last_error_info();
-    std::cerr << "Save error [" << err.system_code << "]: " << err.message << "\n";
-}
+// Save atomically to disk (writes to a temporary .tmp file first)
+doc_in_ram.save("report.docx");
 ```
 
 ---
 
-### 2. Page Geometry, Margins, Borders & Multi-Section Layouts
+### 2. Template Engine (Mail Merge) & Split-Run Coalescing
 
-You can configure global page properties or split a document into multiple sections—for example, rotating a single page to `Landscape` for a wide financial table or switching to a two-column layout mid-page:
+Desktop Word frequently fragments template tags like `{{customer_name}}` across multiple `<w:r>` nodes due to `<w:proofErr/>` markers and `w:rsidR` attributes. `DocxLite` coalesces adjacent runs and replaces placeholders in a single pass:
 
 ```cpp
-// Set A4 Portrait and standard 1-inch (72 pt) margins
+docxlite::Document doc;
+doc.open("invoice_template.docx");
+
+std::unordered_map<std::string, std::string> global_fields = {
+    {"{{invoice_no}}", "DL-2026/1107"},
+    {"{{customer_name}}", "Acme Technologies Ltd."},
+    {"{{shipping_address}}", "742 Evergreen Terrace\nSuite 404\nSpringfield"} // '\n' -> <w:br/>
+};
+
+// Table rows wrapped in {{#items}} ... {{/items}} are automatically cloned and populated
+std::vector<docxlite::TemplateRowData> item_rows = {
+    {{"idx", "1"}, {"title", "DocxLite Enterprise Server"}, {"qty", "2"}, {"price", "$2,400.00"}},
+    {{"idx", "2"}, {"title", "Tables Pro Reporting Module"}, {"qty", "1"}, {"price", "$950.00"}}
+};
+
+doc.render_template(global_fields, {{"items", item_rows}});
+doc.save("invoice_filled.docx");
+```
+
+---
+
+### 3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)
+
+```cpp
+// Configure the active (last) section of the document
 doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Portrait);
 doc.set_page_margins(docxlite::PageMarginPreset::Normal);
-
-// Or specify custom margins in points (top, bottom, left, right)
-doc.set_page_margins(56.7, 56.7, 85.0, 42.5);
-
-// Set page background tint and decorative double border
 doc.set_page_color("FAFBFD");
 doc.set_page_borders({
     .style = docxlite::BorderStyle::Double,
@@ -142,105 +173,105 @@ doc.set_page_borders({
     .space_pt = 20.0
 }, docxlite::PageBorderOffset::Page);
 
-// Insert a section break that switches the NEXT page to LANDSCAPE
+// Insert a section break switching the next page to Landscape
 doc.add_section_break(docxlite::PageOrientation::Landscape, docxlite::SectionBreakType::NextPage);
-doc.add_paragraph("This section is formatted in Landscape orientation.");
+doc.add_paragraph("Wide financial table on a Landscape page.");
 
-// Switch back to Portrait and enable a 2-column layout with a vertical divider line
-doc.add_section_break(docxlite::PageOrientation::Portrait, docxlite::SectionBreakType::NextPage);
-doc.add_section_break(docxlite::SectionBreakType::Continuous);
-doc.set_columns(2, 24.0, /*separator_line=*/true);
+// Inspect or modify individual sections
+for (docxlite::Section& sec : doc.sections()) {
+    if (sec.is_landscape()) {
+        sec.set_columns(2, 24.0, /*separator_line=*/true);
+    }
+}
 ```
 
 ---
 
-### 3. Headers, Footers, Page Numbering, Cover Pages & Watermarks
+### 4. Headers, Footers, Page Numbering, TOC, Cover Pages & Watermarks
 
 ```cpp
-// Generate a styled cover page (automatically enables w:titlePg so page 1 has no header/footer)
+// Built-in cover page (supported styles: Modern, Minimalist, Corporate, Elegant, Technical)
 doc.add_cover_page({
     .title = "System Architecture Specification",
     .subtitle = "High-Throughput Native Document Pipeline",
     .author = "Core Systems Team",
     .organization = "DocxLite Engineering",
     .date = "November 2026",
-    .abstract_text = "Executive summary with an accented left border.",
+    .abstract_text = "Executive summary with an accented border.",
     .style = docxlite::CoverPageStyle::Modern
 });
 
-// Configure Default Header
-auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-auto hp = hdr.add_paragraph("DocxLite Specification", {.italic = true, .color_hex = "595959"});
-hp.set_alignment(docxlite::Alignment::Right);
+// Automated Table of Contents (enables <w:updateFields w:val="true"/> in word/settings.xml)
+doc.add_table_of_contents("Table of Contents", /*max_level=*/3);
+doc.add_page_break();
 
-// Configure Default Footer with dynamic Word PAGE and NUMPAGES fields
+// Headers & dynamic page numbering fields
+auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+hdr.add_paragraph("DocxLite Specification", {.italic = true, .color_hex = "595959"})
+   .set_alignment(docxlite::Alignment::Right);
+
 auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
 ftr.add_page_number(docxlite::Alignment::Center, "Page ", " of ", "");
 
-// Add a diagonal VML WordArt watermark across the document
-doc.set_watermark({
-    .text = "CONFIDENTIAL",
-    .font_family = "Calibri",
-    .color_hex = "D0D7DE",
-    .opacity = 0.45,
-    .layout = docxlite::WatermarkLayout::Diagonal
-});
+// Diagonal VML WordArt watermark
+doc.set_watermark("CONFIDENTIAL", "D9D9D9", docxlite::WatermarkLayout::Diagonal);
 ```
 
 ---
 
-### 4. Typography, Paragraphs, Symbols & Multilevel Lists
-
-`Paragraph` manages a sequence of `TextRun` nodes. Whenever a run contains leading, trailing, or consecutive internal spaces, `TextRun::set_text` automatically sets `xml:space="preserve"` so Word never collapses your formatting.
+### 5. Typography, Custom Styles, Hyperlinks, Bookmarks & Lists
 
 ```cpp
-// Heading 1 with keep-with-next pagination lock
-auto h1 = doc.add_paragraph("1. Technical Specifications");
-h1.set_heading_level(1);
-h1.set_keep_with_next(true);
-
-// Rich inline formatting within a single paragraph
-auto p = doc.add_paragraph();
-p.set_alignment(docxlite::Alignment::Justify);
-p.set_spacing(/*before_pt=*/6.0, /*after_pt=*/8.0, /*line_multiplier=*/1.15);
-p.set_indent(/*left_pt=*/0.0, /*right_pt=*/0.0, /*first_line_pt=*/24.0);
-
-p.add_run("Operating threshold is ", {.font_family = "Calibri", .font_size_pt = 11.0});
-p.add_run("1538 ", {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_symbol(docxlite::Symbol::Degree, {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_run("C ", {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_symbol(docxlite::Symbol::PlusMinus);
-p.add_run(" 0.5%", {.italic = true});
-
-// Callout / quote block with background shading and a thick left border
-auto callout = doc.add_paragraph("Note: All OpenXML unit conversions (pt, twips, EMUs) are handled automatically.");
-callout.set_shading("EEF2F7");
-callout.set_border(docxlite::BorderPosition::Left, {
-    .style = docxlite::BorderStyle::Single,
-    .size_pt = 3.0,
-    .color_hex = "2E75B5",
-    .space_pt = 8.0
+// Configure global default font (<w:docDefaults>) and register a custom style in word/styles.xml
+doc.set_default_font("Calibri", 11.0, "1A1A1A");
+doc.add_style({
+    .style_id = "CalloutQuote",
+    .name = "Callout Quote",
+    .based_on = "Normal",
+    .alignment = docxlite::Alignment::Justify,
+    .space_before_pt = 6.0,
+    .space_after_pt = 6.0,
+    .text_style = {.italic = true, .font_size_pt = 11.5, .color_hex = "1F4E79"}
 });
 
-// Multilevel lists (automatically generates word/numbering.xml)
-auto li0 = doc.add_paragraph("Top-level bullet item");
-li0.set_list(docxlite::ListType::Bulleted, /*level=*/0);
+// Heading with an internal Bookmark
+auto h1 = doc.add_paragraph("1. General Provisions");
+h1.set_heading_level(1);
+h1.set_keep_with_next(true);
+doc.add_bookmark(h1, "sec_general");
 
-auto li1 = doc.add_paragraph("Nested sub-bullet (level 1)");
-li1.set_list(docxlite::ListType::Bulleted, /*level=*/1);
+// Positional paragraph insertion (before/after any target paragraph)
+auto p_intro = doc.insert_paragraph_after(h1, "Introductory callout paragraph.");
+p_intro.set_style_id("CalloutQuote");
+
+// Internal and external hyperlinks
+auto p_nav = doc.add_paragraph("Links: ");
+doc.add_internal_hyperlink(p_nav, "Jump to Section 1", "sec_general");
+p_nav.add_run(" | ");
+doc.add_hyperlink(p_nav, "ECMA-376 Standard", "https://ecma-international.org");
+
+// Multilevel lists
+auto li = doc.add_paragraph("Numbered list item");
+li.set_list(docxlite::ListType::Numbered, /*level=*/0);
 ```
 
 ---
 
-### 5. Tables Pro: Grid Layout, Cell Merging & Styling
+### 6. Footnotes, Endnotes, Comments & Revision Sanitization
 
-The **Tables Pro** engine provides full control over table geometry and cell layout:
+```cpp
+auto p = doc.add_paragraph("Core specification statement.");
+p.add_footnote("Bottom-of-page footnote reference.");
+p.add_endnote("End-of-document endnote reference.");
+p.add_comment("Verified against schema.", "Reviewer", "RV");
 
-* **`set_column_widths`**: generates the mandatory `<w:tblGrid><w:gridCol w:w="..."/></w:tblGrid>` structure and updates every cell's `<w:tcW>` taking its `gridSpan` into account.
-* **`merge_cells_horizontal(row, start_col, span)`**: merges cells horizontally, combines their widths, and removes absorbed `<w:tc>` nodes.
-* **`merge_cells_vertical(col, start_row, count)`**: applies `<w:vMerge w:val="restart"/>` and `<w:vMerge/>` across rows.
-* **`merge_range(top_row, left_col, bottom_row, right_col)`**: merges an arbitrary 2D rectangular block of cells.
-* **Logical grid indexing `cell(row, col)`**: resolves logical column indices accurately even after horizontal merges.
+// Accept all tracked insertions (<w:ins>), strip deletions (<w:del>), and remove all comments
+doc.accept_all_revisions_and_strip_comments();
+```
+
+---
+
+### 7. Tables Pro: Grid Layout, Cell Merging & Dynamic Rows
 
 ```cpp
 auto tbl = doc.add_table(4, 4);
@@ -248,124 +279,103 @@ tbl.set_alignment(docxlite::Alignment::Center);
 tbl.set_column_widths({140.0, 110.0, 110.0, 120.0});
 tbl.set_default_cell_margins(5.0, 5.0, 8.0, 8.0);
 
-// Configure repeating header row
 auto hdr_row = tbl.rows()[0];
-hdr_row.set_header(true);     // Repeat header row at the top of each page
-hdr_row.set_cant_split(true); // Prevent row from splitting across page breaks
+hdr_row.set_header(true);
+hdr_row.set_cant_split(true);
 hdr_row.set_height(26.0, docxlite::RowHeightRule::AtLeast);
 
-for (auto& cell : hdr_row.cells()) {
-    cell.set_background_color("1F4E79");
-    cell.set_vertical_alignment(docxlite::CellVerticalAlign::Center);
-}
-
 tbl.cell(0, 0).set_text("Department", {.bold = true, .color_hex = "FFFFFF"});
-tbl.cell(0, 1).set_text("Semi-Annual Metrics (H1 & H2)", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 1).set_text("Semi-Annual (H1 & H2)", {.bold = true, .color_hex = "FFFFFF"});
 tbl.cell(0, 3).set_text("Total", {.bold = true, .color_hex = "FFFFFF"});
-
-// Merge columns 1 and 2 in row 0
 tbl.merge_cells_horizontal(/*row=*/0, /*start_col=*/1, /*span=*/2);
 
-// Merge a 2x2 rectangular block (rows 1..2, columns 1..2)
-tbl.cell(1, 1).set_text("Merged 2x2 Region", {.italic = true});
+// Merge a 2x2 rectangular region (rows 1..2, columns 1..2)
+tbl.cell(1, 1).set_text("High-Availability Cluster");
 tbl.cell(1, 1).set_background_color("FFF8E1");
 tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
-tbl.merge_range(/*top_row=*/1, /*left_col=*/1, /*bottom_row=*/2, /*right_col=*/2);
+tbl.merge_range(1, 1, 2, 2);
 
-// Individual cell customization
-auto summary_cell = tbl.cell(3, 3);
-summary_cell.set_text("100%", {.bold = true, .color_hex = "2E7D32"});
-summary_cell.set_no_wrap(true);
-summary_cell.set_border(docxlite::BorderPosition::Bottom, {
-    .style = docxlite::BorderStyle::Double,
-    .size_pt = 2.0,
-    .color_hex = "1F4E79"
-});
+// Dynamically insert a row while automatically extending active vertical merges (<w:vMerge>)
+tbl.insert_row(2);
 ```
 
 ---
 
-### 6. Office Math ML (OMML) Equations
-
-`Equation` constructs native `<m:oMath>` trees that are fully editable inside Microsoft Word's built-in equation editor:
+### 8. Office Math ML (OMML) Equations
 
 ```cpp
 auto eq = doc.add_equation(docxlite::Alignment::Center);
-eq.add_text("f(x) = ")
-  .add_integral("0", "∞", "e")
-  .add_superscript("", "-x²")
-  .add_text(" dx + ")
-  .add_summation("i=1", "n", "")
-  .add_fraction("x_i", "i!")
+eq.add_text("R(N) = ")
+  .add_fraction("N", "1 + α(N - 1) + βN(N - 1)")
   .add_text(" + ")
-  .add_radical("1 + x²", "3")
-  .add_text(" ⋅ ")
-  .add_matrix(2, 2, {"a₁₁", "a₁₂", "a₂₁", "a₂₂"});
+  .add_integral("0", "∞", "e")
+  .add_superscript("", "-λt")
+  .add_text(" dt");
 ```
 
 ---
 
-### 7. Images, Vector Shapes, TextBoxes & Native Charts
+### 9. Images, Vector Shapes, TextBoxes & Native Charts
 
 ```cpp
-// 1. Insert an image from disk or directly from a memory buffer
-doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0, docxlite::Alignment::Center);
+// 1. Insert an image from disk or memory
+doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
 
-auto p_img = doc.add_paragraph();
-doc.add_image_from_memory(p_img, raw_bytes.data(), raw_bytes.size(), "png", 120.0, 80.0);
-
-// 2. Standalone TextBox with rounded corners and a nested table
+// 2. Standalone TextBox with a nested table
 auto tb = doc.add_text_box({
     .width_pt = 360.0,
     .height_pt = 95.0,
     .fill_color_hex = "F8F9FA",
     .border_color_hex = "2E75B5",
-    .border_size_pt = 1.0,
-    .rounded_corners = true,
-    .internal_margin_pt = 8.0
+    .rounded_corners = true
 });
-tb.add_paragraph("Module Summary", {.bold = true, .color_hex = "1F4E79"});
+tb.add_paragraph("Node Summary", {.bold = true});
 auto inner_tbl = tb.add_table(2, 2);
 inner_tbl.cell(0, 0).set_text("Revision");
 inner_tbl.cell(0, 1).set_text("DL-2026");
 
 // 3. Native DrawingML Chart (Bar, Line, Pie)
 docxlite::ChartData chart;
-chart.title = "Quarterly Throughput";
+chart.title = "Quarterly Throughput (kOps/s)";
 chart.type = docxlite::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
-chart.series.push_back({.name = "Target", .values = {100.0, 120.0, 140.0, 160.0}});
-chart.series.push_back({.name = "Actual", .values = {108.0, 135.0, 152.0, 185.0}});
+chart.series.push_back({.name = "Planned", .values = {120.0, 140.0, 165.0, 190.0}});
+chart.series.push_back({.name = "Actual",  .values = {128.0, 152.0, 178.0, 210.0}});
 doc.add_chart(chart);
 ```
 
 ---
 
-## Exception-Free Error Handling
+## Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling
 
-`DocxLite` never throws C++ exceptions across its public API boundary on I/O failures or malformed files. All fallible operations return `bool` and populate a detailed `ErrorInfo` struct (including the underlying OS `errno` / system error code):
+When opening untrusted `.docx` files, `DocxLite` monitors streaming decompression in real time (defending against spoofed ZIP header sizes) and rejects malicious OPC relationship targets (`../`, drive letters, or null bytes):
 
 ```cpp
-if (!doc.save("report.docx")) {
-    const docxlite::ErrorInfo& info = doc.last_error_info();
-    std::cerr << "DocxLite Error Code: " << static_cast<int>(info.code) << "\n"
-              << "OS System Code:      " << info.system_code << "\n"
-              << "Target Path:         " << info.target_path << "\n"
-              << "Diagnostic Message:  " << info.message << "\n";
+docxlite::Document doc;
+doc.set_security_limits({
+    .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Max 32 MB per XML part
+    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Max 128 MB total XML in RAM
+    .max_compression_ratio = 500.0,                     // Max 500:1 compression ratio (ZIP-bomb guard)
+    .max_archive_entries   = 5000                       // Max entries in ZIP container
+});
+
+if (!doc.open("untrusted.docx")) {
+    const docxlite::ErrorInfo info = doc.last_error_info();
+    std::cerr << "Error Code: " << static_cast<int>(info.code)
+              << " | Message: " << info.message << "\n";
 }
 ```
-If `report.docx` is locked by an open Microsoft Word instance during `save()`, `DocxLite` preserves the newly generated archive at `report.docx.tmp` and reports its path in `info.message` so no data is ever lost.
 
 ---
 
 ## Internal Architecture & Reliability Guarantees
 
-1. **Deterministic XSD Sequence Sorting (`sort_pPr`, `sort_tcPr`, `sort_trPr`, `sort_tblPr`, `sort_sect_pr`)**  
-   The ECMA-376 specification mandates a strict child element order (`xsd:sequence`). `DocxLite` lets you call property setters in any order and automatically sorts the underlying XML nodes using C++20 tag-ranking concepts to perfectly match the schema.
-2. **OPC Relationship & Content-Type Graph Preservation**  
-   When `open()` is called on an existing document, `DocxLite` loads and retains the DOM trees of `word/_rels/document.xml.rels`, `[Content_Types].xml`, and `word/settings.xml`. During `save()`, new relationships are seamlessly upserted into the existing graph.
-3. **Zero-RAM Lazy Media Streaming**  
-   Opening a `.docx` containing hundreds of megabytes of high-resolution images consumes virtually zero extra memory: `DocxLite` indexes only the relationship metadata and streams the compressed binary entries directly from the source ZIP archive into the destination archive during `save()` via `mz_zip_writer_add_from_zip_reader`.
+1. **Strict ABI Isolation (PIMPL + `XmlNodeHandle`)**  
+   Public headers under `include/docxlite/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`.
+2. **Active Anchor Rotation (`DocumentAnchorPtr`)**  
+   Each `Document` manages an indirect heap anchor. Moving a `Document` updates the anchor target seamlessly, while calling `open()`, `open_from_memory()`, or `create_empty()` retires and nulls the previous anchor so stale wrapper handles immediately report `is_valid() == false`.
+3. **Deterministic XSD Sorting & OPC Garbage Collection**  
+   During `save()`, `Document` thread-safely purges unreferenced relationships and orphaned media entries (`purge_unused_resources`), ensures non-empty `<w:hdr>` / `<w:ftr>` and `<w:txbxContent>` containers, and sorts all property bags to match ECMA-376 schemas.
 
 ---
 
@@ -373,19 +383,25 @@ If `report.docx` is locked by an open Microsoft Word instance during `save()`, `
 
 ```text
 DocxLite/
-├── include/docxlite/       # Modular C++20 Public API Headers
-│   ├── docxlite.hpp        # Umbrella Header
-│   ├── types.hpp           # Enums, structs, and error codes
-│   ├── text_run.hpp        # Text chunk styling
-│   ├── objects.hpp         # TextBoxes and OMML Equations
-│   ├── paragraph.hpp       # Paragraph formatting and lists
-│   ├── table.hpp           # Tables Pro engine (TableCell, TableRow, Table)
-│   ├── header_footer.hpp   # Headers, footers, and page fields
-│   └── document.hpp        # Central Document Facade
-├── src/                    # Translation Units (*.cpp)
-│   ├── detail/             # Private Core: XSD sorters and RAII ZIP guards
-│   └── DocxLite.hpp        # Legacy backwards-compatibility shim
-├── vendor/                 # Vendored Dependencies: pugixml & miniz
-├── main.cpp                # Comprehensive Showcase & Unit/Integration Tests
-└── CMakeLists.txt          # CMake Static Library Build Configuration
+├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
+├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
+├── include/docxlite/           # Modular C++20 Public API Headers
+│   ├── docxlite.hpp            # Umbrella Header
+│   ├── export.hpp              # DLL/SO visibility macros and opaque XmlNodeHandle
+│   ├── types.hpp               # Enums, structs, SecurityLimits, and ErrorCode
+│   ├── text_run.hpp            # Text chunk styling (<w:r>)
+│   ├── objects.hpp             # TextBoxes and OMML Equations
+│   ├── paragraph.hpp           # Paragraph formatting, lists, bookmarks, and Mail Merge
+│   ├── table.hpp               # Tables Pro engine (TableCell, TableRow, Table)
+│   ├── header_footer.hpp       # Headers, footers, and page numbering fields
+│   └── document.hpp            # Central Document and Section facades
+├── packaging/vcpkg/            # vcpkg port configuration
+├── scripts/                    # Automated XSD & headless LibreOffice PDF validator
+├── src/                        # Implementation translation units (*.cpp)
+│   └── detail/                 # Private Core: XSD sorters and streaming RAII ZIP guards
+├── tests/                      # Modular unit tests and fuzzing targets (tests/fuzz/)
+├── vendor/                     # Vendored dependencies: pugixml & miniz
+├── CMakeLists.txt              # Build, test, and install configuration
+├── conanfile.py                # Conan 2 package recipe
+└── vcpkg.json                  # vcpkg package manifest
 ```

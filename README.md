@@ -7,133 +7,164 @@
 
 **Русский** | [English](README.en.md)
 
-**DocxLite** — это быстрая, самодостаточная модульная C++20 библиотека для создания, чтения, анализа и модификации документов Microsoft Word (`.docx`) напрямую на уровне стандарта **ECMA-376 (Office Open XML)**.
+**DocxLite** — это высокопроизводительная, самодостаточная модульная C++20 библиотека для создания, чтения, интроспекции, шаблонизации (Mail Merge) и модификации документов Microsoft Word (`.docx`) напрямую на уровне спецификации **ECMA-376 (Office Open XML)**.
 
-В библиотеке нет внешних системных зависимостей, COM-объектов или привязки к установленному MS Office. Всё необходимое для разбора XML DOM (`pugixml`) и упаковки ZIP-контейнеров Open Packaging Conventions (`miniz`) уже встроено в исходное дерево проекта и собирается за секунды в виде легковесной статической библиотеки любым современным компилятором (GCC, Clang, MSVC).
+Библиотека не требует внешних системных зависимостей, COM-автоматизации или установленного Microsoft Office. Всё необходимое для работы с XML DOM (`pugixml`) и ZIP-контейнерами Open Packaging Conventions (`miniz`) встроено в исходное дерево проекта и полностью изолировано от публичного ABI за идиомой PIMPL.
 
 ---
 
 ## Оглавление
 
-1. [Зачем нужен DocxLite](#-зачем-нужен-docxlite)
-2. [Возможности библиотеки](#-возможности-библиотеки)
-3. [Сборка и подключение к проекту](#-сборка-и-подключение-к-проекту)
+1. [Ключевые преимущества](#-ключевые-преимущества)
+2. [Матрица возможностей](#-матрица-возможностей)
+3. [Сборка, установка и подключение к проекту](#-сборка-установка-и-подключение-к-проекту)
 4. [Подробное руководство по API](#-подробное-руководство-по-api)
-   - [Базовый цикл: создание, чтение и сохранение](#1-базовый-цикл-создание-чтение-и-сохранение)
-   - [Геометрия страницы, поля, рамки и мульти-секции](#2-геометрия-страницы-поля-рамки-и-мульти-секции)
-   - [Колонтитулы, нумерация страниц, титульные листы и подложки](#3-колонтитулы-нумерация-страниц-титульные-листы-и-подложки)
-   - [Абзацы, форматирование текста, спецсимволы и списки](#4-абзацы-форматирование-текста-спецсимволы-и-списки)
-   - [Таблицы Pro: сетка, объединение ячеек и стилизация](#5-таблицы-pro-сетка-объединение-ячеек-и-стилизация)
-   - [Математические формулы Office Math ML (OMML)](#6-математические-формулы-office-math-ml-omml)
-   - [Изображения, векторные фигуры, TextBox и диаграммы](#7-изображения-векторные-фигуры-textbox-и-диаграммы)
-5. [Обработка ошибок без исключений](#-обработка-ошибок-без-исключений)
+   - [1. Жизненный цикл документа: диск, память (Zero-Copy) и метаданные](#1-жизненный-цикл-документа-диск-память-zero-copy-и-метаданные)
+   - [2. Шаблонизатор (Mail Merge) и склейка разорванных тегов](#2-шаблонизатор-mail-merge-и-склейка-разорванных-тегов)
+   - [3. Геометрия страницы, поля, рамки и управление разделами (`Section`)](#3-геометрия-страницы-поля-рамки-и-управление-разделами-section)
+   - [4. Колонтитулы, нумерация, оглавление (TOC), титульные листы и подложки](#4-колонтитулы-нумерация-оглавление-toc-титульные-листы-и-подложки)
+   - [5. Абзацы, пользовательские стили, гиперссылки, закладки и списки](#5-абзацы-пользовательские-стили-гиперссылки-закладки-и-списки)
+   - [6. Сноски, концевые сноски, комментарии и очистка ревизий](#6-сноски-концевые-сноски-комментарии-и-очистка-ревизий)
+   - [7. Таблицы Pro: сетка, слияние ячеек и динамические строки](#7-таблицы-pro-сетка-слияние-ячеек-и-динамические-строки)
+   - [8. Математические формулы Office Math ML (OMML)](#8-математические-формулы-office-math-ml-omml)
+   - [9. Изображения, векторные фигуры, TextBox и диаграммы](#9-изображения-векторные-фигуры-textbox-и-диаграммы)
+5. [Безопасность (защита от ZIP-бомб и Path Traversal) и обработка ошибок](#-безопасность-защита-от-zip-бомб-и-path-traversal-и-обработка-ошибок)
 6. [Внутреннее устройство и гарантии надежности](#-внутреннее-устройство-и-гарантии-надежности)
 7. [Структура репозитория](#-структура-репозитория)
 
 ---
 
-## Зачем нужен DocxLite
+## Ключевые преимущества
 
-Большинство существующих решений для работы с `.docx` в C++ либо заброшены и умеют выводить только неформатированный текст, либо требуют тяжеловесных зависимостей (`libxml2`, `libzip`, `zlib`, `Boost`), либо представляют собой проприетарные коммерческие SDK.
-
-**DocxLite** закрывает эту нишу:
-* **Современный C++20**: Активное использование `std::format`, `<concepts>`, `std::span`, `std::string_view` и строгая RAII-модель работы с памятью и ресурсами.
-* **Никакой боли со сборкой**: клонируете репозиторий или подключаете через `add_subdirectory` — проект сразу компилируется на Linux, macOS и Windows.
-* **Строгое соблюдение схемы ECMA-376**: настольный Microsoft Word крайне чувствителен к порядку XML-тегов внутри `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>` и `<w:sectPr>`, а также к наличию сетки `<w:tblGrid>`. `DocxLite` автоматически выстраивает узлы по XSD-последовательности стандарта, поэтому документы открываются чисто, без окон «В документе обнаружено нечитаемое содержимое».
-* **Безопасное редактирование чужих документов**: при открытии существующего `.docx` библиотека сохраняет оригинальные деревья `word/_rels/document.xml.rels`, `[Content_Types].xml`, `word/settings.xml`, темы и стили, а встроенные картинки не распаковывает в оперативную память без запроса, перекидывая их потоково из архива в архив при сохранении (Zero-RAM Streaming).
+* **Современный C++20 и чистый ABI**: активное использование `std::format`, `<concepts>`, `std::span`, `std::string_view`, прозрачного гетерогенного поиска (`TransparentStringHash`) и строгой изоляции заголовков (`XmlNodeHandle` не протекает типами `pugixml` или `miniz` в пользовательский код).
+* **Защита от Use-After-Free**: обертки `Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox` и `Equation` связаны с документом через косвенный якорь `DocumentAnchorPtr`, который переживает `std::move(Document)` и автоматически инвалидирует старые дескрипторы при переоткрытии документа.
+* **Строгое соответствие XSD-схемам ECMA-376**: настольный Microsoft Word требует строгого порядка дочерних элементов (`xsd:sequence`) внутри `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>` и `docProps/app.xml`. `DocxLite` автоматически сортирует узлы по схеме и поддерживает обязательные инварианты контейнеров.
+* **Встроенный движок шаблонизации (Mail Merge)**: автоматическая нормализация и склейка плейсхолдеров `{{key}}`, разорванных Word на несколько `<w:r>` и `<w:proofErr/>`, а также клонирование строк таблиц по блочным тегам `{{#items}}...{{/items}}`.
+* **Работа в памяти и ленивый медиа-стриминг (Zero-RAM Streaming)**: поддержка открытия и сохранения `.docx` напрямую в буферы оперативной памяти (`std::span` / `std::vector<std::byte>`), а также прямая потоковая перекачка бинарных медиафайлов из исходного архива в целевой без распаковки в RAM.
 
 ---
 
-## Возможности библиотеки
+## Матрица возможностей
 
-| Модуль | Что поддерживается |
+| Модуль | Поддерживаемая функциональность |
 | :--- | :--- |
-| **Страница и разделы** | Форматы `A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive` и произвольные размеры; книжная и альбомная ориентация; разрывы разделов (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); многоколоночная верстка с разделительной линией; цвет фона листа и декоративные рамки страницы. |
-| **Колонтитулы и подложки** | Верхние и нижние колонтитулы (`Default`, `FirstPage`, `EvenPages`); динамические поля `PAGE` и `NUMPAGES`; генератор титульных страниц (`Modern`, `Corporate`, `Minimalist`); нативные VML-подложки (Watermark) с настройкой прозрачности и наклона. |
-| **Типографика и списки** | Шрифты, кегль, HEX-цвета и цвета тем Office (`ThemeColor` с `shade`/`tint`), жирный, курсив, подчеркивание, зачеркивание, верхний/нижний индексы (`Superscript`/`Subscript`), маркер (`highlight`), заливка текста и абзаца, индивидуальные рамки абзацев, отступы, интервалы, контроль висячих строк (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые маркированные и нумерованные списки. |
-| **Таблицы Pro** | Автоматическая и ручная сетка `<w:tblGrid>`, точная и процентная ширина таблицы/ячеек, горизонтальное (`gridSpan`), вертикальное (`vMerge`) и прямоугольное (`merge_range`) объединение ячеек, повторяющиеся шапки (`tblHeader`), неразрывные строки (`cantSplit`), фиксированная высота строк, заливка, вертикальное выравнивание, индивидуальные границы и внутренние отступы ячеек (`tcMar`). |
-| **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, корни произвольной степени, верхние и нижние индексы, растягивающиеся скобки, определенные интегралы, суммы и матрицы `N × M`. |
-| **Графика и диаграммы** | Вставка `PNG`, `JPEG`, `BMP`, `GIF` с диска или напрямую из памяти; векторные фигуры WordprocessingShape (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); текстовые блоков (`TextBox`) с поддержкой вложенных таблиц и списков; нативные диаграммы DrawingML (`Bar`, `Line`, `Pie`). |
+| **Ввод-вывод и пакет OPC** | Чтение и запись на диск (с атомарным переименованием `.tmp`) и в оперативную память (`open_from_memory`, `save_to_memory`); метаданные `docProps/core.xml` и `docProps/app.xml`; настраиваемые лимиты безопасности `SecurityLimits`. |
+| **Страница и разделы (`Section`)** | Форматы `A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive` и пользовательские размеры; ориентация `Portrait` / `Landscape`; разрывы разделов (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); многоколоночная верстка; цвет фона страницы и рамки листа; интроспекция всех разделов документа. |
+| **Колонтитулы, TOC и подложки** | Независимые колонтитулы `Default`, `FirstPage`, `EvenPages` для каждого раздела; поля `PAGE` и `NUMPAGES`; автособираемое оглавление (`TOC \o "1-N"`); 5 стилей титульных страниц (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML-водяные знаки (`Diagonal`, `Horizontal`). |
+| **Типографика, стили и списки** | Управление `word/styles.xml` (`set_default_font`, пользовательские стили абзацев и символов `add_style`); шрифты, кегль, HEX-цвета, `ThemeColor`, жирный, курсив, подчеркивание, зачеркивание, индексы, маркер, заливка, границы, интервалы, отступы (включая отрицательные), контроль потока (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые списки. |
+| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#block}}...{{/block}}`) и комбинированный `render_template`; склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях. |
+| **Ссылки, сноски и рецензирование** | Внешние и внутренние гиперссылки (`w:hyperlink`), закладки (`w:bookmarkStart`/`End`), постраничные сноски (`word/footnotes.xml`), концевые сноски (`word/endnotes.xml`), комментарии (`word/comments.xml`) и санитизация ревизий (`accept_all_revisions_and_strip_comments`). |
+| **Таблицы Pro** | Управление сеткой `<w:tblGrid>`, ширина в `dxa` и процентах (`pct`), горизонтальное (`gridSpan`), вертикальное (`vMerge`) и прямоугольное (`merge_range`) слияние ячеек; вставка и удаление строк (`insert_row`, `remove_row`) с автопересчетом `vMerge` по логическим колонкам; повторяющиеся шапки (`tblHeader`), высота строк, поля и границы ячеек. |
+| **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, радикалы $n$-й степени, верхние и нижние индексы, скобки, определенные интегралы, суммы и матрицы $N \times M$. |
+| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) с чтением данных. |
 
 ---
 
-## Сборка и подключение к проекту
+## Сборка, установка и подключение к проекту
 
 ### Требования
-* Компилятор с поддержкой **C++20** (`GCC 10+`, `Clang 11+`, `MSVC 2019+`)
+* Компилятор с поддержкой **C++20** (`GCC 11+`, `Clang 13+`, `MSVC 2022+`)
 * **CMake** `3.20` или новее
 
-### Сборка и запуск интеграционных тестов
+### Сборка и запуск тестов
 ```bash
-git clone https://github.com/Masterhard1/DocxLite.git
-cd DocxLite
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+git clone https://github.com/docxlite/docxlite.git
+cd docxlite
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+cmake --build build --parallel
 
-# Запуск сквозного модульного и интеграционного теста
+# Запуск модульных и интеграционных тестов
 ctest --test-dir build --output-on-failure
 ```
 
-### Подключение в ваш `CMakeLists.txt`
-Достаточно положить папку `DocxLite` в ваш проект (или подключить через `FetchContent`) и слинковать цель `DocxLite`:
-
+### Установка и подключение через CMake (`find_package` или `add_subdirectory`)
+```bash
+cmake --install build --prefix /usr/local
+```
+В вашем `CMakeLists.txt`:
 ```cmake
-add_subdirectory(external/DocxLite)
-target_link_libraries(my_app PRIVATE DocxLite)
+# Вариант 1: через установленный пакет (CMake Config / vcpkg / Conan)
+find_package(DocxLite CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
+
+# Вариант 2: встраивание исходников в подкаталог проекта
+add_subdirectory(external/docxlite)
+target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
 ```
 
 ---
 
 ## Подробное руководство по API
 
-Все классы и типы находятся в пространстве имен `docxlite` и подключаются единым зонтичным заголовком:
+Подключите единый зонтичный заголовок:
 ```cpp
-#include <docxlite/docxlite.hpp> // Модульный API
-// #include "DocxLite.hpp"       // Заголовок обратной совместимости для старых проектов
+#include <docxlite/docxlite.hpp>
 ```
 
-### 1. Базовый цикл: создание, чтение и сохранение
+### 1. Жизненный цикл документа: диск, память (Zero-Copy) и метаданные
 
 ```cpp
 docxlite::Document doc;
-
-// Вариант А: создать новый чистый документ в памяти
 doc.create_empty();
 
-// Вариант Б: открыть существующий документ для чтения или модификации
-if (!doc.open("input.docx")) {
-    std::cerr << "Ошибка открытия: " << doc.last_error() << "\n";
-    return;
+// Настройка метаданных пакета (docProps/core.xml и docProps/app.xml)
+doc.set_properties({
+    .title = "Технический отчет",
+    .subject = "Спецификация ECMA-376",
+    .author = "Инженерный отдел",
+    .keywords = "C++20, OpenXML, DOCX",
+    .revision = 3,
+    .company = "DocxLite Engineering"
+});
+
+// Сохранение в оперативную память без обращения к диску
+std::vector<std::byte> archive_bytes;
+doc.save_to_memory(archive_bytes);
+
+// Открытие из памяти с перемещением буфера (Zero-Copy move)
+docxlite::Document doc_in_ram;
+if (doc_in_ram.open_from_memory(std::move(archive_bytes))) {
+    std::string full_text = doc_in_ram.get_text();
 }
 
-// Быстрое извлечение всего текста документа (включая таблицы и формулы)
-std::string all_text = doc.get_text();
-
-// Добавляем новый контент в конец документа
-doc.add_paragraph("Дополнительный абзац", {.bold = true, .font_size_pt = 12.0});
-
-// Безопасное атомарное сохранение (исключающее потерю данных при сбоях)
-if (!doc.save("output.docx")) {
-    const auto& err = doc.last_error_info();
-    std::cerr << "Ошибка сохранения [" << err.system_code << "]: " << err.message << "\n";
-}
+// Атомарное сохранение на диск (через временный файл .tmp)
+doc_in_ram.save("report.docx");
 ```
 
 ---
 
-### 2. Геометрия страницы, поля, рамки и мульти-секции
+### 2. Шаблонизатор (Mail Merge) и склейка разорванных тегов
 
-Вы можете задавать параметры всей страницы, а также разбивать документ на независимые разделы (например, вставить широкую таблицу на альбомном листе посреди книжного отчета или переключить часть текста в две колонки):
+При редактировании шаблона в настольном Word плейсхолдер вида `{{customer_name}}` часто разбивается на несколько узлов `<w:r>` из-за маркеров проверки орфографии `<w:proofErr/>` и идентификаторов сессий `w:rsidR`. `DocxLite` автоматически нормализует раны и выполняет пакетную замену за один проход:
 
 ```cpp
-// Размер листа А4 и стандартные поля (25.4 мм со всех сторон)
+docxlite::Document doc;
+doc.open("invoice_template.docx");
+
+std::unordered_map<std::string, std::string> global_fields = {
+    {"{{invoice_no}}", "DL-2026/1107"},
+    {"{{customer_name}}", "АО «ТехноПром»"},
+    {"{{shipping_address}}", "119021, г. Москва\nул. Строителей, д. 15\nофис 404"} // '\n' -> <w:br/>
+};
+
+// Строки таблицы, помеченные тегами {{#items}} ... {{/items}}, автоматически клонируются
+std::vector<docxlite::TemplateRowData> item_rows = {
+    {{"idx", "1"}, {"title", "Лицензия Enterprise Server"}, {"qty", "2"}, {"price", "240 000 ₽"}},
+    {{"idx", "2"}, {"title", "Модуль Tables Pro"},          {"qty", "1"}, {"price", "95 000 ₽"}}
+};
+
+doc.render_template(global_fields, {{"items", item_rows}});
+doc.save("invoice_filled.docx");
+```
+
+---
+
+### 3. Геометрия страницы, поля, рамки и управление разделами (`Section`)
+
+```cpp
+// Настройка текущего (последнего) раздела документа
 doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Portrait);
 doc.set_page_margins(docxlite::PageMarginPreset::Normal);
-
-// Или произвольные поля в пунктах (верх, низ, лево, право)
-doc.set_page_margins(56.7, 56.7, 85.0, 42.5);
-
-// Фоновый оттенок бумаги и двойная рамка по периметру листа
 doc.set_page_color("FAFBFD");
 doc.set_page_borders({
     .style = docxlite::BorderStyle::Double,
@@ -142,105 +173,105 @@ doc.set_page_borders({
     .space_pt = 20.0
 }, docxlite::PageBorderOffset::Page);
 
-// Переход на следующую страницу со сменой ориентации на АЛЬБОМНУЮ
+// Добавление нового раздела с альбомной ориентацией со следующей страницы
 doc.add_section_break(docxlite::PageOrientation::Landscape, docxlite::SectionBreakType::NextPage);
-doc.add_paragraph("Эта страница развернута горизонтально под широкую таблицу.");
+doc.add_paragraph("Широкая таблица на альбомном листе.");
 
-// Возврат в книжную ориентацию и включение 2-колоночной верстки на текущей странице
-doc.add_section_break(docxlite::PageOrientation::Portrait, docxlite::SectionBreakType::NextPage);
-doc.add_section_break(docxlite::SectionBreakType::Continuous);
-doc.set_columns(2, 24.0, /*separator_line=*/true);
+// Прямой доступ к любому разделу по индексу
+for (docxlite::Section& sec : doc.sections()) {
+    if (sec.is_landscape()) {
+        sec.set_columns(2, 24.0, /*separator_line=*/true);
+    }
+}
 ```
 
 ---
 
-### 3. Колонтитулы, нумерация страниц, титульные листы и подложки
+### 4. Колонтитулы, нумерация, оглавление (TOC), титульные листы и подложки
 
 ```cpp
-// Автоматическая генерация оформленного титульного листа (первая страница не будет иметь колонтитулов)
+// Титульная страница (поддерживаются стили: Modern, Minimalist, Corporate, Elegant, Technical)
 doc.add_cover_page({
-    .title = "Архитектурная спецификация",
-    .subtitle = "Система высокоскоростного документооборота",
-    .author = "Отдел системной разработки",
-    .organization = "Компания",
-    .date = "Ноябрь 2026",
-    .abstract_text = "Краткая аннотация документа с акцентной вертикальной линией.",
+    .title = "Архитектурный регламент",
+    .subtitle = "Высокоскоростная генерация документов в C++20",
+    .author = "Инженерный департамент",
+    .organization = "DocxLite Engineering",
+    .date = "07.11.2026",
+    .abstract_text = "Документ сформирован автоматически без внешних зависимостей.",
     .style = docxlite::CoverPageStyle::Modern
 });
 
-// Верхний колонтитул для основных страниц
+// Автоматическое оглавление (включает флаг <w:updateFields w:val="true"/> в settings.xml)
+doc.add_table_of_contents("Оглавление", /*max_level=*/3);
+doc.add_page_break();
+
+// Колонтитулы и динамическая нумерация страниц
 auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-auto hp = hdr.add_paragraph("Конфиденциально — Экземпляр №1", {.italic = true, .color_hex = "595959"});
-hp.set_alignment(docxlite::Alignment::Right);
+hdr.add_paragraph("Технический регламент — DocxLite", {.italic = true, .color_hex = "595959"})
+   .set_alignment(docxlite::Alignment::Right);
 
-// Нижний колонтитул с динамическими полями Word (PAGE и NUMPAGES)
 auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
-ftr.add_page_number(docxlite::Alignment::Center, "Страница ", " из ", "");
+ftr.add_page_number(docxlite::Alignment::Center, "Стр. ", " из ", "");
 
-// Нативная полупрозрачная VML-подложка по диагонали листа
-doc.set_watermark({
-    .text = "ЧЕРНОВИК",
-    .font_family = "Calibri",
-    .color_hex = "D0D7DE",
-    .opacity = 0.45,
-    .layout = docxlite::WatermarkLayout::Diagonal
-});
+// Водяной знак (VML WordArt)
+doc.set_watermark("УТВЕРЖДЕНО", "D9D9D9", docxlite::WatermarkLayout::Diagonal);
 ```
 
 ---
 
-### 4. Абзацы, форматирование текста, спецсимволы и списки
-
-`Paragraph` объединяет один или несколько форматированных фрагментов `TextRun`. При установке текста `TextRun` автоматически отслеживает начальные, конечные и множественные внутренние пробелы, выставляя атрибут `xml:space="preserve"`.
+### 5. Абзацы, пользовательские стили, гиперссылки, закладки и списки
 
 ```cpp
-// Заголовок 1-го уровня, который гарантированно не оторвется от следующего абзаца
-auto h1 = doc.add_paragraph("Раздел 1. Технические требования");
-h1.set_heading_level(1);
-h1.set_keep_with_next(true);
-
-// Смешанное форматирование внутри одного абзаца
-auto p = doc.add_paragraph();
-p.set_alignment(docxlite::Alignment::Justify);
-p.set_spacing(/*before_pt=*/6.0, /*after_pt=*/8.0, /*line_multiplier=*/1.15);
-p.set_indent(/*left_pt=*/0.0, /*right_pt=*/0.0, /*first_line_pt=*/24.0); // Красная строка
-
-p.add_run("Температура плавления составляет ", {.font_family = "Calibri", .font_size_pt = 11.0});
-p.add_run("1538 ", {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_symbol(docxlite::Symbol::Degree, {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_run("C ", {.bold = true, .font_size_pt = 11.0, .color_hex = "C00000"});
-p.add_symbol(docxlite::Symbol::PlusMinus);
-p.add_run(" 0.5%", {.italic = true});
-
-// Выделение абзаца рамкой слева и фоновой заливкой (блок примечания / цитаты)
-auto note = doc.add_paragraph("Важно: все размеры внутри OpenXML синхронизируются автоматически.");
-note.set_shading("EEF2F7");
-note.set_border(docxlite::BorderPosition::Left, {
-    .style = docxlite::BorderStyle::Single,
-    .size_pt = 3.0,
-    .color_hex = "2E75B5",
-    .space_pt = 8.0
+// Глобальный шрифт по умолчанию (<w:docDefaults>) и регистрация собственного стиля в word/styles.xml
+doc.set_default_font("Times New Roman", 14.0, "000000");
+doc.add_style({
+    .style_id = "CalloutQuote",
+    .name = "Callout Quote",
+    .based_on = "Normal",
+    .alignment = docxlite::Alignment::Justify,
+    .space_before_pt = 6.0,
+    .space_after_pt = 6.0,
+    .text_style = {.italic = true, .font_size_pt = 12.0, .color_hex = "1F4E79"}
 });
 
-// Многоуровневые списки (автоматически формируют word/numbering.xml)
-auto item1 = doc.add_paragraph("Первый пункт маркированного списка");
-item1.set_list(docxlite::ListType::Bulleted, /*level=*/0);
+// Заголовок с закладкой (Bookmark)
+auto h1 = doc.add_paragraph("1. Общие положения");
+h1.set_heading_level(1);
+h1.set_keep_with_next(true);
+doc.add_bookmark(h1, "sec_general");
 
-auto sub_item = doc.add_paragraph("Вложенный подпункт (уровень 1)");
-sub_item.set_list(docxlite::ListType::Bulleted, /*level=*/1);
+// Позиционная вставка абзацев (до и после целевого узла)
+auto p_intro = doc.insert_paragraph_after(h1, "Вводный блок с пользовательским стилем.");
+p_intro.set_style_id("CalloutQuote");
+
+// Внешние и внутренние гиперссылки
+auto p_nav = doc.add_paragraph("Навигация: ");
+doc.add_internal_hyperlink(p_nav, "К разделу 1", "sec_general");
+p_nav.add_run(" | ");
+doc.add_hyperlink(p_nav, "Спецификация ECMA-376", "https://ecma-international.org");
+
+// Многоуровневые списки
+auto li = doc.add_paragraph("Элемент списка");
+li.set_list(docxlite::ListType::Numbered, /*level=*/0);
 ```
 
 ---
 
-### 5. Таблицы Pro: сетка, объединение ячеек и стилизация
+### 6. Сноски, концевые сноски, комментарии и очистка ревизий
 
-Модуль **Таблиц Pro** реализует полный набор инструментов верстки сложных отчетов:
+```cpp
+auto p = doc.add_paragraph("Основной текст с пояснениями.");
+p.add_footnote("Текст постраничной сноски внизу листа.");
+p.add_endnote("Текст концевой сноски в конце документа.");
+p.add_comment("Замечание рецензента", "Архитектор", "АР");
 
-* **`set_column_widths`**: формирует обязательный по стандарту узел `<w:tblGrid><w:gridCol w:w="..."/></w:tblGrid>` и синхронизирует ширины всех ячеек с учетом их `gridSpan`.
-* **`merge_cells_horizontal(row, start_col, span)`**: объединяет ячейки по горизонтали, суммируя их ширину и удаляя поглощенные узлы `<w:tc>`.
-* **`merge_cells_vertical(col, start_row, count)`**: расставляет теги `<w:vMerge w:val="restart"/>` и `<w:vMerge/>`.
-* **`merge_range(top_row, left_col, bottom_row, right_col)`**: объединяет произвольный прямоугольный диапазон ячеек `R × C`.
-* **Логическая адресация `cell(row, col)`**: автоматически учитывает `gridSpan` предшествующих ячеек в строке.
+// Принятие всех правок (<w:ins>, удаление <w:del>) и полное удаление комментариев перед публикацией
+doc.accept_all_revisions_and_strip_comments();
+```
+
+---
+
+### 7. Таблицы Pro: сетка, слияние ячеек и динамические строки
 
 ```cpp
 auto tbl = doc.add_table(4, 4);
@@ -248,124 +279,103 @@ tbl.set_alignment(docxlite::Alignment::Center);
 tbl.set_column_widths({140.0, 110.0, 110.0, 120.0});
 tbl.set_default_cell_margins(5.0, 5.0, 8.0, 8.0);
 
-// Оформление шапки таблицы
 auto hdr_row = tbl.rows()[0];
-hdr_row.set_header(true);     // Повторять шапку при переносе таблицы на новую страницу
-hdr_row.set_cant_split(true); // Запретить разрыв строки между страницами
+hdr_row.set_header(true);
+hdr_row.set_cant_split(true);
 hdr_row.set_height(26.0, docxlite::RowHeightRule::AtLeast);
 
-for (auto& cell : hdr_row.cells()) {
-    cell.set_background_color("1F4E79");
-    cell.set_vertical_alignment(docxlite::CellVerticalAlign::Center);
-}
-
-tbl.cell(0, 0).set_text("Отдел", {.bold = true, .color_hex = "FFFFFF"});
-tbl.cell(0, 1).set_text("Показатели (I и II полугодие)", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 0).set_text("Подразделение", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 1).set_text("Полугодие I и II", {.bold = true, .color_hex = "FFFFFF"});
 tbl.cell(0, 3).set_text("Итог", {.bold = true, .color_hex = "FFFFFF"});
-
-// Объединяем колонки 1 и 2 в первой строке под общий заголовок
 tbl.merge_cells_horizontal(/*row=*/0, /*start_col=*/1, /*span=*/2);
 
-// Объединяем прямоугольный блок 2x2 (строки 1..2, колонки 1..2)
-tbl.cell(1, 1).set_text("Объединенный блок 2x2", {.italic = true});
+// Прямоугольное объединение 2x2 (строки 1..2, колонки 1..2)
+tbl.cell(1, 1).set_text("Единый кластер высокой доступности");
 tbl.cell(1, 1).set_background_color("FFF8E1");
 tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
-tbl.merge_range(/*top_row=*/1, /*left_col=*/1, /*bottom_row=*/2, /*right_col=*/2);
+tbl.merge_range(1, 1, 2, 2);
 
-// Индивидуальная настройка конкретной ячейки
-auto total_cell = tbl.cell(3, 3);
-total_cell.set_text("100%", {.bold = true, .color_hex = "2E7D32"});
-total_cell.set_no_wrap(true);
-total_cell.set_border(docxlite::BorderPosition::Bottom, {
-    .style = docxlite::BorderStyle::Double,
-    .size_pt = 2.0,
-    .color_hex = "1F4E79"
-});
+// Динамическая вставка строки внутрь таблицы с автоматическим продлением вертикальных слияний <w:vMerge>
+tbl.insert_row(2);
 ```
 
 ---
 
-### 6. Математические формулы Office Math ML (OMML)
-
-Класс `Equation` строит нативные математические выражения `<m:oMath>`, которые редактируются встроенным редактором формул Word:
+### 8. Математические формулы Office Math ML (OMML)
 
 ```cpp
 auto eq = doc.add_equation(docxlite::Alignment::Center);
-eq.add_text("f(x) = ")
-  .add_integral("0", "∞", "e")
-  .add_superscript("", "-x²")
-  .add_text(" dx + ")
-  .add_summation("i=1", "n", "")
-  .add_fraction("x_i", "i!")
+eq.add_text("R(N) = ")
+  .add_fraction("N", "1 + α(N - 1) + βN(N - 1)")
   .add_text(" + ")
-  .add_radical("1 + x²", "3")
-  .add_text(" ⋅ ")
-  .add_matrix(2, 2, {"a₁₁", "a₁₂", "a₂₁", "a₂₂"});
+  .add_integral("0", "∞", "e")
+  .add_superscript("", "-λt")
+  .add_text(" dt");
 ```
 
 ---
 
-### 7. Изображения, векторные фигуры, TextBox и диаграммы
+### 9. Изображения, векторные фигуры, TextBox и диаграммы
 
 ```cpp
-// 1. Вставка изображения с диска или напрямую из буфера в памяти
-doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0, docxlite::Alignment::Center);
+// 1. Вставка изображения с диска или из памяти
+doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
 
-auto p_img = doc.add_paragraph();
-doc.add_image_from_memory(p_img, raw_bytes.data(), raw_bytes.size(), "png", 120.0, 80.0);
-
-// 2. Независимый текстовый блок (TextBox) со скругленными углами и вложенной таблицей
+// 2. Текстовое поле (TextBox) с вложенной таблицей
 auto tb = doc.add_text_box({
     .width_pt = 360.0,
     .height_pt = 95.0,
     .fill_color_hex = "F8F9FA",
     .border_color_hex = "2E75B5",
-    .border_size_pt = 1.0,
-    .rounded_corners = true,
-    .internal_margin_pt = 8.0
+    .rounded_corners = true
 });
-tb.add_paragraph("Паспорт изделия", {.bold = true, .color_hex = "1F4E79"});
+tb.add_paragraph("Паспорт узла", {.bold = true});
 auto inner_tbl = tb.add_table(2, 2);
-inner_tbl.cell(0, 0).set_text("Серия");
+inner_tbl.cell(0, 0).set_text("Код");
 inner_tbl.cell(0, 1).set_text("DL-2026");
 
 // 3. Нативная диаграмма DrawingML (Bar, Line, Pie)
 docxlite::ChartData chart;
-chart.title = "Динамика по кварталам";
+chart.title = "Пропускная способность (тыс. оп/сек)";
 chart.type = docxlite::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
-chart.series.push_back({.name = "План", .values = {100.0, 120.0, 140.0, 160.0}});
-chart.series.push_back({.name = "Факт", .values = {108.0, 135.0, 152.0, 185.0}});
+chart.series.push_back({.name = "План", .values = {120.0, 140.0, 165.0, 190.0}});
+chart.series.push_back({.name = "Факт", .values = {128.0, 152.0, 178.0, 210.0}});
 doc.add_chart(chart);
 ```
 
 ---
 
-## Обработка ошибок без исключений
+## Безопасность (защита от ZIP-бомб и Path Traversal) и обработка ошибок
 
-Внешний API `DocxLite` не выбрасывает C++ исключений при ошибках файловой системы или поврежденных входных данных. Все операции ввода-вывода возвращают `bool`, а полная диагностика (включая системный код `errno` / Windows error code) доступна через `last_error_info()`:
+При открытии внешних документов из недоверенных источников `DocxLite` контролирует потоковую распаковку в реальном времени (не доверяя заголовкам `uncompressed_size` внутри ZIP) и блокирует обход каталогов (`../`, абсолютные системные пути в `.rels`):
 
 ```cpp
-if (!doc.save("report.docx")) {
-    const docxlite::ErrorInfo& info = doc.last_error_info();
-    std::cerr << "Код ошибки DocxLite: " << static_cast<int>(info.code) << "\n"
-              << "Системный код ОС:    " << info.system_code << "\n"
-              << "Целевой файл:        " << info.target_path << "\n"
-              << "Описание:            " << info.message << "\n";
+docxlite::Document doc;
+doc.set_security_limits({
+    .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Макс. 32 МБ на одну XML-часть
+    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Суммарная квота RAM: 128 МБ
+    .max_compression_ratio = 500.0,                     // Порог степени сжатия 500:1 (защита от ZIP-бомб)
+    .max_archive_entries   = 5000                       // Макс. число файлов в контейнере
+});
+
+if (!doc.open("untrusted.docx")) {
+    const docxlite::ErrorInfo info = doc.last_error_info();
+    std::cerr << "Код ошибки: " << static_cast<int>(info.code)
+              << " | Описание: " << info.message << "\n";
 }
 ```
-Если целевой файл `report.docx` в момент сохранения открыт и заблокирован в Microsoft Word, `DocxLite` не потеряет сформированный документ — он сохранит готовую копию в `report.docx.tmp` и укажет путь к ней в сообщении об ошибке.
 
 ---
 
 ## Внутреннее устройство и гарантии надежности
 
-1. **Строгий XSD-порядок тегов (`sort_pPr`, `sort_tcPr`, `sort_trPr`, `sort_tblPr`, `sort_sect_pr`)**  
-   По стандарту ECMA-376 большинство контейнеров свойств являются строгими последовательностями (`xsd:sequence`). В `DocxLite` вы можете вызывать методы в любом удобном порядке — библиотека автоматически отсортирует узлы согласно схеме, используя эффективные внутренние C++20 концепты и лямбды ранжирования.
-2. **Сохранение графа связей OPC при редактировании**  
-   При вызове `open()` библиотека парсит и сохраняет DOM-деревья `word/_rels/document.xml.rels`, `[Content_Types].xml` и `word/settings.xml`. При последующем вызове `save()` новые связи аккуратно добавляются (upsert) в существующие деревья.
-3. **Потоковая работа с медиафайлами (`Zero-RAM Media Streaming`)**  
-   Открытие документа с сотнями мегабайт встроенных иллюстраций происходит мгновенно: `DocxLite` регистрирует только метаданные связей `rId`, а при сохранении копирует бинарные потоки изображений напрямую из исходного ZIP-контейнера в целевой средствами `mz_zip_writer_add_from_zip_reader`.
+1. **Полная изоляция ABI (PIMPL + `XmlNodeHandle`)**  
+   Публичные заголовки в `include/docxlite/` не включают `pugixml.hpp` или `miniz.h`. Все легковесные обертки хранят непрозрачный указатель `detail::XmlNodeHandle` (размером `sizeof(void*)`).
+2. **Ротация якорей жизни (`DocumentAnchorPtr`)**  
+   Каждый экземпляр `Document` управляет косвенным якорем в куче. При перемещении `Document` адрес якоря остается валидным, а при вызове `open()`, `open_from_memory()` или `create_empty()` старый якорь безопасно обнуляется, предотвращая обращение к освобожденным узлам DOM (`is_valid() == false`).
+3. **Строгая XSD-сортировка и сборка мусора OPC**  
+   При сохранении `Document` синхронизированно очищает неиспользуемые связи и сиротские медиафайлы (`purge_unused_resources`), гарантирует непустоту `<w:hdr>` / `<w:ftr>` и `<w:txbxContent>`, а также упорядочивает теги в соответствии со схемами ECMA-376.
 
 ---
 
@@ -373,19 +383,25 @@ if (!doc.save("report.docx")) {
 
 ```text
 DocxLite/
-├── include/docxlite/       # Публичные модульные заголовки C++20 API
-│   ├── docxlite.hpp        # Единый зонтичный заголовок (Umbrella Header)
-│   ├── types.hpp           # Перечисления, структуры параметров и коды ошибок
-│   ├── text_run.hpp        # Форматирование текстовых фрагментов
-│   ├── objects.hpp         # TextBox и математические формулы Equation (OMML)
-│   ├── paragraph.hpp       # Управление абзацами, списками и отступами
-│   ├── table.hpp           # Движок «Таблицы Pro» (TableCell, TableRow, Table)
-│   ├── header_footer.hpp   # Колонтитулы и нумерация страниц
-│   └── document.hpp        # Класс Document (I/O, архитектура OPC, медиа)
-├── src/                    # Модули реализации (*.cpp)
-│   ├── detail/             # Приватное ядро: XSD-сортировщики и RAII-ZIP обертки
-│   └── DocxLite.hpp        # Тонкий заголовок обратной совместимости
-├── vendor/                 # Встроенные Zero-External зависимости: pugixml и miniz
-├── main.cpp                # Комплексный демонстрационный и интеграционный тест
-└── CMakeLists.txt          # Конфигурация модульной статической сборки
+├── cmake/                      # Шаблоны CMake Package Config и pkg-config (.pc.in)
+├── examples/                   # Примеры использования (отчеты, таблицы/графики, Mail Merge)
+├── include/docxlite/           # Публичные модульные заголовки C++20 API
+│   ├── docxlite.hpp            # Единый зонтичный заголовок (Umbrella Header)
+│   ├── export.hpp              # Макросы экспорта DLL/SO и непрозрачный XmlNodeHandle
+│   ├── types.hpp               # Перечисления, структуры параметров, лимиты и коды ошибок
+│   ├── text_run.hpp            # Форматирование текстовых прогонов (<w:r>)
+│   ├── objects.hpp             # Контейнеры TextBox и математические формулы Equation (OMML)
+│   ├── paragraph.hpp           # Управление абзацами, списками, закладками и шаблонизацией
+│   ├── table.hpp               # Движок «Таблицы Pro» (TableCell, TableRow, Table)
+│   ├── header_footer.hpp       # Колонтитулы и поля нумерации страниц
+│   └── document.hpp            # Классы Document и Section
+├── packaging/vcpkg/            # Порт для пакетного менеджера vcpkg
+├── scripts/                    # Скрипт XSD/PDF-валидации (xmllint + LibreOffice Headless)
+├── src/                        # Модули реализации (*.cpp)
+│   └── detail/                 # Приватное ядро: XSD-сортировщики и потоковые RAII-ZIP обертки
+├── tests/                      # Модульные тесты и фаззинг-цели (tests/fuzz/)
+├── vendor/                     # Встроенные зависимости: pugixml и miniz
+├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
+├── conanfile.py                # Рецепт для пакетного менеджера Conan 2
+└── vcpkg.json                  # Манифест пакета vcpkg
 ```
