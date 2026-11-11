@@ -15,17 +15,21 @@ class Document;
 // Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro)
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
-    Document* m_document = nullptr;
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr TableCell() noexcept = default;
-    constexpr explicit TableCell(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept
-        : m_handle(handle), m_document(doc) {}
+    constexpr TableCell(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
+        : m_handle(handle), m_doc_anchor(anchor) {}
+    explicit TableCell(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_document; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
@@ -80,17 +84,21 @@ public:
 // Строка таблицы <w:tr> (с поддержкой функций Таблиц Pro)
 class DOCXLITE_API TableRow {
     detail::XmlNodeHandle m_handle;
-    Document* m_document = nullptr;
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr TableRow() noexcept = default;
-    constexpr explicit TableRow(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept
-        : m_handle(handle), m_document(doc) {}
+    constexpr TableRow(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
+        : m_handle(handle), m_doc_anchor(anchor) {}
+    explicit TableRow(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_document; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
@@ -114,17 +122,21 @@ public:
 // Таблица документа <w:tbl> (с поддержкой <w:tblGrid> и функций Таблиц Pro)
 class DOCXLITE_API Table {
     detail::XmlNodeHandle m_handle;
-    Document* m_document = nullptr;
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr Table() noexcept = default;
-    constexpr explicit Table(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept
-        : m_handle(handle), m_document(doc) {}
+    constexpr Table(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
+        : m_handle(handle), m_doc_anchor(anchor) {}
+    explicit Table(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_document; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableRow> rows() const;

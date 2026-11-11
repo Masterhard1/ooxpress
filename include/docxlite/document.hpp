@@ -1,6 +1,5 @@
 #pragma once
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,12 +21,67 @@ namespace docxlite {
 
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
-// C++20 Concept для проверки строковых типов в шаблонизаторе
-template <typename T>
-concept StringLike = std::convertible_to<T, std::string_view>;
+class Document;
+
+// Полноценный раздел документа (ECMA-376 §17.6 / §17.10), инкапсулирующий <w:sectPr>
+// с собственными колонтитулами, полями, ориентацией, размером страницы и колонками
+class DOCXLITE_API Section {
+    detail::XmlNodeHandle m_sect_handle;
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+
+public:
+    constexpr Section() noexcept = default;
+    constexpr Section(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
+        : m_sect_handle(handle), m_doc_anchor(anchor) {}
+    Section(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_sect_handle; }
+    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_sect_handle; }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_sect_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
+    constexpr explicit operator bool() const noexcept { return is_valid(); }
+
+    void set_page_orientation(PageOrientation orientation);
+    [[nodiscard]] PageOrientation page_orientation() const;
+    [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
+    [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
+
+    void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
+    void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
+    [[nodiscard]] PageSize page_size() const;
+
+    void set_page_margins(PageMarginPreset preset);
+    void set_page_margins(const PageMargins& margins);
+    void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
+    [[nodiscard]] PageMargins page_margins() const;
+
+    void set_columns(int count, double spacing_pt = 36.0, bool separator_line = false);
+    void set_columns(const ColumnsConfig& config);
+    [[nodiscard]] ColumnsConfig columns() const;
+
+    void set_page_borders(const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
+    void set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
+    void clear_page_borders();
+
+    Header header(HeaderFooterType type = HeaderFooterType::Default);
+    Footer footer(HeaderFooterType type = HeaderFooterType::Default);
+    [[nodiscard]] bool has_header(HeaderFooterType type = HeaderFooterType::Default) const noexcept;
+    [[nodiscard]] bool has_footer(HeaderFooterType type = HeaderFooterType::Default) const noexcept;
+    bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
+    bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
+
+    void set_different_first_page(bool different = true);
+    [[nodiscard]] bool different_first_page() const noexcept;
+};
+
+DOCXLITE_SUPPRESS_C4251_PUSH
 
 // Главный класс документа .docx, реализующий идиому PIMPL для полной изоляции pugixml и miniz
 class DOCXLITE_API Document {
+    friend class Section;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
@@ -40,6 +94,9 @@ public:
 
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
+
+    // Стабильный косвенный указатель на текущий экземпляр Document (переживает std::move)
+    [[nodiscard]] detail::DocumentAnchorPtr self_anchor() const noexcept;
 
     // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
     [[nodiscard]] std::size_t next_docpr_id() noexcept;
@@ -55,10 +112,10 @@ public:
     // Запись ошибки из дочерних компонентов (например, Table при выходе за границы сетки)
     void report_error(ErrorCode code, std::string_view msg) const;
 
-    // Получение описания последней ошибки при открытии или сохранении
+    // Получение описания последней ошибки при открытии или сохранении (потокобезопасно)
     [[nodiscard]] std::string last_error() const noexcept;
     [[nodiscard]] ErrorCode last_error_code() const noexcept;
-    [[nodiscard]] const ErrorInfo& last_error_info() const noexcept;
+    [[nodiscard]] ErrorInfo last_error_info() const noexcept;
 
     // Открывает существующий .docx с диска, из буфера в памяти или создает пустой документ
     bool open(const std::filesystem::path& file_path);
@@ -83,6 +140,14 @@ public:
     void add_section_break(SectionBreakType type = SectionBreakType::NextPage);
     void add_section_break(PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
     void add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
+
+    // Работа с разделами документа (ECMA-376 Multi-Section, пункт 5.4)
+    [[nodiscard]] std::vector<Section> sections();
+    [[nodiscard]] std::vector<Section> sections() const;
+    [[nodiscard]] std::size_t section_count() const noexcept;
+    [[nodiscard]] Section section(std::size_t index);
+    [[nodiscard]] Section last_section();
+    [[nodiscard]] Section last_section() const;
 
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
@@ -191,7 +256,8 @@ public:
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
-    // Работа с абзацами (навигация, позиционная вставка до/после и удаление)
+    // Работа с абзацами (навигация, позиционная вставка до/после и удаление) — устранен const_cast (пункт 5.2)
+    [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_before(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
@@ -225,7 +291,8 @@ public:
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
-    // Работа с таблицами
+    // Работа с таблицами — устранен const_cast (пункт 5.2)
+    [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
     bool remove_table(const Table& target);
@@ -259,5 +326,7 @@ public:
     [[nodiscard]] std::vector<ChartInfo> charts() const;
     [[nodiscard]] ChartData extract_chart_data(std::string_view rel_id_or_archive_path) const;
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 } // namespace docxlite

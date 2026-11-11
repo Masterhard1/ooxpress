@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include <string>
 #include <string_view>
 #include "docxlite/export.hpp"
@@ -8,8 +7,10 @@
 
 namespace docxlite {
 
+class Document;
+
 // Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем).
-// Хранит только непрозрачный дескриптор detail::XmlNodeHandle без заголовков pugixml.
+// Хранит только непрозрачный дескриптор detail::XmlNodeHandle без заголовков pugixml (ровно sizeof(void*)).
 class DOCXLITE_API TextRun {
     detail::XmlNodeHandle m_handle;
 
@@ -22,8 +23,9 @@ public:
     [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
-    [[nodiscard]] std::string_view text() const noexcept;
-    [[nodiscard]] std::string_view get_text() const noexcept { return text(); }
+    // Возвращает полный текст прогона, включая переносы строк <w:br/> ('\n') и табуляции <w:tab/> ('\t')
+    [[nodiscard]] std::string text() const;
+    [[nodiscard]] std::string get_text() const { return text(); }
     void set_text(std::string_view new_text);
 
     [[nodiscard]] TextStyle style() const noexcept;
@@ -49,20 +51,20 @@ public:
     [[nodiscard]] double font_size() const noexcept;
     void set_font_size(double size_pt);
 
-    [[nodiscard]] std::string_view color() const noexcept;
+    [[nodiscard]] std::string color() const;
     void set_color(std::string_view hex_rgb);
 
-    [[nodiscard]] std::string_view font_family() const noexcept;
+    [[nodiscard]] std::string font_family() const;
     void set_font_family(std::string_view font_name);
 
-    [[nodiscard]] std::string_view highlight() const noexcept;
+    [[nodiscard]] std::string highlight() const;
     void set_highlight(std::string_view highlight_name);
 
     // Цвет темы и фоновая заливка фрагмента текста
     [[nodiscard]] ThemeColor theme_color() const noexcept;
     void set_theme_color(ThemeColor color, std::string_view shade = "", std::string_view tint = "");
 
-    [[nodiscard]] std::string_view background() const noexcept;
+    [[nodiscard]] std::string background() const;
     void set_background(std::string_view hex_rgb);
 
     void add_break();

@@ -1,16 +1,29 @@
 #include "docxlite/text_run.hpp"
+#include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <cmath>
+#include <cstring>
 
 namespace docxlite {
 
 using namespace detail;
 
-std::string_view TextRun::text() const noexcept {
+std::string TextRun::text() const {
+    std::string res;
     pugi::xml_node node = to_node(m_handle);
-    pugi::xml_node t = node.child("w:t");
-    return t ? t.child_value() : "";
+    if (!node) return res;
+    for (pugi::xml_node c : node.children()) {
+        std::string_view name = c.name();
+        if (name == "w:t") {
+            res += c.child_value();
+        } else if (name == "w:br") {
+            res += '\n';
+        } else if (name == "w:tab") {
+            res += '\t';
+        }
+    }
+    return res;
 }
 
 void TextRun::set_text(std::string_view new_text) {
@@ -77,24 +90,110 @@ TextStyle TextRun::style() const noexcept {
     return s;
 }
 
+// Оптимизация (пункт 4.2): пакетная запись стиля без создания пустых <w:rPr/>
+// и с вызовом sort_rPr строго один раз вместо 12 повторных запусков
 void TextRun::set_style(const TextStyle& s) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return;
-    set_bold(s.bold);
-    set_italic(s.italic);
-    set_underline(s.underline);
-    set_strikethrough(s.strikethrough);
-    set_vertical_align(s.vert_align);
-    if (s.font_size_pt > 0.0) set_font_size(s.font_size_pt);
-    if (!s.color_hex.empty()) set_color(s.color_hex);
-    if (s.theme_color != ThemeColor::None) set_theme_color(s.theme_color, s.theme_shade, s.theme_tint);
-    if (!s.font_family.empty()) set_font_family(s.font_family);
-    if (!s.highlight_color.empty()) set_highlight(s.highlight_color);
-    if (!s.background_hex.empty()) set_background(s.background_hex);
 
-    if (pugi::xml_node rPr = node.child("w:rPr")) {
-        sort_rPr(rPr);
+    // Быстрая проверка: если передан пустой TextStyle по умолчанию и в узле нет rPr, ничего не создаем
+    const bool is_empty_style = !s.bold && !s.italic && !s.underline && !s.strikethrough &&
+                                s.vert_align == VerticalAlign::Baseline && s.font_size_pt <= 0.0 &&
+                                s.color_hex.empty() && s.theme_color == ThemeColor::None &&
+                                s.font_family.empty() && s.highlight_color.empty() && s.background_hex.empty();
+
+    pugi::xml_node rPr = node.child("w:rPr");
+    if (is_empty_style) {
+        return;
     }
+
+    if (!rPr) {
+        rPr = node.prepend_child("w:rPr");
+    }
+
+    if (s.bold) {
+        ensure_child(rPr, "w:b");
+        ensure_child(rPr, "w:bCs");
+    } else {
+        rPr.remove_child("w:b");
+        rPr.remove_child("w:bCs");
+    }
+
+    if (s.italic) {
+        ensure_child(rPr, "w:i");
+        ensure_child(rPr, "w:iCs");
+    } else {
+        rPr.remove_child("w:i");
+        rPr.remove_child("w:iCs");
+    }
+
+    if (s.underline) {
+        ensure_attr(ensure_child(rPr, "w:u"), "w:val") = "single";
+    } else {
+        rPr.remove_child("w:u");
+    }
+
+    if (s.strikethrough) {
+        ensure_child(rPr, "w:strike");
+    } else {
+        rPr.remove_child("w:strike");
+    }
+
+    if (s.vert_align == VerticalAlign::Baseline) {
+        rPr.remove_child("w:vertAlign");
+    } else {
+        ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val") =
+            (s.vert_align == VerticalAlign::Superscript) ? "superscript" : "subscript";
+    }
+
+    if (s.font_size_pt > 0.0) {
+        const long long half_pts = safe_scale_round(s.font_size_pt, 2.0, 1LL, 3276LL);
+        ensure_attr(ensure_child(rPr, "w:sz"), "w:val").set_value(half_pts);
+        ensure_attr(ensure_child(rPr, "w:szCs"), "w:val").set_value(half_pts);
+    }
+
+    if (!s.color_hex.empty()) {
+        auto clean = clean_hex(s.color_hex);
+        ensure_attr(ensure_child(rPr, "w:color"), "w:val").set_value(clean.data(), clean.size());
+    }
+
+    if (s.theme_color != ThemeColor::None) {
+        pugi::xml_node col = ensure_child(rPr, "w:color");
+        ensure_attr(col, "w:val") = "auto";
+        ensure_attr(col, "w:themeColor") = theme_color_to_string(s.theme_color);
+        if (!s.theme_shade.empty()) {
+            auto sh = clean_hex(s.theme_shade);
+            ensure_attr(col, "w:themeShade").set_value(sh.data(), sh.size());
+        }
+        if (!s.theme_tint.empty()) {
+            auto ti = clean_hex(s.theme_tint);
+            ensure_attr(col, "w:themeTint").set_value(ti.data(), ti.size());
+        }
+    }
+
+    if (!s.font_family.empty()) {
+        pugi::xml_node f = ensure_child(rPr, "w:rFonts");
+        ensure_attr(f, "w:ascii").set_value(s.font_family.data(), s.font_family.size());
+        ensure_attr(f, "w:hAnsi").set_value(s.font_family.data(), s.font_family.size());
+        ensure_attr(f, "w:cs").set_value(s.font_family.data(), s.font_family.size());
+    }
+
+    if (!s.highlight_color.empty() && s.highlight_color != "none") {
+        ensure_attr(ensure_child(rPr, "w:highlight"), "w:val")
+            .set_value(s.highlight_color.data(), s.highlight_color.size());
+    } else {
+        rPr.remove_child("w:highlight");
+    }
+
+    if (!s.background_hex.empty()) {
+        pugi::xml_node shd = ensure_child(rPr, "w:shd");
+        ensure_attr(shd, "w:val") = "clear";
+        ensure_attr(shd, "w:color") = "auto";
+        auto clean = clean_hex(s.background_hex);
+        ensure_attr(shd, "w:fill").set_value(clean.data(), clean.size());
+    }
+
+    sort_rPr(rPr);
 }
 
 bool TextRun::is_bold() const noexcept {
@@ -190,13 +289,13 @@ void TextRun::set_font_size(double size_pt) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return;
     pugi::xml_node rPr = ensure_rPr(node);
-    long long half_pts = static_cast<long long>(std::round(size_pt * 2.0));
+    const long long half_pts = safe_scale_round(size_pt, 2.0, 1LL, 3276LL);
     ensure_attr(ensure_child(rPr, "w:sz"), "w:val").set_value(half_pts);
     ensure_attr(ensure_child(rPr, "w:szCs"), "w:val").set_value(half_pts);
     sort_rPr(rPr);
 }
 
-std::string_view TextRun::color() const noexcept {
+std::string TextRun::color() const {
     pugi::xml_node c = to_node(m_handle).child("w:rPr").child("w:color");
     return c ? c.attribute("w:val").as_string() : "";
 }
@@ -210,7 +309,7 @@ void TextRun::set_color(std::string_view hex_rgb) {
     sort_rPr(rPr);
 }
 
-std::string_view TextRun::font_family() const noexcept {
+std::string TextRun::font_family() const {
     pugi::xml_node f = to_node(m_handle).child("w:rPr").child("w:rFonts");
     return f ? f.attribute("w:ascii").as_string() : "";
 }
@@ -226,7 +325,7 @@ void TextRun::set_font_family(std::string_view font_name) {
     sort_rPr(rPr);
 }
 
-std::string_view TextRun::highlight() const noexcept {
+std::string TextRun::highlight() const {
     pugi::xml_node h = to_node(m_handle).child("w:rPr").child("w:highlight");
     return h ? h.attribute("w:val").as_string() : "";
 }
@@ -267,7 +366,7 @@ void TextRun::set_theme_color(ThemeColor color, std::string_view shade, std::str
     sort_rPr(rPr);
 }
 
-std::string_view TextRun::background() const noexcept {
+std::string TextRun::background() const {
     pugi::xml_node shd = to_node(m_handle).child("w:rPr").child("w:shd");
     return shd ? shd.attribute("w:fill").as_string() : "";
 }

@@ -9,6 +9,7 @@
 
 namespace docxlite {
 
+class Document;
 class Paragraph;
 class Table;
 
@@ -17,16 +18,24 @@ class Table;
 class DOCXLITE_API TextBox {
     detail::XmlNodeHandle m_shape_handle;
     detail::XmlNodeHandle m_content_handle; // <w:txbxContent>
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr TextBox() noexcept = default;
-    constexpr TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content) noexcept
-        : m_shape_handle(shape), m_content_handle(content) {}
+    constexpr TextBox(detail::XmlNodeHandle shape,
+                      detail::XmlNodeHandle content,
+                      detail::DocumentAnchorPtr anchor) noexcept
+        : m_shape_handle(shape), m_content_handle(content), m_doc_anchor(anchor) {}
+    TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc = nullptr) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_shape_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_shape_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle content_handle() const noexcept { return m_content_handle; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_content_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_content_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;

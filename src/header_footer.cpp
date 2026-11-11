@@ -1,9 +1,13 @@
 #include "docxlite/header_footer.hpp"
+#include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
 
 namespace docxlite {
 
 using namespace detail;
+
+HeaderFooter::HeaderFooter(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
 
 std::string HeaderFooter::text() const {
     std::string res;
@@ -25,7 +29,7 @@ std::vector<Paragraph> HeaderFooter::paragraphs() const {
     std::vector<Paragraph> res;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node p : node.children("w:p")) {
-        res.emplace_back(to_handle(p), m_document);
+        res.emplace_back(to_handle(p), m_doc_anchor);
     }
     return res;
 }
@@ -34,7 +38,7 @@ Paragraph HeaderFooter::add_paragraph(std::string_view text, const TextStyle& st
     pugi::xml_node node = to_node(m_handle);
     if (!node) return Paragraph{};
     pugi::xml_node p = node.append_child("w:p");
-    Paragraph para(to_handle(p), m_document);
+    Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
@@ -43,7 +47,7 @@ std::vector<Table> HeaderFooter::tables() const {
     std::vector<Table> res;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node tbl : node.children("w:tbl")) {
-        res.emplace_back(to_handle(tbl), m_document);
+        res.emplace_back(to_handle(tbl), m_doc_anchor);
     }
     return res;
 }
@@ -53,7 +57,7 @@ Table HeaderFooter::add_table(size_t rows, size_t cols) {
     if (!node) return Table{};
     pugi::xml_node tbl = node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
-    return Table(to_handle(tbl), m_document);
+    return Table(to_handle(tbl), m_doc_anchor);
 }
 
 Paragraph HeaderFooter::add_page_number(Alignment align,

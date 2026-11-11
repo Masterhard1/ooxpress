@@ -12,6 +12,15 @@ namespace docxlite {
 
 using namespace detail;
 
+TableCell::TableCell(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+
+TableRow::TableRow(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+
+Table::Table(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+
 // ============================================================================
 // TableCell Implementation (Tables Pro)
 // ============================================================================
@@ -39,7 +48,7 @@ std::vector<Paragraph> TableCell::paragraphs() const {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return res;
     for (pugi::xml_node p : node.children("w:p")) {
-        res.emplace_back(to_handle(p), m_document);
+        res.emplace_back(to_handle(p), m_doc_anchor);
     }
     return res;
 }
@@ -47,17 +56,15 @@ std::vector<Paragraph> TableCell::paragraphs() const {
 Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return Paragraph{};
-    // По ECMA-376 пустая ячейка создается с одним пустым <w:p/>.
-    // Если в ячейке ровно один полностью пустой <w:p>, переиспользуем его.
     pugi::xml_node first_p = node.child("w:p");
     if (first_p && !first_p.next_sibling("w:p") && !first_p.first_child()) {
-        Paragraph para(to_handle(first_p), m_document);
+        Paragraph para(to_handle(first_p), m_doc_anchor);
         if (!text.empty()) para.add_run(text, style);
         return para;
     }
 
     pugi::xml_node p = node.append_child("w:p");
-    Paragraph para(to_handle(p), m_document);
+    Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
@@ -173,7 +180,7 @@ void TableCell::set_border(BorderPosition pos, const Border& border) {
 
     auto apply_tag = [&](const char* tag) {
         pugi::xml_node b = ensure_child(tcBorders, tag);
-        write_border_node(b, border, /*include_space=*/true);
+        write_border_node(b, border, /*include_space=*/false);
     };
 
     switch (pos) {
@@ -303,7 +310,7 @@ std::vector<TableCell> TableRow::cells() const {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return res;
     for (pugi::xml_node tc : node.children("w:tc")) {
-        res.emplace_back(to_handle(tc), m_document);
+        res.emplace_back(to_handle(tc), m_doc_anchor);
     }
     return res;
 }
@@ -317,9 +324,9 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     ensure_attr(tcW, "w:w") = "0";
     ensure_attr(tcW, "w:type") = "auto";
     pugi::xml_node p = tc.append_child("w:p");
-    Paragraph para(to_handle(p), m_document);
+    Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
-    return TableCell(to_handle(tc), m_document);
+    return TableCell(to_handle(tc), m_doc_anchor);
 }
 
 void TableRow::set_header(bool is_header) {
@@ -393,7 +400,7 @@ std::vector<TableRow> Table::rows() const {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return res;
     for (pugi::xml_node tr : node.children("w:tr")) {
-        res.emplace_back(to_handle(tr), m_document);
+        res.emplace_back(to_handle(tr), m_doc_anchor);
     }
     return res;
 }
@@ -420,7 +427,6 @@ TableRow Table::insert_row(size_t index) {
         new_tr = node.insert_child_before("w:tr", tr_nodes[index]);
     }
 
-    // Определяем число колонок и ширины по <w:tblGrid>
     std::vector<long long> col_twips;
     if (pugi::xml_node grid = node.child("w:tblGrid")) {
         for (pugi::xml_node gc : grid.children("w:gridCol")) {
@@ -432,6 +438,13 @@ TableRow Table::insert_row(size_t index) {
         col_twips.assign(fallback_cols, 1440);
     }
 
+    // Оптимизация (пункт 4.1): собираем ячейки нижней строки tr_nodes[index] заранее за O(C),
+    // не вызывая дорогой cell(index + 1, c) с обходом всей таблицы в цикле
+    std::vector<TableCell> below_cells;
+    if (index > 0 && index < tr_nodes.size()) {
+        below_cells = TableRow(to_handle(tr_nodes[index]), m_doc_anchor).cells();
+    }
+
     for (size_t c = 0; c < col_twips.size(); ++c) {
         pugi::xml_node tc = new_tr.append_child("w:tc");
         pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
@@ -439,19 +452,14 @@ TableRow Table::insert_row(size_t index) {
         ensure_attr(tcW, "w:w").set_value(col_twips[c]);
         ensure_attr(tcW, "w:type") = "dxa";
 
-        // Если строка вставляется внутрь активного вертикального объединения (<w:vMerge/>),
-        // наследуем статус Continue, чтобы не разорвать вертикальный диапазон
-        if (index > 0 && index < tr_nodes.size()) {
-            TableCell below_cell = cell(index + 1, c);
-            if (below_cell && below_cell.vertical_merge() == VerticalMergeType::Continue) {
-                ensure_child(tcPr, "w:vMerge");
-            }
+        if (c < below_cells.size() && below_cells[c].vertical_merge() == VerticalMergeType::Continue) {
+            ensure_child(tcPr, "w:vMerge");
         }
         sort_tcPr(tcPr);
         tc.append_child("w:p");
     }
 
-    return TableRow(to_handle(new_tr), m_document);
+    return TableRow(to_handle(new_tr), m_doc_anchor);
 }
 
 bool Table::remove_row(size_t index) {
@@ -463,30 +471,28 @@ bool Table::remove_row(size_t index) {
         tr_nodes.push_back(tr);
     }
     if (index >= tr_nodes.size()) {
-        if (m_document) {
-            m_document->report_error(ErrorCode::InvalidTableCoordinates, "Индекс удаляемой строки выходит за пределы таблицы");
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidTableCoordinates, "Индекс удаляемой строки выходит за пределы таблицы");
         }
         return false;
     }
 
-    // Если удаляемая строка содержала начало вертикального объединения (<w:vMerge w:val="restart"/>),
-    // а следующая строка имеет статус Continue, повышаем следующую строку до Restart
+    // Оптимизация (пункт 4.1): берем ячейки прямо из tr_nodes[index] и tr_nodes[index + 1] за O(C)
+    // вместо вызова cell(...) с квадратным поиском
     if (index + 1 < tr_nodes.size()) {
-        const size_t cols = column_count();
-        for (size_t c = 0; c < cols; ++c) {
-            TableCell curr_c = cell(index, c);
-            TableCell next_c = cell(index + 1, c);
-            if (curr_c && next_c &&
-                curr_c.vertical_merge() == VerticalMergeType::Restart &&
-                next_c.vertical_merge() == VerticalMergeType::Continue) {
-                next_c.set_vertical_merge(VerticalMergeType::Restart);
+        const auto curr_cells = TableRow(to_handle(tr_nodes[index]), m_doc_anchor).cells();
+        auto next_cells = TableRow(to_handle(tr_nodes[index + 1]), m_doc_anchor).cells();
+        const size_t pair_count = std::min(curr_cells.size(), next_cells.size());
+        for (size_t c = 0; c < pair_count; ++c) {
+            if (curr_cells[c].vertical_merge() == VerticalMergeType::Restart &&
+                next_cells[c].vertical_merge() == VerticalMergeType::Continue) {
+                next_cells[c].set_vertical_merge(VerticalMergeType::Restart);
             }
         }
     }
 
     node.remove_child(tr_nodes[index]);
 
-    // По ECMA-376 таблица обязана содержать хотя бы одну строку <w:tr>
     if (!node.child("w:tr")) {
         insert_row(0);
     }
@@ -544,22 +550,22 @@ TableCell Table::cell(size_t r, size_t c) const {
         if (cur_r == r) {
             size_t logical_col = 0;
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                size_t span = static_cast<size_t>(TableCell(to_handle(tc), m_document).grid_span());
+                size_t span = static_cast<size_t>(TableCell(to_handle(tc), m_doc_anchor).grid_span());
                 if (c >= logical_col && c < logical_col + span) {
-                    return TableCell(to_handle(tc), m_document);
+                    return TableCell(to_handle(tc), m_doc_anchor);
                 }
                 logical_col += span;
             }
-            if (m_document) {
-                m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                         "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
             }
             return TableCell{};
         }
         ++cur_r;
     }
-    if (m_document) {
-        m_document->report_error(ErrorCode::InvalidTableCoordinates, "Индекс строки выходит за пределы таблицы");
+    if (Document* doc = document()) {
+        doc->report_error(ErrorCode::InvalidTableCoordinates, "Индекс строки выходит за пределы таблицы");
     }
     return TableCell{};
 }
@@ -591,7 +597,7 @@ void Table::set_column_widths(const std::vector<double>& widths_pt) {
     for (pugi::xml_node tr : node.children("w:tr")) {
         size_t col_idx = 0;
         for (pugi::xml_node tc : tr.children("w:tc")) {
-            TableCell cell_wrap(to_handle(tc), m_document);
+            TableCell cell_wrap(to_handle(tc), m_doc_anchor);
             size_t span = static_cast<size_t>(cell_wrap.grid_span());
             long long cell_twips = 0;
             for (size_t k = 0; k < span && (col_idx + k) < twips.size(); ++k) {
@@ -761,7 +767,7 @@ void Table::set_border(BorderPosition pos, const Border& border) {
 
     auto apply_tag = [&](const char* tag) {
         pugi::xml_node b = ensure_child(tblBorders, tag);
-        write_border_node(b, border, /*include_space=*/true);
+        write_border_node(b, border, /*include_space=*/false);
     };
 
     switch (pos) {
@@ -789,122 +795,164 @@ void Table::clear_borders() {
 bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
     pugi::xml_node node = to_node(m_handle);
     if (!node || span <= 1) return false;
+    const size_t target_end_col = start_col + span;
     size_t cur_r = 0;
+
     for (pugi::xml_node tr : node.children("w:tr")) {
         if (cur_r == row) {
             size_t logical_col = 0;
             pugi::xml_node target_tc;
-            size_t accumulated_span = 0;
+            size_t initial_offset = 0;
+            size_t covered_end_col = start_col;
             double accumulated_width_pt = 0.0;
             std::vector<pugi::xml_node> to_remove;
 
             for (pugi::xml_node tc : tr.children("w:tc")) {
-                TableCell cell_wrap(to_handle(tc), m_document);
-                size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
+                TableCell cell_wrap(to_handle(tc), m_doc_anchor);
+                const size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
+                const size_t cell_end_col = logical_col + cell_span;
 
-                if (!target_tc && start_col >= logical_col && start_col < logical_col + cell_span) {
+                if (!target_tc && start_col >= logical_col && start_col < cell_end_col) {
                     target_tc = tc;
-                    accumulated_span = cell_span;
+                    initial_offset = start_col - logical_col;
+                    covered_end_col = cell_end_col;
                     if (cell_wrap.width_type() == TableWidthType::Exact) {
                         accumulated_width_pt += cell_wrap.width();
                     }
-                } else if (target_tc && accumulated_span < span) {
-                    accumulated_span += cell_span;
+                } else if (target_tc && logical_col < target_end_col) {
+                    covered_end_col = cell_end_col;
                     if (cell_wrap.width_type() == TableWidthType::Exact) {
                         accumulated_width_pt += cell_wrap.width();
                     }
                     to_remove.push_back(tc);
                 }
-                logical_col += cell_span;
+                logical_col = cell_end_col;
             }
 
-            if (target_tc && accumulated_span > 1) {
-                TableCell target_cell(to_handle(target_tc), m_document);
-                target_cell.set_grid_span(static_cast<int>(accumulated_span));
-                if (accumulated_width_pt > 0.0) {
-                    target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
+            if (target_tc && covered_end_col >= target_end_col) {
+                const size_t final_grid_span = initial_offset + (covered_end_col - start_col);
+                if (!to_remove.empty() || final_grid_span >= span) {
+                    TableCell target_cell(to_handle(target_tc), m_doc_anchor);
+                    target_cell.set_grid_span(static_cast<int>(final_grid_span));
+                    if (!to_remove.empty() && accumulated_width_pt > 0.0) {
+                        target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
+                    }
+                    for (pugi::xml_node rem : to_remove) {
+                        tr.remove_child(rem);
+                    }
+                    return true;
                 }
-                for (pugi::xml_node rem : to_remove) {
-                    tr.remove_child(rem);
-                }
-                return true;
             }
-            if (m_document) {
-                m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                         "Не удалось выполнить горизонтальное слияние: некорректный диапазон колонок");
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Не удалось выполнить горизонтальное слияние: некорректный диапазон колонок");
             }
             return false;
         }
         ++cur_r;
     }
-    if (m_document) {
-        m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                 "Не удалось выполнить горизонтальное слияние: строка не найдена");
+    if (Document* doc = document()) {
+        doc->report_error(ErrorCode::InvalidTableCoordinates,
+                          "Не удалось выполнить горизонтальное слияние: строка не найдена");
     }
     return false;
 }
 
+// Оптимизация (пункт 4.1): линейный обход строк O(R) вместо квадратичного O(R^2)
 bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
     if (!m_handle || count <= 1) return false;
-    const size_t total_rows = row_count();
-    if (start_row >= total_rows || start_row + count > total_rows) {
-        if (m_document) {
-            m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                     "Не удалось выполнить вертикальное слияние: диапазон строк выходит за пределы таблицы");
+
+    pugi::xml_node node = to_node(m_handle);
+    if (!node) return false;
+
+    // Идем по строкам один раз
+    size_t current_row = 0;
+    pugi::xml_node tr = node.child("w:tr");
+
+    // Пропускаем строки до start_row
+    while (tr && current_row < start_row) {
+        tr = tr.next_sibling("w:tr");
+        ++current_row;
+    }
+
+    if (!tr) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidTableCoordinates,
+                              "Не удалось выполнить вертикальное слияние: начальная строка выходит за пределы таблицы");
         }
         return false;
     }
-    for (size_t r = start_row; r < start_row + count; ++r) {
-        TableCell tc = cell(r, col);
-        if (!tc) return false;
+
+    // Собираем ячейки в целевой колонке для count строк
+    std::vector<TableCell> target_cells;
+    target_cells.reserve(count);
+
+    while (tr && target_cells.size() < count) {
+        size_t logical_col = 0;
+        TableCell found_cell;
+        for (pugi::xml_node tc : tr.children("w:tc")) {
+            TableCell c_wrap(to_handle(tc), m_doc_anchor);
+            const size_t span = static_cast<size_t>(c_wrap.grid_span());
+            if (col >= logical_col && col < logical_col + span) {
+                found_cell = c_wrap;
+                break;
+            }
+            logical_col += span;
+        }
+
+        if (!found_cell) {
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Не удалось найти ячейку в заданной колонке при вертикальном слиянии");
+            }
+            return false;
+        }
+        target_cells.push_back(found_cell);
+        tr = tr.next_sibling("w:tr");
     }
-    for (size_t r = start_row; r < start_row + count; ++r) {
-        TableCell tc = cell(r, col);
-        tc.set_vertical_merge(r == start_row ? VerticalMergeType::Restart : VerticalMergeType::Continue);
+
+    if (target_cells.size() < count) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidTableCoordinates,
+                              "Диапазон строк вертикального слияния превышает число строк таблицы");
+        }
+        return false;
+    }
+
+    // Применяем слияние
+    for (size_t i = 0; i < target_cells.size(); ++i) {
+        target_cells[i].set_vertical_merge(i == 0 ? VerticalMergeType::Restart : VerticalMergeType::Continue);
     }
     return true;
 }
 
+// Оптимизация (пункт 4.1): прямоугольное слияние за один проход по строкам O(R)
 bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col) {
     if (!m_handle || bottom_row < top_row || right_col < left_col) {
-        if (m_document) {
-            m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                     "Некорректные координаты прямоугольного диапазона merge_range");
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidTableCoordinates,
+                              "Некорректные координаты прямоугольного диапазона merge_range");
         }
         return false;
-    }
-    const size_t total_rows = row_count();
-    if (bottom_row >= total_rows) {
-        if (m_document) {
-            m_document->report_error(ErrorCode::InvalidTableCoordinates,
-                                     "Нижняя граница merge_range превышает число строк таблицы");
-        }
-        return false;
-    }
-
-    // Предварительная проверка доступности всех ячеек диапазона на случай битой сетки
-    for (size_t r = top_row; r <= bottom_row; ++r) {
-        if (!cell(r, left_col) || !cell(r, right_col)) {
-            return false;
-        }
     }
 
     const size_t h_span = right_col - left_col + 1;
     const size_t v_count = bottom_row - top_row + 1;
 
     for (size_t r = top_row; r <= bottom_row; ++r) {
-        if (v_count > 1) {
-            TableCell tc = cell(r, left_col);
-            if (tc) {
-                tc.set_vertical_merge(r == top_row ? VerticalMergeType::Restart : VerticalMergeType::Continue);
-            }
-        }
         if (h_span > 1) {
             if (!merge_cells_horizontal(r, left_col, h_span)) {
                 return false;
             }
         }
     }
+
+    if (v_count > 1) {
+        if (!merge_cells_vertical(left_col, top_row, v_count)) {
+            return false;
+        }
+    }
+
     return true;
 }
 

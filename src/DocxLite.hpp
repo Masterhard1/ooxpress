@@ -1,14 +1,16 @@
-#pragma once
+// Монолитный файл декомпозирован на модули:
+// - src/detail/xml_utils.cpp
+// - src/text_run.cpp
+// - src/objects.cpp
+// - src/paragraph.cpp
+// - src/table.cpp
+// - src/header_footer.cpp
+// - src/document.cpp
 
-#if defined(_MSC_VER)
-#  pragma message("WARNING: 'DocxLite.hpp' is deprecated. Please use '#include <docxlite/docxlite.hpp>' instead.")
-#elif defined(__GNUC__) || defined(__clang__)
-#  warning "'DocxLite.hpp' is deprecated. Please use '#include <docxlite/docxlite.hpp>' instead."
-#endif
+namespace docxlite::detail {
 
-#include "docxlite/docxlite.hpp"
+    // Внутренний якорный символ, предотвращающий предупреждения архиваторов
+    // (MSVC LNK4221 / macOS ranlib) о пустой единице трансляции
+    void docxlite_translation_unit_anchor() noexcept {}
 
-namespace docxlite::legacy {
-    [[deprecated("Include <docxlite/docxlite.hpp> instead of legacy src/DocxLite.hpp")]]
-    inline constexpr bool kLegacyHeaderIncluded = true;
-} // namespace docxlite::legacy
+} // namespace docxlite::detail

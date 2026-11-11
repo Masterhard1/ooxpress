@@ -23,13 +23,30 @@
 #  endif
 #endif
 
+// Макросы подавления предупреждения MSVC C4251 для приватных STL-полей (например, std::unique_ptr<Impl>)
+#if defined(_MSC_VER)
+#  define DOCXLITE_SUPPRESS_C4251_PUSH __pragma(warning(push)) __pragma(warning(disable : 4251))
+#  define DOCXLITE_SUPPRESS_C4251_POP  __pragma(warning(pop))
+#else
+#  define DOCXLITE_SUPPRESS_C4251_PUSH
+#  define DOCXLITE_SUPPRESS_C4251_POP
+#endif
+
 // Безопасный мост для внутренних white-box тестов:
 // Включается В ГЛОБАЛЬНОЙ ОБЛАСТИ (до namespace), чтобы не ломать <variant>, <format> и std::
 #if defined(DOCXLITE_INTERNAL_TEST) && !defined(HEADER_PUGIXML_HPP)
 #  include "pugixml.hpp"
 #endif
 
+namespace docxlite {
+class Document;
+} // namespace docxlite
+
 namespace docxlite::detail {
+
+// Тип косвенной привязки к владельцу Document (хранится в куче внутри Document::Impl),
+// предотвращающий появление висячих указателей (Use-After-Free) при std::move(Document)
+using DocumentAnchorPtr = Document* const*;
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.
 // Полностью изолирует публичные заголовки и ABI от внутренней структуры pugixml.
@@ -49,7 +66,7 @@ struct XmlNodeHandle {
         return a.internal_ptr != b.internal_ptr;
     }
 
-#if defined(HEADER_PUGIXML_HPP)
+#if defined(DOCXLITE_INTERNAL_TEST) && defined(HEADER_PUGIXML_HPP)
     operator pugi::xml_node() const noexcept {
         return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)};
     }

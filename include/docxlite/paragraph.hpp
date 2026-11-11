@@ -1,14 +1,15 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 #include "docxlite/text_run.hpp"
 #include "docxlite/objects.hpp"
-
 
 namespace docxlite {
 
@@ -17,17 +18,21 @@ class Document;
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
 class DOCXLITE_API Paragraph {
     detail::XmlNodeHandle m_handle;
-    Document* m_document = nullptr;
+    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
 
 public:
     constexpr Paragraph() noexcept = default;
-    constexpr explicit Paragraph(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept
-        : m_handle(handle), m_document(doc) {}
+    constexpr Paragraph(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
+        : m_handle(handle), m_doc_anchor(anchor) {}
+    explicit Paragraph(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
 
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
     [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_document; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
+    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
+    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] constexpr bool is_valid() const noexcept {
+        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    }
     constexpr explicit operator bool() const noexcept { return is_valid(); }
 
     // Склеивает весь текст абзаца (включая переносы строк и табуляции)
@@ -52,6 +57,9 @@ public:
     // Заменяет все вхождения плейсхолдера внутри абзаца (включая разорванные между несколькими <w:r>/<w:t>,
     // с поддержкой переводов строк '\n' -> <w:br/> и сохранением <w:rPr> первого рана)
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
+
+    // Пакетная замена набора плейсхолдеров за один проход нормализации DOM и сборки буфера (пункт 4.3)
+    std::size_t replace_all(std::span<const std::pair<std::string_view, std::string_view>> replacements);
 
     // Выравнивание абзаца (Left, Center, Right, Justify)
     [[nodiscard]] Alignment alignment() const noexcept;

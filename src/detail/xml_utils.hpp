@@ -33,10 +33,24 @@ template <typename Fn>
 concept TagRanker = std::regular_invocable<Fn, const char*> &&
                     std::convertible_to<std::invoke_result_t<Fn, const char*>, int>;
 
+// Безопасное масштабирование и округление вещественных величин с защитой от UB при NaN / Infinity / переполнении (пункт 3.4)
+[[nodiscard]] inline long long safe_scale_round(double val,
+                                                double factor,
+                                                long long min_allowed = -1'000'000'000'000LL,
+                                                long long max_allowed =  1'000'000'000'000LL) noexcept {
+    if (!std::isfinite(val)) return std::clamp(0LL, min_allowed, max_allowed);
+    const double scaled = val * factor;
+    if (!std::isfinite(scaled)) {
+        return (scaled > 0.0) ? max_allowed : min_allowed;
+    }
+    const double clamped = std::clamp(scaled, static_cast<double>(min_allowed), static_cast<double>(max_allowed));
+    return static_cast<long long>(std::llround(clamped));
+}
+
 // Конвертация единиц измерения ECMA-376 (inline noexcept для переносимости между GCC/Clang/MSVC)
 template <Arithmetic T>
 inline long long pt_to_twip(T pt) noexcept {
-    return static_cast<long long>(std::round(static_cast<double>(pt) * 20.0));
+    return safe_scale_round(static_cast<double>(pt), 20.0);
 }
 
 inline double twip_to_pt(long long twip) noexcept {
@@ -45,7 +59,8 @@ inline double twip_to_pt(long long twip) noexcept {
 
 template <Arithmetic T>
 inline long long px_to_emu(T px) noexcept {
-    return static_cast<long long>(std::round(static_cast<double>(px) * 9525.0));
+    // ST_PositiveCoordinate в схеме DrawingML обязан быть >= 0
+    return safe_scale_round(static_cast<double>(px), 9525.0, 0LL, 27'273'042'316'900LL);
 }
 
 inline double emu_to_px(long long emu) noexcept {
@@ -54,7 +69,8 @@ inline double emu_to_px(long long emu) noexcept {
 
 template <Arithmetic T>
 inline long long pt_to_emu(T pt) noexcept {
-    return static_cast<long long>(std::round(static_cast<double>(pt) * 12700.0));
+    // ST_PositiveCoordinate в схеме DrawingML обязан быть >= 0
+    return safe_scale_round(static_cast<double>(pt), 12700.0, 0LL, 27'273'042'316'900LL);
 }
 
 inline double emu_to_pt(long long emu) noexcept {
@@ -63,12 +79,12 @@ inline double emu_to_pt(long long emu) noexcept {
 
 template <Arithmetic T>
 inline long long pt_to_eighth_pt(T pt) noexcept {
-    return static_cast<long long>(std::round(static_cast<double>(pt) * 8.0));
+    return safe_scale_round(static_cast<double>(pt), 8.0, 0LL, 32767LL);
 }
 
 template <Arithmetic T>
 inline long long pct_to_fiftieths(T pct) noexcept {
-    return static_cast<long long>(std::round(static_cast<double>(pct) * 50.0));
+    return safe_scale_round(static_cast<double>(pct), 50.0, 0LL, 500000LL);
 }
 
 inline double fiftieths_to_pct(long long val) noexcept {
@@ -76,14 +92,33 @@ inline double fiftieths_to_pct(long long val) noexcept {
 }
 
 // Обобщенная сортировка дочерних узлов DOM-дерева с проверкой концепта TagRanker
+// Оптимизация (пункт 4.2): проверка предварительной отсортированности узлов перед перемещением
 template <TagRanker RankFn>
 inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     if (!parent) return;
+
+    pugi::xml_node first = parent.first_child();
+    if (!first || !first.next_sibling()) return;
+
+    // Быстрый проход O(N): проверяем, отсортированы ли узлы уже
+    bool already_sorted = true;
+    int prev_rank = rank_fn(first.name());
+    for (pugi::xml_node c = first.next_sibling(); c; c = c.next_sibling()) {
+        int cur_rank = rank_fn(c.name());
+        if (cur_rank < prev_rank) {
+            already_sorted = false;
+            break;
+        }
+        prev_rank = cur_rank;
+    }
+    if (already_sorted) return;
+
     std::vector<pugi::xml_node> children;
-    for (pugi::xml_node c = parent.first_child(); c; c = c.next_sibling()) {
+    children.reserve(16);
+    for (pugi::xml_node c = first; c; c = c.next_sibling()) {
         children.push_back(c);
     }
-    if (children.size() <= 1) return;
+
     std::stable_sort(children.begin(), children.end(), [&](pugi::xml_node a, pugi::xml_node b) {
         return rank_fn(a.name()) < rank_fn(b.name());
     });
@@ -93,8 +128,12 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
 }
 
 // Потокобезопасные генераторы уникальных ID для объектов DrawingML (wp:docPr) и закладок (w:bookmarkStart)
+// с функциями синхронизации нижней границы при открытии существующих документов
 [[nodiscard]] std::size_t generate_unique_drawing_id() noexcept;
+void ensure_min_drawing_id(std::size_t min_id) noexcept;
+
 [[nodiscard]] int generate_unique_bookmark_id() noexcept;
+void ensure_min_bookmark_id(int min_id) noexcept;
 
 // Строковые и конверсионные утилиты
 [[nodiscard]] std::string_view clean_hex(std::string_view hex) noexcept;

@@ -6,14 +6,29 @@
 
 namespace docxlite::detail {
 
+namespace {
+std::atomic<std::size_t> g_drawing_id{100};
+std::atomic<int> g_bookmark_id{1};
+} // namespace
+
 std::size_t generate_unique_drawing_id() noexcept {
-    static std::atomic<std::size_t> s_id{300};
-    return ++s_id;
+    return g_drawing_id.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+void ensure_min_drawing_id(std::size_t min_id) noexcept {
+    std::size_t cur = g_drawing_id.load(std::memory_order_relaxed);
+    while (cur < min_id && !g_drawing_id.compare_exchange_weak(cur, min_id, std::memory_order_relaxed)) {
+    }
 }
 
 int generate_unique_bookmark_id() noexcept {
-    static std::atomic<int> s_bm_id{1};
-    return s_bm_id.fetch_add(1, std::memory_order_relaxed);
+    return g_bookmark_id.fetch_add(1, std::memory_order_relaxed);
+}
+
+void ensure_min_bookmark_id(int min_id) noexcept {
+    int cur = g_bookmark_id.load(std::memory_order_relaxed);
+    while (cur < min_id && !g_bookmark_id.compare_exchange_weak(cur, min_id, std::memory_order_relaxed)) {
+    }
 }
 
 std::string_view clean_hex(std::string_view hex) noexcept {

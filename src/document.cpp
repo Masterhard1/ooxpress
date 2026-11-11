@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -74,7 +77,46 @@ const char* kDefaultStylesXml =
     "  </w:style>\n"
     "</w:styles>";
 
-// Рекурсивно принимает все правки <w:ins>, удаляет <w:del> и вычищает маркеры комментариев и ревизий
+[[nodiscard]] std::size_t extract_max_numeric_id(std::string_view s) noexcept {
+    std::size_t max_val = 0;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        if (std::isdigit(static_cast<unsigned char>(s[i]))) {
+            std::size_t j = i;
+            while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) {
+                ++j;
+            }
+            std::size_t val = 0;
+            auto [ptr, ec] = std::from_chars(s.data() + i, s.data() + j, val);
+            if (ec == std::errc{} && val > max_val) {
+                max_val = val;
+            }
+            i = j;
+        } else {
+            ++i;
+        }
+    }
+    return max_val;
+}
+
+void ensure_part_root_namespaces(pugi::xml_node root) {
+    if (!root) return;
+    auto add_ns = [&](const char* name, const char* val) {
+        if (!root.attribute(name)) root.append_attribute(name) = val;
+    };
+    add_ns("xmlns:w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main");
+    add_ns("xmlns:r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+    add_ns("xmlns:m", "http://schemas.openxmlformats.org/officeDocument/2006/math");
+    add_ns("xmlns:wp", "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing");
+    add_ns("xmlns:a", "http://schemas.openxmlformats.org/drawingml/2006/main");
+    add_ns("xmlns:pic", "http://schemas.openxmlformats.org/drawingml/2006/picture");
+    add_ns("xmlns:wps", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape");
+    add_ns("xmlns:v", "urn:schemas-microsoft-com:vml");
+    add_ns("xmlns:o", "urn:schemas-microsoft-com:office:office");
+    add_ns("xmlns:w10", "urn:schemas-microsoft-com:office:word");
+    add_ns("xmlns:c", "http://schemas.openxmlformats.org/drawingml/2006/chart");
+}
+
 void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     if (!parent) return;
 
@@ -107,7 +149,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
 
         sanitize_revisions_and_comments_in_node(child);
 
-        // Если после удаления <w:commentReference/> остался пустой ран <w:r>, убираем его
         if (name == "w:r") {
             bool has_content = false;
             for (pugi::xml_node rc : child.children()) {
@@ -125,7 +166,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     }
 }
 
-// Выполняет замену подстроки в std::string и возвращает количество произведенных замен
 [[nodiscard]] std::size_t replace_all_in_string(std::string& str,
                                                 std::string_view from,
                                                 std::string_view to) {
@@ -140,8 +180,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     return count;
 }
 
-// Заменяет плейсхолдеры в специфических узлах DrawingML (<a:t>) и VML (<v:textpath string="..."/>),
-// которые могут использоваться в подписях к фигурам и водяных знаках
 [[nodiscard]] std::size_t replace_in_drawing_and_vml(
     pugi::xml_node root,
     const std::vector<std::pair<std::string_view, std::string_view>>& pairs) {
@@ -183,7 +221,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     return count;
 }
 
-// Склеивает разорванные раны во всех абзацах строки <w:tr> и собирает полный текст строки
 [[nodiscard]] std::string coalesce_and_extract_row_text(pugi::xml_node tr) {
     std::string result;
     for (pugi::xml_node tc : tr.children("w:tc")) {
@@ -197,36 +234,53 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     return result;
 }
 
-// Заменяет плейсхолдеры во всех абзацах внутри заданного диапазона строк <w:tr>
 [[nodiscard]] std::size_t replace_in_table_rows(
     std::span<const pugi::xml_node> rows,
     std::string_view open_tag,
     std::string_view close_tag,
     const TemplateRowData& row_data) {
     std::size_t count = 0;
+
+    std::vector<std::string> braced_storage;
+    braced_storage.reserve(row_data.size());
+
+    std::vector<std::pair<std::string_view, std::string_view>> primary_pairs;
+    primary_pairs.reserve(row_data.size());
+
+    std::vector<std::pair<std::string_view, std::string_view>> fallback_prefix_pairs;
+
+    for (const auto& [key, val] : row_data) {
+        if (key.empty()) continue;
+        if (key.starts_with("{{") && key.ends_with("}}")) {
+            primary_pairs.emplace_back(key, val);
+        } else {
+            braced_storage.push_back(std::format("{{{{{}}}}}", key));
+            primary_pairs.emplace_back(braced_storage.back(), val);
+            if (key.front() == '$' || key.front() == '%' || key.front() == '@') {
+                fallback_prefix_pairs.emplace_back(key, val);
+            }
+        }
+    }
+
+    std::vector<std::pair<std::string_view, std::string_view>> tag_cleanup_pairs;
+    if (!open_tag.empty()) tag_cleanup_pairs.emplace_back(open_tag, "");
+    if (!close_tag.empty()) tag_cleanup_pairs.emplace_back(close_tag, "");
+
     for (pugi::xml_node tr : rows) {
         for (const pugi::xpath_node& xp : tr.select_nodes(".//w:p")) {
             Paragraph para(to_handle(xp.node()));
-            if (!open_tag.empty()) {
-                para.replace_text(open_tag, "");
+            if (!tag_cleanup_pairs.empty()) {
+                (void)para.replace_all(tag_cleanup_pairs);
             }
-            if (!close_tag.empty()) {
-                para.replace_text(close_tag, "");
-            }
-            for (const auto& [key, val] : row_data) {
-                if (key.empty()) continue;
-                if (key.starts_with("{{") && key.ends_with("}}")) {
-                    count += para.replace_text(key, val);
-                } else {
-                    const std::string braced = std::format("{{{{{}}}}}", key);
-                    count += para.replace_text(braced, val);
-                    count += para.replace_text(key, val);
+            if (!primary_pairs.empty()) {
+                const std::size_t replaced_primary = para.replace_all(primary_pairs);
+                count += replaced_primary;
+                if (replaced_primary == 0 && !fallback_prefix_pairs.empty()) {
+                    count += para.replace_all(fallback_prefix_pairs);
                 }
             }
         }
 
-        // Гарантируем соблюдение ECMA-376 для каждой ячейки клонированной строки:
-        // отсортированный <w:tcPr> и обязательный финальный <w:p>
         for (pugi::xml_node tc : tr.children("w:tc")) {
             if (pugi::xml_node tcPr = tc.child("w:tcPr")) {
                 sort_tcPr(tcPr);
@@ -242,7 +296,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
     return count;
 }
 
-// Обрабатывает табличный Mail Merge ({{#block}} ... {{/block}}) во всех таблицах внутри root
 [[nodiscard]] std::size_t process_table_mail_merge_in_root(
     pugi::xml_node root,
     std::string_view open_tag,
@@ -263,7 +316,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
                 continue;
             }
 
-            // Ищем закрывающий маркер {{/block}} в этой же строке или в последующих строках таблицы
             pugi::xml_node end_tr;
             if (row_text.find(close_tag, open_pos + open_tag.size()) != std::string::npos) {
                 end_tr = tr;
@@ -290,7 +342,6 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
 
             pugi::xml_node next_after_block = end_tr.next_sibling("w:tr");
 
-            // Клонируем шаблонный диапазон строк для каждого элемента массива данных
             for (const auto& item_map : rows_data) {
                 std::vector<pugi::xml_node> cloned_group;
                 cloned_group.reserve(template_rows.size());
@@ -304,12 +355,10 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
                 total_cloned_rows += cloned_group.size();
             }
 
-            // Удаляем исходные шаблонные строки из таблицы
             for (pugi::xml_node tmpl_tr : template_rows) {
                 tbl.remove_child(tmpl_tr);
             }
 
-            // Согласно ECMA-376 таблица не должна оставаться без единой строки <w:tr>
             if (!tbl.child("w:tr")) {
                 pugi::xml_node fallback_tr = tbl.append_child("w:tr");
                 std::size_t col_count = 1;
@@ -334,18 +383,16 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent) noexcept {
 
 } // namespace
 
-// ============================================================================
-// Внутренняя структура состояния Document::Impl (PIMPL)
-// ============================================================================
 struct Document::Impl {
+    Document* m_self = nullptr;
     pugi::xml_document m_doc;
     pugi::xml_node m_body;
     std::filesystem::path m_source_path;
-    std::vector<std::byte> m_source_memory_archive; // Исходный архив в RAM для Zero-RAM стриминга при open_from_memory
+    std::vector<std::byte> m_source_memory_archive;
     SecurityLimits m_security_limits{};
+    mutable std::mutex m_error_mutex;
     mutable ErrorInfo m_last_error_info;
 
-    // Сохраненные DOM-деревья служебных пакетов OPC для предотвращения потери связей при редактировании
     pugi::xml_document m_rels_doc;
     bool m_has_rels_doc = false;
 
@@ -384,7 +431,7 @@ struct Document::Impl {
         std::string content_type;
         std::string extension;
         std::vector<std::uint8_t> data;
-        bool is_lazy_in_source = false; // Флаг потокового хранения в исходном архиве без загрузки в RAM
+        bool is_lazy_in_source = false;
     };
 
     struct EmbeddedChart {
@@ -392,11 +439,20 @@ struct Document::Impl {
         std::string target_in_word;
         std::string archive_path;
         std::string xml_content;
+        double width_px = 480.0;
+        double height_px = 280.0;
     };
 
     struct EmbeddedHyperlink {
         std::string rel_id;
         std::string url;
+    };
+
+    struct PartRelationship {
+        std::string rel_id;
+        std::string type;
+        std::string target;
+        std::string target_mode;
     };
 
     struct HeaderFooterEntry {
@@ -406,12 +462,15 @@ struct Document::Impl {
         std::string filename;
         std::string archive_path;
         std::shared_ptr<pugi::xml_document> xml_doc;
+        std::shared_ptr<pugi::xml_document> rels_doc;
+        std::vector<PartRelationship> part_rels;
     };
 
     std::vector<EmbeddedMedia> m_media;
     std::vector<EmbeddedChart> m_charts;
     std::vector<EmbeddedHyperlink> m_hyperlinks;
     std::vector<HeaderFooterEntry> m_header_footers;
+    std::unordered_set<std::string> m_removed_archive_files;
     std::unordered_map<std::string, std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
     int m_next_bookmark_id = 1;
@@ -422,26 +481,686 @@ struct Document::Impl {
 
     void reset_state();
     void ensure_namespaces();
+    void ensure_body_initialized();
     void ensure_styles_initialized();
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();
     void ensure_comments_initialized();
+    void purge_unused_resources();
+    HeaderFooterEntry* find_owner_header_footer(pugi::xml_node node) noexcept;
+    void register_relationship_for_node(pugi::xml_node target_node,
+                                        std::string_view rel_id,
+                                        std::string_view type,
+                                        std::string_view target,
+                                        std::string_view target_mode = "");
+    Header get_or_create_header_for_sect(pugi::xml_node sect, HeaderFooterType type);
+    Footer get_or_create_footer_for_sect(pugi::xml_node sect, HeaderFooterType type);
+    bool has_header_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept;
+    bool has_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept;
+    bool remove_header_for_sect(pugi::xml_node sect, HeaderFooterType type);
+    bool remove_footer_for_sect(pugi::xml_node sect, HeaderFooterType type);
     bool load_from_zip_reader(ZipReaderGuard& reader, std::string_view source_label);
     bool write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label) const;
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 };
 
-// ============================================================================
-// Конструкторы, деструктор и генераторы ID класса Document
-// ============================================================================
+Section::Section(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_sect_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
 
-Document::Document() : m_impl(std::make_unique<Impl>()) {}
-Document::~Document() = default;
-Document::Document(Document&&) noexcept = default;
-Document& Document::operator=(Document&&) noexcept = default;
+void Section::set_page_orientation(PageOrientation orientation) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    pugi::xml_node sz = ensure_child(sect, "w:pgSz");
+    long long w = sz.attribute("w:w").as_llong(11906);
+    long long h = sz.attribute("w:h").as_llong(16838);
+    if (orientation == PageOrientation::Landscape) {
+        if (w < h) std::swap(w, h);
+        ensure_attr(sz, "w:orient") = "landscape";
+    } else {
+        if (w > h) std::swap(w, h);
+        ensure_attr(sz, "w:orient") = "portrait";
+    }
+    ensure_attr(sz, "w:w").set_value(w);
+    ensure_attr(sz, "w:h").set_value(h);
+    sort_sect_pr(sect);
+}
 
-std::size_t Document::next_docpr_id() noexcept { return ++m_impl->m_next_docpr_id; }
-int Document::next_bookmark_id() noexcept { return ++m_impl->m_next_bookmark_id; }
+PageOrientation Section::page_orientation() const {
+    pugi::xml_node sz = to_node(m_sect_handle).child("w:pgSz");
+    if (!sz) return PageOrientation::Portrait;
+    return (sz.attribute("w:orient").as_string("portrait") == std::string_view("landscape"))
+        ? PageOrientation::Landscape
+        : PageOrientation::Portrait;
+}
+
+void Section::set_page_size(PageSizePreset preset, PageOrientation orientation) {
+    double w = 595.3, h = 841.9;
+    switch (preset) {
+        case PageSizePreset::A4:        w = 595.3;  h = 841.9;   break;
+        case PageSizePreset::A3:        w = 841.9;  h = 1190.55; break;
+        case PageSizePreset::A5:        w = 419.5;  h = 595.3;   break;
+        case PageSizePreset::Letter:    w = 612.0;  h = 792.0;   break;
+        case PageSizePreset::Legal:     w = 612.0;  h = 1008.0;  break;
+        case PageSizePreset::Executive: w = 522.0;  h = 756.0;   break;
+        case PageSizePreset::Custom:    return;
+    }
+    set_page_size(w, h, orientation);
+}
+
+void Section::set_page_size(double width_pt, double height_pt, PageOrientation orientation) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    pugi::xml_node sz = ensure_child(sect, "w:pgSz");
+    if (orientation == PageOrientation::Landscape) {
+        if (width_pt < height_pt) std::swap(width_pt, height_pt);
+        ensure_attr(sz, "w:orient") = "landscape";
+    } else {
+        if (width_pt > height_pt) std::swap(width_pt, height_pt);
+        ensure_attr(sz, "w:orient") = "portrait";
+    }
+    ensure_attr(sz, "w:w").set_value(pt_to_twip(width_pt));
+    ensure_attr(sz, "w:h").set_value(pt_to_twip(height_pt));
+    sort_sect_pr(sect);
+}
+
+PageSize Section::page_size() const {
+    PageSize res;
+    pugi::xml_node sz = to_node(m_sect_handle).child("w:pgSz");
+    if (!sz) return res;
+    res.width_pt = twip_to_pt(sz.attribute("w:w").as_llong(11906));
+    res.height_pt = twip_to_pt(sz.attribute("w:h").as_llong(16838));
+    res.orientation = (sz.attribute("w:orient").as_string("portrait") == std::string_view("landscape"))
+        ? PageOrientation::Landscape
+        : PageOrientation::Portrait;
+    return res;
+}
+
+void Section::set_page_margins(PageMarginPreset preset) {
+    PageMargins m;
+    switch (preset) {
+        case PageMarginPreset::Normal:
+            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 72.0, .right_pt = 72.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
+            break;
+        case PageMarginPreset::Narrow:
+            m = {.top_pt = 36.0, .bottom_pt = 36.0, .left_pt = 36.0, .right_pt = 36.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
+            break;
+        case PageMarginPreset::Moderate:
+            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 54.0, .right_pt = 54.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
+            break;
+        case PageMarginPreset::Wide:
+            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 144.0, .right_pt = 144.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
+            break;
+        case PageMarginPreset::Custom:
+            return;
+    }
+    set_page_margins(m);
+}
+
+void Section::set_page_margins(const PageMargins& margins) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    pugi::xml_node mar = ensure_child(sect, "w:pgMar");
+    ensure_attr(mar, "w:top").set_value(pt_to_twip(margins.top_pt));
+    ensure_attr(mar, "w:bottom").set_value(pt_to_twip(margins.bottom_pt));
+    ensure_attr(mar, "w:left").set_value(pt_to_twip(margins.left_pt));
+    ensure_attr(mar, "w:right").set_value(pt_to_twip(margins.right_pt));
+    ensure_attr(mar, "w:header").set_value(pt_to_twip(margins.header_pt));
+    ensure_attr(mar, "w:footer").set_value(pt_to_twip(margins.footer_pt));
+    ensure_attr(mar, "w:gutter").set_value(pt_to_twip(margins.gutter_pt));
+    sort_sect_pr(sect);
+}
+
+void Section::set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt) {
+    PageMargins m = page_margins();
+    m.top_pt = top_pt;
+    m.bottom_pt = bottom_pt;
+    m.left_pt = left_pt;
+    m.right_pt = right_pt;
+    set_page_margins(m);
+}
+
+PageMargins Section::page_margins() const {
+    PageMargins res;
+    pugi::xml_node mar = to_node(m_sect_handle).child("w:pgMar");
+    if (!mar) return res;
+    res.top_pt = twip_to_pt(mar.attribute("w:top").as_llong(1440));
+    res.bottom_pt = twip_to_pt(mar.attribute("w:bottom").as_llong(1440));
+    res.left_pt = twip_to_pt(mar.attribute("w:left").as_llong(1440));
+    res.right_pt = twip_to_pt(mar.attribute("w:right").as_llong(1440));
+    res.header_pt = twip_to_pt(mar.attribute("w:header").as_llong(720));
+    res.footer_pt = twip_to_pt(mar.attribute("w:footer").as_llong(720));
+    res.gutter_pt = twip_to_pt(mar.attribute("w:gutter").as_llong(0));
+    return res;
+}
+
+void Section::set_columns(int count, double spacing_pt, bool separator_line) {
+    ColumnsConfig cfg{
+        .count = std::max(1, count),
+        .spacing_pt = spacing_pt,
+        .separator_line = separator_line,
+        .equal_width = true
+    };
+    set_columns(cfg);
+}
+
+void Section::set_columns(const ColumnsConfig& config) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    pugi::xml_node cols = ensure_child(sect, "w:cols");
+    ensure_attr(cols, "w:num").set_value(std::max(1, config.count));
+    ensure_attr(cols, "w:space").set_value(pt_to_twip(config.spacing_pt));
+    if (config.separator_line) ensure_attr(cols, "w:sep") = "1";
+    else cols.remove_attribute("w:sep");
+    if (config.equal_width) ensure_attr(cols, "w:equalWidth") = "1";
+    sort_sect_pr(sect);
+}
+
+ColumnsConfig Section::columns() const {
+    ColumnsConfig res;
+    pugi::xml_node cols = to_node(m_sect_handle).child("w:cols");
+    if (!cols) return res;
+    res.count = cols.attribute("w:num").as_int(1);
+    res.spacing_pt = twip_to_pt(cols.attribute("w:space").as_llong(720));
+    res.separator_line = (cols.attribute("w:sep").as_int(0) == 1);
+    res.equal_width = (cols.attribute("w:equalWidth").as_int(1) == 1);
+    return res;
+}
+
+void Section::set_page_borders(const Border& border, PageBorderOffset offset) {
+    set_page_border(BorderPosition::Top, border, offset);
+    set_page_border(BorderPosition::Bottom, border, offset);
+    set_page_border(BorderPosition::Left, border, offset);
+    set_page_border(BorderPosition::Right, border, offset);
+}
+
+void Section::set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    pugi::xml_node pbdr = ensure_child(sect, "w:pgBorders");
+    ensure_attr(pbdr, "w:offsetFrom") = (offset == PageBorderOffset::Page) ? "page" : "text";
+    const char* tag = "w:top";
+    switch (pos) {
+        case BorderPosition::Top:     tag = "w:top"; break;
+        case BorderPosition::Left:    tag = "w:left"; break;
+        case BorderPosition::Bottom:  tag = "w:bottom"; break;
+        case BorderPosition::Right:   tag = "w:right"; break;
+        case BorderPosition::Between: return;
+    }
+    pugi::xml_node b = ensure_child(pbdr, tag);
+    write_border_node(b, border, /*include_space=*/true);
+    sort_pg_borders(pbdr);
+    sort_sect_pr(sect);
+}
+
+void Section::clear_page_borders() {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (sect) {
+        sect.remove_child("w:pgBorders");
+        sort_sect_pr(sect);
+    }
+}
+
+Header Section::header(HeaderFooterType type) {
+    Document* doc = document();
+    if (!doc) return Header{};
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return Header{};
+    return doc->m_impl->get_or_create_header_for_sect(sect, type);
+}
+
+Footer Section::footer(HeaderFooterType type) {
+    Document* doc = document();
+    if (!doc) return Footer{};
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return Footer{};
+    return doc->m_impl->get_or_create_footer_for_sect(sect, type);
+}
+
+bool Section::has_header(HeaderFooterType type) const noexcept {
+    Document* doc = document();
+    if (!doc) return false;
+    return doc->m_impl->has_header_for_sect(to_node(m_sect_handle), type);
+}
+
+bool Section::has_footer(HeaderFooterType type) const noexcept {
+    Document* doc = document();
+    if (!doc) return false;
+    return doc->m_impl->has_footer_for_sect(to_node(m_sect_handle), type);
+}
+
+bool Section::remove_header(HeaderFooterType type) {
+    Document* doc = document();
+    if (!doc) return false;
+    return doc->m_impl->remove_header_for_sect(to_node(m_sect_handle), type);
+}
+
+bool Section::remove_footer(HeaderFooterType type) {
+    Document* doc = document();
+    if (!doc) return false;
+    return doc->m_impl->remove_footer_for_sect(to_node(m_sect_handle), type);
+}
+
+void Section::set_different_first_page(bool different) {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    if (!sect) return;
+    if (different) ensure_child(sect, "w:titlePg");
+    else sect.remove_child("w:titlePg");
+    sort_sect_pr(sect);
+}
+
+bool Section::different_first_page() const noexcept {
+    pugi::xml_node sect = to_node(m_sect_handle);
+    return sect && static_cast<bool>(sect.child("w:titlePg"));
+}
+
+void Document::Impl::purge_unused_resources() {
+    if (!m_body) return;
+
+    std::unordered_set<std::string> referenced_hf_rids;
+    for (const pugi::xpath_node& xp : m_doc.select_nodes(".//w:headerReference[@r:id] | .//w:footerReference[@r:id]")) {
+        referenced_hf_rids.insert(xp.node().attribute("r:id").as_string());
+    }
+
+    for (auto it = m_header_footers.begin(); it != m_header_footers.end();) {
+        if (!referenced_hf_rids.contains(it->rel_id)) {
+            m_removed_archive_files.insert(it->archive_path);
+            m_removed_archive_files.insert(std::format("word/_rels/{}.rels", it->filename));
+            if (m_has_rels_doc) {
+                pugi::xml_node rels = m_rels_doc.child("Relationships");
+                for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
+                    if (r.attribute("Id").as_string() == it->rel_id) {
+                        rels.remove_child(r);
+                        break;
+                    }
+                }
+            }
+            if (m_has_content_types_doc) {
+                const std::string part_name = std::format("/{}", it->archive_path);
+                pugi::xml_node types = m_content_types_doc.child("Types");
+                for (pugi::xml_node o = types.child("Override"); o; o = o.next_sibling("Override")) {
+                    if (part_name == o.attribute("PartName").as_string()) {
+                        types.remove_child(o);
+                        break;
+                    }
+                }
+            }
+            it = m_header_footers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    std::unordered_set<std::string> active_embed_rids;
+    std::unordered_set<std::string> active_chart_rids;
+    std::unordered_set<std::string> active_hyperlink_rids;
+
+    auto collect_active_rids = [&](const pugi::xml_node& root) {
+        if (!root) return;
+        for (const pugi::xpath_node& xp : root.select_nodes(".//a:blip[@r:embed] | .//v:imagedata[@r:id]")) {
+            pugi::xml_attribute attr = xp.node().attribute("r:embed");
+            if (!attr) attr = xp.node().attribute("r:id");
+            if (attr) active_embed_rids.insert(attr.as_string());
+        }
+        for (const pugi::xpath_node& xp : root.select_nodes(".//c:chart[@r:id]")) {
+            active_chart_rids.insert(xp.node().attribute("r:id").as_string());
+        }
+        for (const pugi::xpath_node& xp : root.select_nodes(".//w:hyperlink[@r:id]")) {
+            active_hyperlink_rids.insert(xp.node().attribute("r:id").as_string());
+        }
+    };
+
+    collect_active_rids(m_doc);
+    for (const auto& hf : m_header_footers) {
+        if (hf.xml_doc) {
+            collect_active_rids(*hf.xml_doc);
+        }
+    }
+
+    for (auto it = m_media.begin(); it != m_media.end();) {
+        if (!active_embed_rids.contains(it->rel_id)) {
+            m_removed_archive_files.insert(it->archive_path);
+            if (m_has_rels_doc) {
+                pugi::xml_node rels = m_rels_doc.child("Relationships");
+                for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
+                    if (r.attribute("Id").as_string() == it->rel_id) {
+                        rels.remove_child(r);
+                        break;
+                    }
+                }
+            }
+            it = m_media.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = m_charts.begin(); it != m_charts.end();) {
+        if (!active_chart_rids.contains(it->rel_id)) {
+            m_removed_archive_files.insert(it->archive_path);
+            if (m_has_rels_doc) {
+                pugi::xml_node rels = m_rels_doc.child("Relationships");
+                for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
+                    if (r.attribute("Id").as_string() == it->rel_id) {
+                        rels.remove_child(r);
+                        break;
+                    }
+                }
+            }
+            if (m_has_content_types_doc) {
+                const std::string part_name = std::format("/{}", it->archive_path);
+                pugi::xml_node types = m_content_types_doc.child("Types");
+                for (pugi::xml_node o = types.child("Override"); o; o = o.next_sibling("Override")) {
+                    if (part_name == o.attribute("PartName").as_string()) {
+                        types.remove_child(o);
+                        break;
+                    }
+                }
+            }
+            it = m_charts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = m_hyperlinks.begin(); it != m_hyperlinks.end();) {
+        if (!active_hyperlink_rids.contains(it->rel_id)) {
+            if (m_has_rels_doc) {
+                pugi::xml_node rels = m_rels_doc.child("Relationships");
+                for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
+                    if (r.attribute("Id").as_string() == it->rel_id) {
+                        rels.remove_child(r);
+                        break;
+                    }
+                }
+            }
+            it = m_hyperlinks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (m_has_footnotes_doc) {
+        std::unordered_set<int> active_fn_ids;
+        for (const pugi::xpath_node& xp : m_doc.select_nodes(".//w:footnoteReference[@w:id]")) {
+            active_fn_ids.insert(xp.node().attribute("w:id").as_int());
+        }
+        pugi::xml_node fn_root = m_footnotes_doc.child("w:footnotes");
+        for (pugi::xml_node fn = fn_root.child("w:footnote"); fn;) {
+            pugi::xml_node next = fn.next_sibling("w:footnote");
+            const int id = fn.attribute("w:id").as_int(0);
+            if (id > 0 && !active_fn_ids.contains(id)) {
+                fn_root.remove_child(fn);
+            }
+            fn = next;
+        }
+    }
+
+    if (m_has_endnotes_doc) {
+        std::unordered_set<int> active_en_ids;
+        for (const pugi::xpath_node& xp : m_doc.select_nodes(".//w:endnoteReference[@w:id]")) {
+            active_en_ids.insert(xp.node().attribute("w:id").as_int());
+        }
+        pugi::xml_node en_root = m_endnotes_doc.child("w:endnotes");
+        for (pugi::xml_node en = en_root.child("w:endnote"); en;) {
+            pugi::xml_node next = en.next_sibling("w:endnote");
+            const int id = en.attribute("w:id").as_int(0);
+            if (id > 0 && !active_en_ids.contains(id)) {
+                en_root.remove_child(en);
+            }
+            en = next;
+        }
+    }
+
+    if (m_has_comments_doc) {
+        std::unordered_set<int> active_cm_ids;
+        for (const pugi::xpath_node& xp : m_doc.select_nodes(".//w:commentReference[@w:id]")) {
+            active_cm_ids.insert(xp.node().attribute("w:id").as_int());
+        }
+        pugi::xml_node cm_root = m_comments_doc.child("w:comments");
+        for (pugi::xml_node cm = cm_root.child("w:comment"); cm;) {
+            pugi::xml_node next = cm.next_sibling("w:comment");
+            const int id = cm.attribute("w:id").as_int(0);
+            if (!active_cm_ids.contains(id)) {
+                cm_root.remove_child(cm);
+            }
+            cm = next;
+        }
+    }
+}
+
+Document::Impl::HeaderFooterEntry* Document::Impl::find_owner_header_footer(pugi::xml_node node) noexcept {
+    if (!node) return nullptr;
+    pugi::xml_node root = node.root().first_child();
+    if (!root) return nullptr;
+    std::string_view rname = root.name();
+    if (rname != "w:hdr" && rname != "w:ftr") return nullptr;
+    for (auto& entry : m_header_footers) {
+        if (entry.xml_doc && entry.xml_doc->first_child() == root) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+void Document::Impl::register_relationship_for_node(pugi::xml_node target_node,
+                                                    std::string_view rel_id,
+                                                    std::string_view type,
+                                                    std::string_view target,
+                                                    std::string_view target_mode) {
+    if (auto* hf = find_owner_header_footer(target_node)) {
+        hf->part_rels.push_back(PartRelationship{
+            .rel_id = std::string(rel_id),
+            .type = std::string(type),
+            .target = std::string(target),
+            .target_mode = std::string(target_mode)
+        });
+    } else {
+        m_known_rels[std::string(rel_id)] = std::string(target);
+    }
+}
+
+Header Document::Impl::get_or_create_header_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+
+    for (pugi::xml_node ref : sect.children("w:headerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            std::string_view r_id = ref.attribute("r:id").as_string();
+            for (auto& entry : m_header_footers) {
+                if (entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                    pugi::xml_node hdr = entry.xml_doc->child("w:hdr");
+                    ensure_part_root_namespaces(hdr);
+                    return Header(to_handle(hdr), m_self->self_anchor());
+                }
+            }
+        }
+    }
+
+    const std::size_t uid = m_self->next_docpr_id();
+    HeaderFooterEntry entry;
+    entry.is_header = true;
+    entry.type = type;
+    entry.rel_id = std::format("rIdHdr{}", uid);
+    entry.filename = std::format("header{}.xml", uid);
+    entry.archive_path = std::format("word/{}", entry.filename);
+    entry.xml_doc = std::make_shared<pugi::xml_document>();
+
+    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node hdr = entry.xml_doc->append_child("w:hdr");
+    ensure_part_root_namespaces(hdr);
+
+    m_removed_archive_files.erase(entry.archive_path);
+    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+
+    pugi::xml_node ref = sect.append_child("w:headerReference");
+    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+    ensure_attr(ref, "w:type") = type_str;
+    sort_sect_pr(sect);
+
+    m_header_footers.push_back(std::move(entry));
+    return Header(to_handle(hdr), m_self->self_anchor());
+}
+
+Footer Document::Impl::get_or_create_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+
+    for (pugi::xml_node ref : sect.children("w:footerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            std::string_view r_id = ref.attribute("r:id").as_string();
+            for (auto& entry : m_header_footers) {
+                if (!entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                    pugi::xml_node ftr = entry.xml_doc->child("w:ftr");
+                    ensure_part_root_namespaces(ftr);
+                    return Footer(to_handle(ftr), m_self->self_anchor());
+                }
+            }
+        }
+    }
+
+    const std::size_t uid = m_self->next_docpr_id();
+    HeaderFooterEntry entry;
+    entry.is_header = false;
+    entry.type = type;
+    entry.rel_id = std::format("rIdFtr{}", uid);
+    entry.filename = std::format("footer{}.xml", uid);
+    entry.archive_path = std::format("word/{}", entry.filename);
+    entry.xml_doc = std::make_shared<pugi::xml_document>();
+
+    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node ftr = entry.xml_doc->append_child("w:ftr");
+    ensure_part_root_namespaces(ftr);
+
+    m_removed_archive_files.erase(entry.archive_path);
+    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+
+    pugi::xml_node ref = sect.append_child("w:footerReference");
+    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+    ensure_attr(ref, "w:type") = type_str;
+    sort_sect_pr(sect);
+
+    m_header_footers.push_back(std::move(entry));
+    return Footer(to_handle(ftr), m_self->self_anchor());
+}
+
+bool Document::Impl::has_header_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    for (pugi::xml_node ref : sect.children("w:headerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) return true;
+    }
+    return false;
+}
+
+bool Document::Impl::has_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    for (pugi::xml_node ref : sect.children("w:footerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) return true;
+    }
+    return false;
+}
+
+bool Document::Impl::remove_header_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    bool removed = false;
+    for (pugi::xml_node ref = sect.child("w:headerReference"); ref;) {
+        pugi::xml_node next = ref.next_sibling("w:headerReference");
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            sect.remove_child(ref);
+            removed = true;
+        }
+        ref = next;
+    }
+    if (removed) {
+        purge_unused_resources();
+    }
+    return removed;
+}
+
+bool Document::Impl::remove_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    bool removed = false;
+    for (pugi::xml_node ref = sect.child("w:footerReference"); ref;) {
+        pugi::xml_node next = ref.next_sibling("w:footerReference");
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            sect.remove_child(ref);
+            removed = true;
+        }
+        ref = next;
+    }
+    if (removed) {
+        purge_unused_resources();
+    }
+    return removed;
+}
+
+Document::Document() : m_impl(std::make_unique<Impl>()) {
+    m_impl->m_self = this;
+    create_empty();
+}
+
+Document::~Document() {
+    if (m_impl) {
+        m_impl->m_self = nullptr;
+    }
+}
+
+Document::Document(Document&& other) noexcept : m_impl(std::move(other.m_impl)) {
+    if (m_impl) {
+        m_impl->m_self = this;
+    }
+}
+
+Document& Document::operator=(Document&& other) noexcept {
+    if (this != &other) {
+        if (m_impl) {
+            m_impl->m_self = nullptr;
+        }
+        m_impl = std::move(other.m_impl);
+        if (m_impl) {
+            m_impl->m_self = this;
+        }
+    }
+    return *this;
+}
+
+detail::DocumentAnchorPtr Document::self_anchor() const noexcept {
+    return &m_impl->m_self;
+}
+
+std::size_t Document::next_docpr_id() noexcept {
+    const std::size_t id = ++m_impl->m_next_docpr_id;
+    ensure_min_drawing_id(id + 1);
+    return id;
+}
+
+int Document::next_bookmark_id() noexcept {
+    const int id = ++m_impl->m_next_bookmark_id;
+    ensure_min_bookmark_id(id + 1);
+    return id;
+}
+
 int Document::next_footnote_id() noexcept { return m_impl->m_next_footnote_id++; }
 int Document::next_endnote_id() noexcept { return m_impl->m_next_endnote_id++; }
 int Document::next_comment_id() noexcept { return m_impl->m_next_comment_id++; }
@@ -459,14 +1178,17 @@ void Document::report_error(ErrorCode code, std::string_view msg) const {
 }
 
 std::string Document::last_error() const noexcept {
+    std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info.message;
 }
 
 ErrorCode Document::last_error_code() const noexcept {
+    std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info.code;
 }
 
-const ErrorInfo& Document::last_error_info() const noexcept {
+ErrorInfo Document::last_error_info() const noexcept {
+    std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info;
 }
 
@@ -486,29 +1208,27 @@ const DocumentProperties& Document::properties() const noexcept {
     return m_impl->m_properties;
 }
 
-// ============================================================================
-// Внутренние методы Document::Impl
-// ============================================================================
-
 void Document::Impl::ensure_namespaces() {
     pugi::xml_node root = m_doc.child("w:document");
-    if (!root) return;
-    auto add_ns = [&](const char* name, const char* val) {
-        if (!root.attribute(name)) root.append_attribute(name) = val;
-    };
-    add_ns("xmlns:w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main");
-    add_ns("xmlns:r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
-    add_ns("xmlns:m", "http://schemas.openxmlformats.org/officeDocument/2006/math");
-    add_ns("xmlns:wp", "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing");
-    add_ns("xmlns:a", "http://schemas.openxmlformats.org/drawingml/2006/main");
-    add_ns("xmlns:pic", "http://schemas.openxmlformats.org/drawingml/2006/picture");
-    add_ns("xmlns:wps", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape");
-    add_ns("xmlns:v", "urn:schemas-microsoft-com:vml");
-    add_ns("xmlns:o", "urn:schemas-microsoft-com:office:office");
-    add_ns("xmlns:c", "http://schemas.openxmlformats.org/drawingml/2006/chart");
+    ensure_part_root_namespaces(root);
+}
+
+void Document::Impl::ensure_body_initialized() {
+    if (!m_body) {
+        pugi::xml_node root = m_doc.child("w:document");
+        if (!root) {
+            root = m_doc.append_child("w:document");
+        }
+        m_body = root.child("w:body");
+        if (!m_body) {
+            m_body = root.append_child("w:body");
+        }
+        ensure_namespaces();
+    }
 }
 
 void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string_view target, int sys_code) const {
+    std::lock_guard<std::mutex> lock(m_error_mutex);
     m_last_error_info.code = code;
     m_last_error_info.message = msg;
     m_last_error_info.target_path = target;
@@ -522,6 +1242,7 @@ void Document::Impl::reset_state() {
     m_media.clear();
     m_charts.clear();
     m_hyperlinks.clear();
+    m_removed_archive_files.clear();
     m_known_rels.clear();
     m_rels_doc.reset();
     m_has_rels_doc = false;
@@ -656,6 +1377,11 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
         if (bm_id >= m_next_bookmark_id) m_next_bookmark_id = bm_id + 1;
     }
 
+    for (const pugi::xpath_node& xp : m_body.select_nodes(".//wp:docPr[@id]")) {
+        const std::size_t did = xp.node().attribute("id").as_ullong(0);
+        if (did >= m_next_docpr_id) m_next_docpr_id = did + 1;
+    }
+
     if (m_has_footnotes_doc) {
         for (pugi::xml_node fn : m_footnotes_doc.child("w:footnotes").children("w:footnote")) {
             const int id = fn.attribute("w:id").as_int(0);
@@ -693,7 +1419,10 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             }
 
             m_known_rels[id] = target;
-            ++m_next_docpr_id;
+            const std::size_t id_num = extract_max_numeric_id(id);
+            if (id_num >= m_next_docpr_id) m_next_docpr_id = id_num + 1;
+            const std::size_t tgt_num = extract_max_numeric_id(target);
+            if (tgt_num >= m_next_docpr_id) m_next_docpr_id = tgt_num + 1;
 
             if (mode == "External" && type.ends_with("/hyperlink")) {
                 m_hyperlinks.push_back({id, target});
@@ -714,8 +1443,8 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 hf.filename = target;
                 hf.archive_path = target.starts_with("word/") ? target : std::format("word/{}", target);
 
-                pugi::xml_node sect = m_body.child("w:sectPr");
-                if (sect) {
+                for (const pugi::xpath_node& xp_sect : m_body.select_nodes(".//w:sectPr")) {
+                    pugi::xml_node sect = xp_sect.node();
                     const char* ref_tag = hf.is_header ? "w:headerReference" : "w:footerReference";
                     for (pugi::xml_node ref : sect.children(ref_tag)) {
                         if (ref.attribute("r:id").as_string() == id) {
@@ -736,6 +1465,13 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                         return false;
                     }
                 } else {
+                    const std::string hf_rels_path = std::format("word/_rels/{}.rels", std::filesystem::path(hf.filename).filename().string());
+                    hf.rels_doc = std::make_shared<pugi::xml_document>();
+                    bool has_hf_rels = false;
+                    (void)try_load_optional_xml(hf_rels_path.c_str(), *hf.rels_doc, has_hf_rels);
+                    if (!has_hf_rels) {
+                        hf.rels_doc.reset();
+                    }
                     m_header_footers.push_back(std::move(hf));
                 }
             } else if (type.ends_with("/chart")) {
@@ -754,11 +1490,30 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                         return false;
                     }
                     ch.xml_content.assign(static_cast<const char*>(ch_buf.get()), ch_sz);
+                    for (const auto& xp_chart : m_body.select_nodes(".//c:chart")) {
+                        pugi::xml_node c_node = xp_chart.node();
+                        if (c_node.attribute("r:id").as_string() == id) {
+                            pugi::xml_node parent_run = c_node.parent();
+                            while (parent_run && std::strcmp(parent_run.name(), "w:r") != 0) {
+                                parent_run = parent_run.parent();
+                            }
+                            if (parent_run) {
+                                TextRun tr(to_handle(parent_run));
+                                ChartInfo ci = tr.chart_info();
+                                if (ci.width_px > 0.0) ch.width_px = ci.width_px;
+                                if (ci.height_px > 0.0) ch.height_px = ci.height_px;
+                            }
+                            break;
+                        }
+                    }
                     m_charts.push_back(std::move(ch));
                 }
             }
         }
     }
+
+    ensure_min_drawing_id(m_next_docpr_id);
+    ensure_min_bookmark_id(m_next_bookmark_id);
 
     set_error(ErrorCode::Success, "");
     return true;
@@ -838,6 +1593,55 @@ void Document::create_empty() {
     m_impl->set_error(ErrorCode::Success, "");
 }
 
+std::vector<Section> Document::sections() {
+    std::vector<Section> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
+        if (pugi::xml_node sect = p.child("w:pPr").child("w:sectPr")) {
+            res.emplace_back(to_handle(sect), self_anchor());
+        }
+    }
+    if (pugi::xml_node body_sect = m_impl->m_body.child("w:sectPr")) {
+        res.emplace_back(to_handle(body_sect), self_anchor());
+    }
+    return res;
+}
+
+std::vector<Section> Document::sections() const {
+    std::vector<Section> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
+        if (pugi::xml_node sect = p.child("w:pPr").child("w:sectPr")) {
+            res.emplace_back(to_handle(sect), static_cast<detail::DocumentAnchorPtr>(nullptr));
+        }
+    }
+    if (pugi::xml_node body_sect = m_impl->m_body.child("w:sectPr")) {
+        res.emplace_back(to_handle(body_sect), static_cast<detail::DocumentAnchorPtr>(nullptr));
+    }
+    return res;
+}
+
+std::size_t Document::section_count() const noexcept {
+    return sections().size();
+}
+
+Section Document::section(std::size_t index) {
+    auto all = sections();
+    return (index < all.size()) ? all[index] : Section{};
+}
+
+Section Document::last_section() {
+    m_impl->ensure_body_initialized();
+    pugi::xml_node body_sect = ensure_child(m_impl->m_body, "w:sectPr");
+    return Section(to_handle(body_sect), self_anchor());
+}
+
+Section Document::last_section() const {
+    if (!m_impl || !m_impl->m_body) return Section{};
+    pugi::xml_node body_sect = m_impl->m_body.child("w:sectPr");
+    return Section(to_handle(body_sect), static_cast<detail::DocumentAnchorPtr>(nullptr));
+}
+
 void Document::clear() {
     if (!m_impl->m_body) return;
     pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
@@ -846,6 +1650,7 @@ void Document::clear() {
         if (c != sect) m_impl->m_body.remove_child(c);
         c = next;
     }
+    m_impl->purge_unused_resources();
 }
 
 void Document::add_page_break() {
@@ -864,7 +1669,7 @@ void Document::add_empty_page() {
 }
 
 void Document::add_section_break(SectionBreakType type) {
-    if (!m_impl->m_body) return;
+    m_impl->ensure_body_initialized();
     pugi::xml_node body_sect = ensure_child(m_impl->m_body, "w:sectPr");
 
     Paragraph p = add_paragraph();
@@ -885,6 +1690,202 @@ void Document::add_section_break(PageOrientation new_orientation, SectionBreakTy
 void Document::add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type) {
     add_section_break(type);
     set_page_size(new_preset, new_orientation);
+}
+
+void Document::set_page_borders(const Border& border, PageBorderOffset offset) {
+    last_section().set_page_borders(border, offset);
+}
+
+void Document::set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset) {
+    last_section().set_page_border(pos, border, offset);
+}
+
+void Document::clear_page_borders() {
+    last_section().clear_page_borders();
+}
+
+void Document::set_page_orientation(PageOrientation orientation) {
+    last_section().set_page_orientation(orientation);
+}
+
+PageOrientation Document::page_orientation() const {
+    return last_section().page_orientation();
+}
+
+void Document::set_page_size(PageSizePreset preset, PageOrientation orientation) {
+    last_section().set_page_size(preset, orientation);
+}
+
+void Document::set_page_size(double width_pt, double height_pt, PageOrientation orientation) {
+    last_section().set_page_size(width_pt, height_pt, orientation);
+}
+
+PageSize Document::page_size() const {
+    return last_section().page_size();
+}
+
+void Document::set_page_margins(PageMarginPreset preset) {
+    last_section().set_page_margins(preset);
+}
+
+void Document::set_page_margins(const PageMargins& margins) {
+    last_section().set_page_margins(margins);
+}
+
+void Document::set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt) {
+    last_section().set_page_margins(top_pt, bottom_pt, left_pt, right_pt);
+}
+
+PageMargins Document::page_margins() const {
+    return last_section().page_margins();
+}
+
+void Document::set_columns(int count, double spacing_pt, bool separator_line) {
+    last_section().set_columns(count, spacing_pt, separator_line);
+}
+
+void Document::set_columns(const ColumnsConfig& config) {
+    last_section().set_columns(config);
+}
+
+ColumnsConfig Document::columns() const {
+    return last_section().columns();
+}
+
+Header Document::header(HeaderFooterType type) {
+    return last_section().header(type);
+}
+
+Footer Document::footer(HeaderFooterType type) {
+    return last_section().footer(type);
+}
+
+bool Document::has_header(HeaderFooterType type) const noexcept {
+    return last_section().has_header(type);
+}
+
+bool Document::has_footer(HeaderFooterType type) const noexcept {
+    return last_section().has_footer(type);
+}
+
+bool Document::remove_header(HeaderFooterType type) {
+    return last_section().remove_header(type);
+}
+
+bool Document::remove_footer(HeaderFooterType type) {
+    return last_section().remove_footer(type);
+}
+
+void Document::set_different_first_page(bool different) {
+    last_section().set_different_first_page(different);
+}
+
+bool Document::different_first_page() const noexcept {
+    return last_section().different_first_page();
+}
+
+void Document::set_different_odd_even_pages(bool different) {
+    m_impl->m_different_odd_even = different;
+    if (m_impl->m_body) {
+        for (const pugi::xpath_node& xp : m_impl->m_body.select_nodes(".//w:sectPr")) {
+            xp.node().remove_child("w:evenAndOddHeaders");
+        }
+    }
+}
+
+bool Document::different_odd_even_pages() const noexcept {
+    return m_impl->m_different_odd_even;
+}
+
+std::vector<Paragraph> Document::paragraphs() {
+    std::vector<Paragraph> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
+        res.emplace_back(to_handle(p), self_anchor());
+    }
+    return res;
+}
+
+std::vector<Paragraph> Document::paragraphs() const {
+    std::vector<Paragraph> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
+        res.emplace_back(to_handle(p), static_cast<detail::DocumentAnchorPtr>(nullptr));
+    }
+    return res;
+}
+
+Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style) {
+    m_impl->ensure_body_initialized();
+    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
+    pugi::xml_node p = sect
+        ? m_impl->m_body.insert_child_before("w:p", sect)
+        : m_impl->m_body.append_child("w:p");
+    Paragraph para(to_handle(p), self_anchor());
+    if (!text.empty()) para.add_run(text, style);
+    return para;
+}
+
+Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string_view text, const TextStyle& style) {
+    if (!m_impl->m_body || !target) return add_paragraph(text, style);
+    pugi::xml_node p = m_impl->m_body.insert_child_before("w:p", to_node(target.raw_handle()));
+    Paragraph para(to_handle(p), self_anchor());
+    if (!text.empty()) para.add_run(text, style);
+    return para;
+}
+
+Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_view text, const TextStyle& style) {
+    if (!m_impl->m_body || !target) return add_paragraph(text, style);
+    pugi::xml_node p = m_impl->m_body.insert_child_after("w:p", to_node(target.raw_handle()));
+    Paragraph para(to_handle(p), self_anchor());
+    if (!text.empty()) para.add_run(text, style);
+    return para;
+}
+
+bool Document::remove_paragraph(const Paragraph& target) {
+    if (!m_impl->m_body || !target) return false;
+    const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
+    if (ok) {
+        m_impl->purge_unused_resources();
+    }
+    return ok;
+}
+
+std::vector<Table> Document::tables() {
+    std::vector<Table> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node tbl : m_impl->m_body.children("w:tbl")) {
+        res.emplace_back(to_handle(tbl), self_anchor());
+    }
+    return res;
+}
+
+std::vector<Table> Document::tables() const {
+    std::vector<Table> res;
+    if (!m_impl->m_body) return res;
+    for (pugi::xml_node tbl : m_impl->m_body.children("w:tbl")) {
+        res.emplace_back(to_handle(tbl), static_cast<detail::DocumentAnchorPtr>(nullptr));
+    }
+    return res;
+}
+
+Table Document::add_table(size_t rows, size_t cols) {
+    m_impl->ensure_body_initialized();
+    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
+    pugi::xml_node t = sect
+        ? m_impl->m_body.insert_child_before("w:tbl", sect)
+        : m_impl->m_body.append_child("w:tbl");
+    init_table_structure(t, rows, cols);
+    return Table(to_handle(t), self_anchor());
+}
+
+bool Document::remove_table(const Table& target) {
+    if (!m_impl->m_body || !target) return false;
+    const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
+    if (ok) {
+        m_impl->purge_unused_resources();
+    }
+    return ok;
 }
 
 void Document::add_cover_page(const CoverPageData& data) {
@@ -959,7 +1960,7 @@ void Document::add_cover_page(const CoverPageData& data) {
 }
 
 void Document::add_table_of_contents(std::string_view title, int max_level, const TextStyle& title_style) {
-    if (!m_impl->m_body) return;
+    m_impl->ensure_body_initialized();
     const int clamped_level = std::clamp(max_level, 1, 9);
 
     pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
@@ -976,7 +1977,7 @@ void Document::add_table_of_contents(std::string_view title, int max_level, cons
 
     if (!title.empty()) {
         pugi::xml_node title_p = sdtContent.append_child("w:p");
-        Paragraph title_para(to_handle(title_p));
+        Paragraph title_para(to_handle(title_p), self_anchor());
         title_para.set_spacing(12.0, 6.0);
         title_para.set_keep_with_next(true);
         title_para.add_run(title, title_style);
@@ -1030,7 +2031,7 @@ void Document::set_default_font(std::string_view font_family, double font_size_p
         ensure_attr(rFonts, "w:cs").set_value(font_family.data(), font_family.size());
     }
     if (font_size_pt > 0.0) {
-        const long long half_pts = static_cast<long long>(std::round(font_size_pt * 2.0));
+        const long long half_pts = safe_scale_round(font_size_pt, 2.0, 1LL, 3276LL);
         ensure_attr(ensure_child(rPr, "w:sz"), "w:val").set_value(half_pts);
         ensure_attr(ensure_child(rPr, "w:szCs"), "w:val").set_value(half_pts);
     }
@@ -1095,7 +2096,7 @@ void Document::add_style(const StyleDefinition& style_def) {
         pugi::xml_node sp = ensure_child(pPr, "w:spacing");
         ensure_attr(sp, "w:before").set_value(pt_to_twip(style_def.space_before_pt));
         ensure_attr(sp, "w:after").set_value(pt_to_twip(style_def.space_after_pt));
-        ensure_attr(sp, "w:line").set_value(static_cast<long long>(std::round(style_def.line_spacing_multiplier * 240.0)));
+        ensure_attr(sp, "w:line").set_value(safe_scale_round(style_def.line_spacing_multiplier, 240.0, 24LL, 31680LL));
         ensure_attr(sp, "w:lineRule") = "auto";
         sort_pPr(pPr);
     }
@@ -1206,7 +2207,7 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
     sort_rPr(mark_rPr);
     r_mark.append_child("w:footnoteRef");
 
-    Paragraph fn_para(to_handle(p), this);
+    Paragraph fn_para(to_handle(p), self_anchor());
     fn_para.add_run(std::format(" {}", text), style);
     return id;
 }
@@ -1231,7 +2232,7 @@ int Document::add_endnote(Paragraph target_paragraph, std::string_view text, con
     sort_rPr(mark_rPr);
     r_mark.append_child("w:endnoteRef");
 
-    Paragraph en_para(to_handle(p), this);
+    Paragraph en_para(to_handle(p), self_anchor());
     en_para.add_run(std::format(" {}", text), style);
     return id;
 }
@@ -1296,7 +2297,7 @@ int Document::add_comment(Paragraph target_paragraph,
     ensure_attr(cm, "w:initials").set_value(initials.data(), initials.size());
     ensure_attr(cm, "w:date").set_value(date_iso8601.data(), date_iso8601.size());
 
-    Paragraph cm_para(to_handle(cm.append_child("w:p")), this);
+    Paragraph cm_para(to_handle(cm.append_child("w:p")), self_anchor());
     cm_para.add_run(text);
     return id;
 }
@@ -1330,6 +2331,7 @@ void Document::accept_all_revisions_and_strip_comments() {
     }
     m_impl->m_comments_doc.reset();
     m_impl->m_has_comments_doc = false;
+    m_impl->m_removed_archive_files.insert("word/comments.xml");
 
     if (m_impl->m_has_rels_doc) {
         pugi::xml_node rels = m_impl->m_rels_doc.child("Relationships");
@@ -1355,6 +2357,7 @@ void Document::accept_all_revisions_and_strip_comments() {
 }
 
 void Document::set_page_color(std::string_view hex_color) {
+    m_impl->ensure_body_initialized();
     pugi::xml_node root = m_impl->m_doc.child("w:document");
     if (!root) return;
     pugi::xml_node bg = root.child("w:background");
@@ -1364,6 +2367,7 @@ void Document::set_page_color(std::string_view hex_color) {
 }
 
 std::string Document::page_color() const {
+    if (!m_impl || !m_impl->m_body) return "";
     pugi::xml_node bg = m_impl->m_doc.child("w:document").child("w:background");
     return bg ? bg.attribute("w:color").as_string() : "";
 }
@@ -1373,216 +2377,27 @@ void Document::clear_page_color() {
     if (root) root.remove_child("w:background");
 }
 
-void Document::set_page_borders(const Border& border, PageBorderOffset offset) {
-    set_page_border(BorderPosition::Top, border, offset);
-    set_page_border(BorderPosition::Bottom, border, offset);
-    set_page_border(BorderPosition::Left, border, offset);
-    set_page_border(BorderPosition::Right, border, offset);
-}
-
-void Document::set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node pbdr = ensure_child(sect, "w:pgBorders");
-    ensure_attr(pbdr, "w:offsetFrom") = (offset == PageBorderOffset::Page) ? "page" : "text";
-    const char* tag = "w:top";
-    switch (pos) {
-        case BorderPosition::Top:     tag = "w:top"; break;
-        case BorderPosition::Left:    tag = "w:left"; break;
-        case BorderPosition::Bottom:  tag = "w:bottom"; break;
-        case BorderPosition::Right:   tag = "w:right"; break;
-        case BorderPosition::Between: return;
-    }
-    pugi::xml_node b = ensure_child(pbdr, tag);
-    write_border_node(b, border, /*include_space=*/true);
-    sort_pg_borders(pbdr);
-    sort_sect_pr(sect);
-}
-
-void Document::clear_page_borders() {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-    if (sect) {
-        sect.remove_child("w:pgBorders");
-        sort_sect_pr(sect);
-    }
-}
-
-void Document::set_page_orientation(PageOrientation orientation) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node sz = ensure_child(sect, "w:pgSz");
-    long long w = sz.attribute("w:w").as_llong(11906);
-    long long h = sz.attribute("w:h").as_llong(16838);
-    if (orientation == PageOrientation::Landscape) {
-        if (w < h) std::swap(w, h);
-        ensure_attr(sz, "w:orient") = "landscape";
-    } else {
-        if (w > h) std::swap(w, h);
-        ensure_attr(sz, "w:orient") = "portrait";
-    }
-    ensure_attr(sz, "w:w").set_value(w);
-    ensure_attr(sz, "w:h").set_value(h);
-    sort_sect_pr(sect);
-}
-
-PageOrientation Document::page_orientation() const {
-    if (!m_impl->m_body) return PageOrientation::Portrait;
-    pugi::xml_node sz = m_impl->m_body.child("w:sectPr").child("w:pgSz");
-    if (!sz) return PageOrientation::Portrait;
-    return (sz.attribute("w:orient").as_string("portrait") == std::string_view("landscape"))
-        ? PageOrientation::Landscape
-        : PageOrientation::Portrait;
-}
-
-void Document::set_page_size(PageSizePreset preset, PageOrientation orientation) {
-    double w = 595.3, h = 841.9;
-    switch (preset) {
-        case PageSizePreset::A4:        w = 595.3;  h = 841.9;   break;
-        case PageSizePreset::A3:        w = 841.9;  h = 1190.55; break;
-        case PageSizePreset::A5:        w = 419.5;  h = 595.3;   break;
-        case PageSizePreset::Letter:    w = 612.0;  h = 792.0;   break;
-        case PageSizePreset::Legal:     w = 612.0;  h = 1008.0;  break;
-        case PageSizePreset::Executive: w = 522.0;  h = 756.0;   break;
-        case PageSizePreset::Custom:    return;
-    }
-    set_page_size(w, h, orientation);
-}
-
-void Document::set_page_size(double width_pt, double height_pt, PageOrientation orientation) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node sz = ensure_child(sect, "w:pgSz");
-    if (orientation == PageOrientation::Landscape) {
-        if (width_pt < height_pt) std::swap(width_pt, height_pt);
-        ensure_attr(sz, "w:orient") = "landscape";
-    } else {
-        if (width_pt > height_pt) std::swap(width_pt, height_pt);
-        ensure_attr(sz, "w:orient") = "portrait";
-    }
-    ensure_attr(sz, "w:w").set_value(pt_to_twip(width_pt));
-    ensure_attr(sz, "w:h").set_value(pt_to_twip(height_pt));
-    sort_sect_pr(sect);
-}
-
-PageSize Document::page_size() const {
-    PageSize res;
-    if (!m_impl->m_body) return res;
-    pugi::xml_node sz = m_impl->m_body.child("w:sectPr").child("w:pgSz");
-    if (!sz) return res;
-    res.width_pt = twip_to_pt(sz.attribute("w:w").as_llong(11906));
-    res.height_pt = twip_to_pt(sz.attribute("w:h").as_llong(16838));
-    res.orientation = (sz.attribute("w:orient").as_string("portrait") == std::string_view("landscape"))
-        ? PageOrientation::Landscape
-        : PageOrientation::Portrait;
-    return res;
-}
-
-void Document::set_page_margins(PageMarginPreset preset) {
-    PageMargins m;
-    switch (preset) {
-        case PageMarginPreset::Normal:
-            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 72.0, .right_pt = 72.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
-            break;
-        case PageMarginPreset::Narrow:
-            m = {.top_pt = 36.0, .bottom_pt = 36.0, .left_pt = 36.0, .right_pt = 36.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
-            break;
-        case PageMarginPreset::Moderate:
-            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 54.0, .right_pt = 54.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
-            break;
-        case PageMarginPreset::Wide:
-            m = {.top_pt = 72.0, .bottom_pt = 72.0, .left_pt = 144.0, .right_pt = 144.0, .header_pt = 36.0, .footer_pt = 36.0, .gutter_pt = 0.0};
-            break;
-        case PageMarginPreset::Custom:
-            return;
-    }
-    set_page_margins(m);
-}
-
-void Document::set_page_margins(const PageMargins& margins) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node mar = ensure_child(sect, "w:pgMar");
-    ensure_attr(mar, "w:top").set_value(pt_to_twip(margins.top_pt));
-    ensure_attr(mar, "w:bottom").set_value(pt_to_twip(margins.bottom_pt));
-    ensure_attr(mar, "w:left").set_value(pt_to_twip(margins.left_pt));
-    ensure_attr(mar, "w:right").set_value(pt_to_twip(margins.right_pt));
-    ensure_attr(mar, "w:header").set_value(pt_to_twip(margins.header_pt));
-    ensure_attr(mar, "w:footer").set_value(pt_to_twip(margins.footer_pt));
-    ensure_attr(mar, "w:gutter").set_value(pt_to_twip(margins.gutter_pt));
-    sort_sect_pr(sect);
-}
-
-void Document::set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt) {
-    PageMargins m = page_margins();
-    m.top_pt = top_pt;
-    m.bottom_pt = bottom_pt;
-    m.left_pt = left_pt;
-    m.right_pt = right_pt;
-    set_page_margins(m);
-}
-
-PageMargins Document::page_margins() const {
-    PageMargins res;
-    if (!m_impl->m_body) return res;
-    pugi::xml_node mar = m_impl->m_body.child("w:sectPr").child("w:pgMar");
-    if (!mar) return res;
-    res.top_pt = twip_to_pt(mar.attribute("w:top").as_llong(1440));
-    res.bottom_pt = twip_to_pt(mar.attribute("w:bottom").as_llong(1440));
-    res.left_pt = twip_to_pt(mar.attribute("w:left").as_llong(1440));
-    res.right_pt = twip_to_pt(mar.attribute("w:right").as_llong(1440));
-    res.header_pt = twip_to_pt(mar.attribute("w:header").as_llong(720));
-    res.footer_pt = twip_to_pt(mar.attribute("w:footer").as_llong(720));
-    res.gutter_pt = twip_to_pt(mar.attribute("w:gutter").as_llong(0));
-    return res;
-}
-
-void Document::set_columns(int count, double spacing_pt, bool separator_line) {
-    ColumnsConfig cfg{
-        .count = std::max(1, count),
-        .spacing_pt = spacing_pt,
-        .separator_line = separator_line,
-        .equal_width = true
-    };
-    set_columns(cfg);
-}
-
-void Document::set_columns(const ColumnsConfig& config) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node cols = ensure_child(sect, "w:cols");
-    ensure_attr(cols, "w:num").set_value(std::max(1, config.count));
-    ensure_attr(cols, "w:space").set_value(pt_to_twip(config.spacing_pt));
-    if (config.separator_line) ensure_attr(cols, "w:sep") = "1";
-    else cols.remove_attribute("w:sep");
-    if (config.equal_width) ensure_attr(cols, "w:equalWidth") = "1";
-    sort_sect_pr(sect);
-}
-
-ColumnsConfig Document::columns() const {
-    ColumnsConfig res;
-    if (!m_impl->m_body) return res;
-    pugi::xml_node cols = m_impl->m_body.child("w:sectPr").child("w:cols");
-    if (!cols) return res;
-    res.count = cols.attribute("w:num").as_int(1);
-    res.spacing_pt = twip_to_pt(cols.attribute("w:space").as_llong(720));
-    res.separator_line = (cols.attribute("w:sep").as_int(0) == 1);
-    res.equal_width = (cols.attribute("w:equalWidth").as_int(1) == 1);
-    return res;
-}
-
 void Document::clear_watermark() {
     for (auto& entry : m_impl->m_header_footers) {
         if (entry.is_header && entry.xml_doc) {
-            for (const pugi::xpath_node& xp : entry.xml_doc->select_nodes(".//w:pict")) {
-                pugi::xml_node pict = xp.node();
-                pugi::xml_node r = pict.parent();
-                pugi::xml_node p = r ? r.parent() : pugi::xml_node();
-                pict.parent().remove_child(pict);
-                if (r && !r.first_child() && p) {
-                    p.remove_child(r);
-                    if (!p.first_child() || (p.first_child() == p.child("w:pPr") && !p.first_child().next_sibling())) {
-                        p.parent().remove_child(p);
+            for (const pugi::xpath_node& xp : entry.xml_doc->select_nodes(".//v:shape")) {
+                pugi::xml_node shape = xp.node();
+                std::string_view id = shape.attribute("id").as_string();
+                if (id.starts_with("PowerPlusWatermark")) {
+                    pugi::xml_node pict = shape.parent();
+                    pugi::xml_node r = pict ? pict.parent() : pugi::xml_node();
+                    pugi::xml_node p = r ? r.parent() : pugi::xml_node();
+                    if (pict && std::strcmp(pict.name(), "w:pict") == 0) {
+                        pict.remove_child(shape);
+                        if (!pict.first_child()) {
+                            r.remove_child(pict);
+                            if (r && !r.first_child()) {
+                                p.remove_child(r);
+                                if (p && (!p.first_child() || (p.first_child() == p.child("w:pPr") && !p.first_child().next_sibling()))) {
+                                    p.parent().remove_child(p);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1710,173 +2525,6 @@ void Document::set_watermark(const WatermarkOptions& opt) {
     }
 }
 
-Header Document::header(HeaderFooterType type) {
-    for (auto& entry : m_impl->m_header_footers) {
-        if (entry.is_header && entry.type == type) {
-            return Header(to_handle(entry.xml_doc->child("w:hdr")), this);
-        }
-    }
-    const std::size_t uid = next_docpr_id();
-    Impl::HeaderFooterEntry entry;
-    entry.is_header = true;
-    entry.type = type;
-    entry.rel_id = std::format("rIdHdr{}", uid);
-    entry.filename = std::format("header{}.xml", uid);
-    entry.archive_path = std::format("word/{}", entry.filename);
-    entry.xml_doc = std::make_shared<pugi::xml_document>();
-
-    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
-    decl.append_attribute("version") = "1.0";
-    decl.append_attribute("encoding") = "UTF-8";
-    decl.append_attribute("standalone") = "yes";
-
-    pugi::xml_node hdr = entry.xml_doc->append_child("w:hdr");
-    hdr.append_attribute("xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    hdr.append_attribute("xmlns:r") = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    hdr.append_attribute("xmlns:v") = "urn:schemas-microsoft-com:vml";
-    hdr.append_attribute("xmlns:o") = "urn:schemas-microsoft-com:office:office";
-    hdr.append_attribute("xmlns:w10") = "urn:schemas-microsoft-com:office:word";
-
-    m_impl->m_header_footers.push_back(entry);
-
-    const char* type_str = (type == HeaderFooterType::FirstPage)
-        ? "first"
-        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node ref = sect.append_child("w:headerReference");
-    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
-    ensure_attr(ref, "w:type") = type_str;
-    sort_sect_pr(sect);
-    return Header(to_handle(hdr), this);
-}
-
-Footer Document::footer(HeaderFooterType type) {
-    for (auto& entry : m_impl->m_header_footers) {
-        if (!entry.is_header && entry.type == type) {
-            return Footer(to_handle(entry.xml_doc->child("w:ftr")), this);
-        }
-    }
-    const std::size_t uid = next_docpr_id();
-    Impl::HeaderFooterEntry entry;
-    entry.is_header = false;
-    entry.type = type;
-    entry.rel_id = std::format("rIdFtr{}", uid);
-    entry.filename = std::format("footer{}.xml", uid);
-    entry.archive_path = std::format("word/{}", entry.filename);
-    entry.xml_doc = std::make_shared<pugi::xml_document>();
-
-    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
-    decl.append_attribute("version") = "1.0";
-    decl.append_attribute("encoding") = "UTF-8";
-    decl.append_attribute("standalone") = "yes";
-
-    pugi::xml_node ftr = entry.xml_doc->append_child("w:ftr");
-    ftr.append_attribute("xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    ftr.append_attribute("xmlns:r") = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-
-    m_impl->m_header_footers.push_back(entry);
-
-    const char* type_str = (type == HeaderFooterType::FirstPage)
-        ? "first"
-        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    pugi::xml_node ref = sect.append_child("w:footerReference");
-    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
-    ensure_attr(ref, "w:type") = type_str;
-    sort_sect_pr(sect);
-    return Footer(to_handle(ftr), this);
-}
-
-bool Document::has_header(HeaderFooterType type) const noexcept {
-    return std::any_of(m_impl->m_header_footers.begin(), m_impl->m_header_footers.end(), [type](const auto& e) {
-        return e.is_header && e.type == type;
-    });
-}
-
-bool Document::has_footer(HeaderFooterType type) const noexcept {
-    return std::any_of(m_impl->m_header_footers.begin(), m_impl->m_header_footers.end(), [type](const auto& e) {
-        return !e.is_header && e.type == type;
-    });
-}
-
-bool Document::remove_header(HeaderFooterType type) {
-    auto it = std::find_if(m_impl->m_header_footers.begin(), m_impl->m_header_footers.end(), [type](const auto& e) {
-        return e.is_header && e.type == type;
-    });
-    if (it == m_impl->m_header_footers.end()) return false;
-    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-    if (sect) {
-        for (pugi::xml_node ref = sect.child("w:headerReference"); ref; ref = ref.next_sibling("w:headerReference")) {
-            if (ref.attribute("r:id").as_string() == it->rel_id) {
-                sect.remove_child(ref);
-                break;
-            }
-        }
-    }
-    if (m_impl->m_has_rels_doc) {
-        pugi::xml_node rels = m_impl->m_rels_doc.child("Relationships");
-        for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
-            if (r.attribute("Id").as_string() == it->rel_id) {
-                rels.remove_child(r);
-                break;
-            }
-        }
-    }
-    m_impl->m_header_footers.erase(it);
-    return true;
-}
-
-bool Document::remove_footer(HeaderFooterType type) {
-    auto it = std::find_if(m_impl->m_header_footers.begin(), m_impl->m_header_footers.end(), [type](const auto& e) {
-        return !e.is_header && e.type == type;
-    });
-    if (it == m_impl->m_header_footers.end()) return false;
-    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-    if (sect) {
-        for (pugi::xml_node ref = sect.child("w:footerReference"); ref; ref = ref.next_sibling("w:footerReference")) {
-            if (ref.attribute("r:id").as_string() == it->rel_id) {
-                sect.remove_child(ref);
-                break;
-            }
-        }
-    }
-    if (m_impl->m_has_rels_doc) {
-        pugi::xml_node rels = m_impl->m_rels_doc.child("Relationships");
-        for (pugi::xml_node r = rels.child("Relationship"); r; r = r.next_sibling("Relationship")) {
-            if (r.attribute("Id").as_string() == it->rel_id) {
-                rels.remove_child(r);
-                break;
-            }
-        }
-    }
-    m_impl->m_header_footers.erase(it);
-    return true;
-}
-
-void Document::set_different_first_page(bool different) {
-    if (!m_impl->m_body) return;
-    pugi::xml_node sect = ensure_child(m_impl->m_body, "w:sectPr");
-    if (different) ensure_child(sect, "w:titlePg");
-    else sect.remove_child("w:titlePg");
-    sort_sect_pr(sect);
-}
-
-bool Document::different_first_page() const noexcept {
-    return m_impl->m_body && static_cast<bool>(m_impl->m_body.child("w:sectPr").child("w:titlePg"));
-}
-
-void Document::set_different_odd_even_pages(bool different) {
-    m_impl->m_different_odd_even = different;
-    if (m_impl->m_body) {
-        pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-        if (sect) sect.remove_child("w:evenAndOddHeaders");
-    }
-}
-
-bool Document::different_odd_even_pages() const noexcept {
-    return m_impl->m_different_odd_even;
-}
-
 std::string Document::get_text() const {
     std::string text;
     if (!m_impl->m_body) return text;
@@ -1906,7 +2554,7 @@ std::size_t Document::replace_text(std::string_view placeholder, std::string_vie
 
     if (m_impl->m_body) {
         for (const pugi::xpath_node& xp : m_impl->m_body.select_nodes(".//w:p")) {
-            total_replaced += Paragraph(to_handle(xp.node())).replace_text(placeholder, replacement);
+            total_replaced += Paragraph(to_handle(xp.node()), self_anchor()).replace_text(placeholder, replacement);
         }
         total_replaced += replace_in_drawing_and_vml(m_impl->m_body, single_pair);
     }
@@ -1914,7 +2562,7 @@ std::size_t Document::replace_text(std::string_view placeholder, std::string_vie
     for (auto& entry : m_impl->m_header_footers) {
         if (!entry.xml_doc) continue;
         for (const pugi::xpath_node& xp : entry.xml_doc->select_nodes(".//w:p")) {
-            total_replaced += Paragraph(to_handle(xp.node())).replace_text(placeholder, replacement);
+            total_replaced += Paragraph(to_handle(xp.node()), self_anchor()).replace_text(placeholder, replacement);
         }
         total_replaced += replace_in_drawing_and_vml(*entry.xml_doc, single_pair);
     }
@@ -1936,10 +2584,7 @@ std::size_t Document::replace_all(const std::unordered_map<std::string, std::str
     auto process_root = [&](pugi::xml_node root) {
         if (!root) return;
         for (const pugi::xpath_node& xp : root.select_nodes(".//w:p")) {
-            Paragraph para(to_handle(xp.node()));
-            for (const auto& [placeholder, replacement] : pairs) {
-                total_replaced += para.replace_text(placeholder, replacement);
-            }
+            total_replaced += Paragraph(to_handle(xp.node()), self_anchor()).replace_all(pairs);
         }
         total_replaced += replace_in_drawing_and_vml(root, pairs);
     };
@@ -1994,45 +2639,6 @@ std::size_t Document::render_template(
     return total_ops;
 }
 
-std::vector<Paragraph> Document::paragraphs() const {
-    std::vector<Paragraph> res;
-    if (!m_impl->m_body) return res;
-    for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
-        res.emplace_back(to_handle(p), const_cast<Document*>(this));
-    }
-    return res;
-}
-
-Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style) {
-    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-    pugi::xml_node p = sect
-        ? m_impl->m_body.insert_child_before("w:p", sect)
-        : m_impl->m_body.append_child("w:p");
-    Paragraph para(to_handle(p), this);
-    if (!text.empty()) para.add_run(text, style);
-    return para;
-}
-
-Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string_view text, const TextStyle& style) {
-    if (!m_impl->m_body || !target) return add_paragraph(text, style);
-    pugi::xml_node p = m_impl->m_body.insert_child_before("w:p", to_node(target.raw_handle()));
-    Paragraph para(to_handle(p), this);
-    if (!text.empty()) para.add_run(text, style);
-    return para;
-}
-
-Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_view text, const TextStyle& style) {
-    if (!m_impl->m_body || !target) return add_paragraph(text, style);
-    pugi::xml_node p = m_impl->m_body.insert_child_after("w:p", to_node(target.raw_handle()));
-    Paragraph para(to_handle(p), this);
-    if (!text.empty()) para.add_run(text, style);
-    return para;
-}
-
-bool Document::remove_paragraph(const Paragraph& target) {
-    return m_impl->m_body.remove_child(to_node(target.raw_handle()));
-}
-
 TextRun Document::add_hyperlink(Paragraph target_paragraph,
                                 std::string_view text,
                                 std::string_view url,
@@ -2046,10 +2652,15 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
     Impl::EmbeddedHyperlink hl;
     hl.rel_id = std::format("rIdHl{}", uid);
     hl.url = std::string(url);
-    m_impl->m_known_rels[hl.rel_id] = hl.url;
-    m_impl->m_hyperlinks.push_back(hl);
 
-    return target_paragraph.add_external_hyperlink_with_rel(hl.rel_id, text, style, tooltip);
+    pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
+    m_impl->register_relationship_for_node(target_p, hl.rel_id,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        hl.url, "External");
+
+    std::string rel_id_copy = hl.rel_id;
+    m_impl->m_hyperlinks.push_back(std::move(hl));
+    return target_paragraph.add_external_hyperlink_with_rel(rel_id_copy, text, style, tooltip);
 }
 
 Paragraph Document::add_hyperlink(std::string_view text,
@@ -2127,28 +2738,6 @@ std::vector<HyperlinkInfo> Document::hyperlinks() const {
     return all;
 }
 
-std::vector<Table> Document::tables() const {
-    std::vector<Table> res;
-    if (!m_impl->m_body) return res;
-    for (pugi::xml_node tbl : m_impl->m_body.children("w:tbl")) {
-        res.emplace_back(to_handle(tbl), const_cast<Document*>(this));
-    }
-    return res;
-}
-
-Table Document::add_table(size_t rows, size_t cols) {
-    pugi::xml_node sect = m_impl->m_body.child("w:sectPr");
-    pugi::xml_node t = sect
-        ? m_impl->m_body.insert_child_before("w:tbl", sect)
-        : m_impl->m_body.append_child("w:tbl");
-    init_table_structure(t, rows, cols);
-    return Table(to_handle(t), this);
-}
-
-bool Document::remove_table(const Table& target) {
-    return m_impl->m_body.remove_child(to_node(target.raw_handle()));
-}
-
 bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px) {
     std::ifstream f(image_path, std::ios::binary | std::ios::ate);
     if (!f) {
@@ -2205,10 +2794,13 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
 
     const auto* pbytes = static_cast<const std::uint8_t*>(data);
     m.data.assign(pbytes, pbytes + size_bytes);
-    m_impl->m_known_rels[m.rel_id] = m.target_in_word;
-    m_impl->m_media.push_back(m);
 
-    pugi::xml_node r = to_node(target_paragraph.raw_handle()).append_child("w:r");
+    pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
+    m_impl->register_relationship_for_node(target_p, m.rel_id,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+        m.target_in_word);
+
+    pugi::xml_node r = target_p.append_child("w:r");
     pugi::xml_node drawing = r.append_child("w:drawing");
     pugi::xml_node inline_node = drawing.append_child("wp:inline");
     ensure_attr(inline_node, "distT") = "0";
@@ -2257,6 +2849,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     prstGeom.append_attribute("prst") = "rect";
     prstGeom.append_child("a:avLst");
 
+    m_impl->m_media.push_back(std::move(m));
     return true;
 }
 
@@ -2311,6 +2904,8 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     std::string fname = std::format("chart{}.xml", uid);
     c.target_in_word = std::format("charts/{}", fname);
     c.archive_path = std::format("word/{}", c.target_in_word);
+    c.width_px = chart.width_px;
+    c.height_px = chart.height_px;
 
     std::string xml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -2354,7 +2949,8 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
             s.values.size()
         );
         for (size_t i = 0; i < s.values.size(); ++i) {
-            xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, s.values[i]);
+            const double val = std::isfinite(s.values[i]) ? s.values[i] : 0.0;
+            xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, val);
         }
         xml += "          </c:numLit></c:val>\n        </c:ser>\n";
     }
@@ -2382,10 +2978,13 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
         "</c:chartSpace>\n";
 
     c.xml_content = std::move(xml);
-    m_impl->m_known_rels[c.rel_id] = c.target_in_word;
-    m_impl->m_charts.push_back(c);
 
-    pugi::xml_node r = to_node(target_paragraph.raw_handle()).append_child("w:r");
+    pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
+    m_impl->register_relationship_for_node(target_p, c.rel_id,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+        c.target_in_word);
+
+    pugi::xml_node r = target_p.append_child("w:r");
     pugi::xml_node drawing = r.append_child("w:drawing");
     pugi::xml_node inline_node = drawing.append_child("wp:inline");
     ensure_attr(inline_node, "distT") = "0";
@@ -2414,6 +3013,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     ensure_attr(chartNode, "xmlns:r") = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     ensure_attr(chartNode, "r:id") = c.rel_id.c_str();
 
+    m_impl->m_charts.push_back(std::move(c));
     return true;
 }
 
@@ -2439,12 +3039,23 @@ ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) 
         if (c.rel_id == rel_id_or_archive_path ||
             c.archive_path == rel_id_or_archive_path ||
             c.target_in_word == rel_id_or_archive_path) {
+            cd.width_px = c.width_px;
+            cd.height_px = c.height_px;
             pugi::xml_document doc;
             if (doc.load_string(c.xml_content.c_str())) {
-                cd.title = doc.select_node(".//c:title//a:t").node().child_value();
+                std::string full_title;
+                for (const auto& t : doc.select_nodes(".//c:title//a:t")) {
+                    full_title += t.node().child_value();
+                }
+                if (full_title.empty()) {
+                    full_title = doc.select_node(".//c:title//c:v").node().child_value();
+                }
+                cd.title = std::move(full_title);
+
                 if (doc.select_node(".//c:lineChart")) cd.type = ChartType::Line;
                 else if (doc.select_node(".//c:pieChart")) cd.type = ChartType::Pie;
                 else cd.type = ChartType::Bar;
+
                 bool cats_loaded = false;
                 for (const auto& ser : doc.select_nodes(".//c:ser")) {
                     if (!cats_loaded) {
@@ -2494,6 +3105,8 @@ Paragraph Document::add_shape(const ShapeInfo& shape, Alignment align) {
 }
 
 bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label) const {
+    const_cast<Document::Impl*>(this)->purge_unused_resources();
+
     ZipReaderGuard source_reader;
     bool source_opened = false;
     if (!m_source_path.empty() && std::filesystem::exists(m_source_path)) {
@@ -2509,8 +3122,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     std::unordered_set<std::string> written_files;
     written_files.reserve(64);
-    if (!m_has_comments_doc) {
-        written_files.insert("word/comments.xml");
+    for (const auto& rem_path : m_removed_archive_files) {
+        written_files.insert(rem_path);
     }
 
     const bool has_lists = uses_list_numbering(m_doc);
@@ -2539,6 +3152,40 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             return false;
         }
         written_files.insert(entry.archive_path);
+
+        if (!entry.part_rels.empty() || entry.rels_doc) {
+            pugi::xml_document hf_rels;
+            if (entry.rels_doc) {
+                hf_rels.reset(*entry.rels_doc);
+            } else {
+                pugi::xml_node decl = hf_rels.prepend_child(pugi::node_declaration);
+                decl.append_attribute("version") = "1.0";
+                decl.append_attribute("encoding") = "UTF-8";
+                decl.append_attribute("standalone") = "yes";
+                pugi::xml_node root = hf_rels.append_child("Relationships");
+                root.append_attribute("xmlns") = "http://schemas.openxmlformats.org/package/2006/relationships";
+            }
+            pugi::xml_node root = ensure_child(hf_rels, "Relationships");
+            if (!root.attribute("xmlns")) {
+                root.append_attribute("xmlns") = "http://schemas.openxmlformats.org/package/2006/relationships";
+            }
+            for (const auto& pr : entry.part_rels) {
+                pugi::xml_node r = root.append_child("Relationship");
+                r.append_attribute("Id") = pr.rel_id.c_str();
+                r.append_attribute("Type") = pr.type.c_str();
+                r.append_attribute("Target") = pr.target.c_str();
+                if (!pr.target_mode.empty()) {
+                    r.append_attribute("TargetMode") = pr.target_mode.c_str();
+                }
+            }
+            const std::string hf_rels_path = std::format("word/_rels/{}.rels", std::filesystem::path(entry.filename).filename().string());
+            std::string rels_str = serialize_xml_doc(hf_rels, 1024);
+            if (!mz_zip_writer_add_mem(writer.ptr(), hf_rels_path.c_str(), rels_str.data(), rels_str.size(), kZipCompression)) {
+                set_error(ErrorCode::ZipCompressionFailed, std::format("Не удалось записать связи колонтитула: {}", hf_rels_path), target_label);
+                return false;
+            }
+            written_files.insert(hf_rels_path);
+        }
     }
 
     for (const auto& m : m_media) {
@@ -2562,23 +3209,32 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     if (m_has_footnotes_doc) {
         std::string fn_xml = serialize_xml_doc(m_footnotes_doc, 2048);
-        mz_zip_writer_add_mem(writer.ptr(), "word/footnotes.xml", fn_xml.data(), fn_xml.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/footnotes.xml", fn_xml.data(), fn_xml.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/footnotes.xml", target_label);
+            return false;
+        }
         written_files.insert("word/footnotes.xml");
     }
 
     if (m_has_endnotes_doc) {
         std::string en_xml = serialize_xml_doc(m_endnotes_doc, 2048);
-        mz_zip_writer_add_mem(writer.ptr(), "word/endnotes.xml", en_xml.data(), en_xml.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/endnotes.xml", en_xml.data(), en_xml.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/endnotes.xml", target_label);
+            return false;
+        }
         written_files.insert("word/endnotes.xml");
     }
 
     if (m_has_comments_doc) {
         std::string cm_xml = serialize_xml_doc(m_comments_doc, 2048);
-        mz_zip_writer_add_mem(writer.ptr(), "word/comments.xml", cm_xml.data(), cm_xml.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/comments.xml", cm_xml.data(), cm_xml.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/comments.xml", target_label);
+            return false;
+        }
         written_files.insert("word/comments.xml");
     }
 
-    // Сохранение docProps/core.xml
+    // docProps/core.xml
     {
         pugi::xml_document core_doc;
         if (m_has_core_props_doc) {
@@ -2616,11 +3272,14 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         modified.text().set(m_properties.modified_iso8601.empty() ? "2026-11-07T00:00:00Z" : m_properties.modified_iso8601.c_str());
 
         std::string core_str = serialize_xml_doc(core_doc, 1024);
-        mz_zip_writer_add_mem(writer.ptr(), "docProps/core.xml", core_str.data(), core_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "docProps/core.xml", core_str.data(), core_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать docProps/core.xml", target_label);
+            return false;
+        }
         written_files.insert("docProps/core.xml");
     }
 
-    // Сохранение docProps/app.xml
+    // docProps/app.xml
     {
         pugi::xml_document app_doc;
         if (m_has_app_props_doc) {
@@ -2646,7 +3305,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         ensure_child(props_node, "AppVersion").text().set(m_properties.app_version.empty() ? "1.0" : m_properties.app_version.c_str());
 
         std::string app_str = serialize_xml_doc(app_doc, 1024);
-        mz_zip_writer_add_mem(writer.ptr(), "docProps/app.xml", app_str.data(), app_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "docProps/app.xml", app_str.data(), app_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать docProps/app.xml", target_label);
+            return false;
+        }
         written_files.insert("docProps/app.xml");
     }
 
@@ -2671,7 +3333,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         add_root_rel("rId3", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties", "docProps/app.xml");
 
         std::string rrels_str = serialize_xml_doc(root_rels_doc, 1024);
-        mz_zip_writer_add_mem(writer.ptr(), "_rels/.rels", rrels_str.data(), rrels_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "_rels/.rels", rrels_str.data(), rrels_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать _rels/.rels", target_label);
+            return false;
+        }
         written_files.insert("_rels/.rels");
     }
 
@@ -2691,7 +3356,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             sroot.remove_child("w:updateFields");
         }
         std::string settings_str = serialize_xml_doc(settings_copy, 2048);
-        mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings_str.data(), settings_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings_str.data(), settings_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/settings.xml", target_label);
+            return false;
+        }
         written_files.insert("word/settings.xml");
     } else {
         std::string settings = std::format(
@@ -2704,16 +3372,25 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             m_different_odd_even ? "  <w:evenAndOddHeaders/>\n" : "",
             has_fields ? "  <w:updateFields w:val=\"true\"/>\n" : ""
         );
-        mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings.data(), settings.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings.data(), settings.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/settings.xml", target_label);
+            return false;
+        }
         written_files.insert("word/settings.xml");
     }
 
     if (m_has_styles_doc) {
         std::string styles_str = serialize_xml_doc(m_styles_doc, 4096);
-        mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", styles_str.data(), styles_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", styles_str.data(), styles_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/styles.xml", target_label);
+            return false;
+        }
         written_files.insert("word/styles.xml");
     } else if (!source_has_file("word/styles.xml")) {
-        mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", kDefaultStylesXml, std::strlen(kDefaultStylesXml), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", kDefaultStylesXml, std::strlen(kDefaultStylesXml), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать дефолтный word/styles.xml", target_label);
+            return false;
+        }
         written_files.insert("word/styles.xml");
     }
 
@@ -2756,7 +3433,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             "  <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>\n"
             "  <w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>\n"
             "</w:numbering>";
-        mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/numbering.xml", target_label);
+            return false;
+        }
         written_files.insert("word/numbering.xml");
     }
 
@@ -2839,7 +3519,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     }
 
     std::string drels_str = serialize_xml_doc(drels_doc, 2048);
-    mz_zip_writer_add_mem(writer.ptr(), "word/_rels/document.xml.rels", drels_str.data(), drels_str.size(), kZipCompression);
+    if (!mz_zip_writer_add_mem(writer.ptr(), "word/_rels/document.xml.rels", drels_str.data(), drels_str.size(), kZipCompression)) {
+        set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/_rels/document.xml.rels", target_label);
+        return false;
+    }
     written_files.insert("word/_rels/document.xml.rels");
 
     pugi::xml_document ct_doc;
@@ -2920,7 +3603,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     }
 
     std::string ct_str = serialize_xml_doc(ct_doc, 2048);
-    mz_zip_writer_add_mem(writer.ptr(), "[Content_Types].xml", ct_str.data(), ct_str.size(), kZipCompression);
+    if (!mz_zip_writer_add_mem(writer.ptr(), "[Content_Types].xml", ct_str.data(), ct_str.size(), kZipCompression)) {
+        set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать [Content_Types].xml", target_label);
+        return false;
+    }
     written_files.insert("[Content_Types].xml");
 
     if (source_opened) {
@@ -2929,7 +3615,12 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             mz_zip_archive_file_stat stat;
             if (mz_zip_reader_file_stat(source_reader.ptr(), i, &stat)) {
                 if (!written_files.contains(stat.m_filename) && is_safe_opc_path(stat.m_filename)) {
-                    mz_zip_writer_add_from_zip_reader(writer.ptr(), source_reader.ptr(), i);
+                    if (!mz_zip_writer_add_from_zip_reader(writer.ptr(), source_reader.ptr(), i)) {
+                        set_error(ErrorCode::ZipCompressionFailed,
+                                  std::format("Не удалось скопировать файл из исходного архива: {}", stat.m_filename),
+                                  target_label);
+                        return false;
+                    }
                 }
             }
         }
@@ -2946,8 +3637,20 @@ bool Document::save(const std::filesystem::path& file_path) const {
         return false;
     }
 
+    const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
     std::filesystem::path tmp_path = target;
-    tmp_path += ".tmp";
+    tmp_path += std::format(".tmp_{}_{}", static_cast<long long>(timestamp), reinterpret_cast<std::uintptr_t>(this));
+
+    struct TmpFileGuard {
+        std::filesystem::path path;
+        bool released = false;
+        ~TmpFileGuard() {
+            if (!released) {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        }
+    } tmp_guard{tmp_path, false};
 
     ZipWriterGuard writer;
     if (!writer.open_file(tmp_path)) {
@@ -2983,6 +3686,7 @@ bool Document::save(const std::filesystem::path& file_path) const {
         }
     }
 
+    tmp_guard.released = true;
     m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
@@ -3010,10 +3714,24 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) const {
 }
 
 bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) const {
-    std::vector<std::byte> bytes;
-    if (!save_to_memory(bytes)) return false;
-    const auto* ptr = reinterpret_cast<const std::uint8_t*>(bytes.data());
-    out_buffer.assign(ptr, ptr + bytes.size());
+    out_buffer.clear();
+    ZipWriterGuard writer;
+    if (!writer.open_memory(32768)) {
+        m_impl->set_error(ErrorCode::ZipCompressionFailed, "Не удалось инициализировать буфер памяти для записи ZIP", "<memory>");
+        return false;
+    }
+
+    if (!m_impl->write_to_zip_writer(writer, "<memory>")) {
+        return false;
+    }
+
+    if (!writer.finalize_to_memory(out_buffer)) {
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось финализировать ZIP-архив в памяти", "<memory>");
+        return false;
+    }
+    writer.close();
+
+    m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
 

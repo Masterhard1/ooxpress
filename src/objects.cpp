@@ -1,4 +1,5 @@
 #include "docxlite/objects.hpp"
+#include "docxlite/document.hpp"
 #include "docxlite/paragraph.hpp"
 #include "docxlite/table.hpp"
 #include "detail/xml_utils.hpp"
@@ -10,6 +11,11 @@ using namespace detail;
 // ============================================================================
 // TextBox Implementation
 // ============================================================================
+
+TextBox::TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc) noexcept
+    : m_shape_handle(shape),
+      m_content_handle(content),
+      m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
 
 std::string TextBox::text() const {
     std::string res;
@@ -25,7 +31,7 @@ std::vector<Paragraph> TextBox::paragraphs() const {
     pugi::xml_node content_node = to_node(m_content_handle);
     if (!content_node) return res;
     for (pugi::xml_node p : content_node.children("w:p")) {
-        res.emplace_back(to_handle(p));
+        res.emplace_back(to_handle(p), m_doc_anchor);
     }
     return res;
 }
@@ -34,7 +40,7 @@ Paragraph TextBox::add_paragraph(std::string_view text, const TextStyle& style) 
     pugi::xml_node content_node = to_node(m_content_handle);
     if (!content_node) return Paragraph{};
     pugi::xml_node p = content_node.append_child("w:p");
-    Paragraph para(to_handle(p));
+    Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
     return para;
 }
@@ -44,7 +50,7 @@ std::vector<Table> TextBox::tables() const {
     pugi::xml_node content_node = to_node(m_content_handle);
     if (!content_node) return res;
     for (pugi::xml_node tbl : content_node.children("w:tbl")) {
-        res.emplace_back(to_handle(tbl));
+        res.emplace_back(to_handle(tbl), m_doc_anchor);
     }
     return res;
 }
@@ -54,7 +60,7 @@ Table TextBox::add_table(size_t rows, size_t cols) {
     if (!content_node) return Table{};
     pugi::xml_node tbl = content_node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
-    return Table(to_handle(tbl));
+    return Table(to_handle(tbl), m_doc_anchor);
 }
 
 // ============================================================================

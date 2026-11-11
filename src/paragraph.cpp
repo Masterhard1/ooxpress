@@ -12,10 +12,13 @@ namespace docxlite {
 
 using namespace detail;
 
+Paragraph::Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+
 namespace {
 
 struct TextNodeSegment {
-    pugi::xml_node t_node;
+    pugi::xml_node t_node; // Пустой узел означает разделительный токен (<w:br/> или <w:tab/>)
     std::string text;
     std::size_t start_offset = 0;
     std::size_t end_offset = 0;
@@ -217,20 +220,72 @@ void coalesce_container_runs(pugi::xml_node container) noexcept {
     }
 }
 
-// Рекурсивно собирает только собственные узлы <w:t> текущего абзаца,
-// игнорируя независимые вложенные контейнеры (рисунки, TextBox, уравнения)
-void collect_paragraph_t_nodes(pugi::xml_node current, std::vector<pugi::xml_node>& out) {
+// Рекурсивно извлекает полный видимый текст абзаца из всех inline-контейнеров
+// (<w:r>, <w:hyperlink>, <w:fldSimple>, <w:ins>, <w:sdtContent>, <w:smartTag>, <m:oMath>),
+// пропуская удаленный текст (<w:del>, <w:moveFrom>), инструкции полей (<w:instrText>) и текстовые поля фигур
+void collect_paragraph_visible_text(pugi::xml_node current, std::string& out) {
+    for (pugi::xml_node c : current.children()) {
+        std::string_view name = c.name();
+        if (name == "w:pPr" || name == "w:rPr" || name == "w:del" || name == "w:moveFrom" ||
+            name == "w:instrText" || name == "w:delText" ||
+            name == "wps:txbx" || name == "w:txbxContent" || name == "w:drawing" || name == "w:pict") {
+            continue;
+        }
+
+        if (name == "w:t") {
+            out += c.child_value();
+        } else if (name == "w:br" || name == "w:cr") {
+            out += '\n';
+        } else if (name == "w:tab") {
+            out += '\t';
+        } else if (name == "m:oMath" || name == "m:oMathPara") {
+            collect_math_text(c, out);
+        } else {
+            collect_paragraph_visible_text(c, out);
+        }
+    }
+}
+
+// Рекурсивно собирает собственные сегменты <w:t> абзаца и фиксирует разделители <w:br/> и <w:tab/>
+// в виртуальном буфере, чтобы текст до и после <w:br/> не склеивался при поиске подстрок
+void collect_paragraph_segments(pugi::xml_node current,
+                                std::vector<TextNodeSegment>& segments,
+                                std::string& virtual_text) {
     for (pugi::xml_node child : current.children()) {
         std::string_view name = child.name();
-        if (name == "wps:txbx" || name == "w:txbxContent" || name == "w:drawing" ||
+        if (name == "w:pPr" || name == "w:rPr" || name == "w:del" || name == "w:moveFrom" ||
+            name == "w:instrText" || name == "w:delText" ||
+            name == "wps:txbx" || name == "w:txbxContent" || name == "w:drawing" ||
             name == "w:pict" || name == "m:oMath" || name == "m:oMathPara") {
             continue;
         }
 
         if (name == "w:t") {
-            out.push_back(child);
+            std::string val = child.child_value();
+            const std::size_t start = virtual_text.size();
+            virtual_text += val;
+            segments.push_back(TextNodeSegment{
+                .t_node = child,
+                .text = std::move(val),
+                .start_offset = start,
+                .end_offset = virtual_text.size(),
+                .modified = false,
+                .has_multiline_replacement = false
+            });
+        } else if (name == "w:br" || name == "w:cr" || name == "w:tab") {
+            const char sep = (name == "w:tab") ? '\t' : '\n';
+            const std::size_t start = virtual_text.size();
+            virtual_text.push_back(sep);
+            segments.push_back(TextNodeSegment{
+                .t_node = pugi::xml_node{},
+                .text = std::string(1, sep),
+                .start_offset = start,
+                .end_offset = virtual_text.size(),
+                .modified = false,
+                .has_multiline_replacement = false
+            });
         } else {
-            collect_paragraph_t_nodes(child, out);
+            collect_paragraph_segments(child, segments, virtual_text);
         }
     }
 }
@@ -239,23 +294,8 @@ void collect_paragraph_t_nodes(pugi::xml_node current, std::vector<pugi::xml_nod
 
 std::string Paragraph::text() const {
     std::string res;
-    pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node c : node.children()) {
-        std::string_view name = c.name();
-        if (name == "w:r") {
-            for (pugi::xml_node rc : c.children()) {
-                std::string_view rcname = rc.name();
-                if (rcname == "w:t") res += rc.child_value();
-                else if (rcname == "w:br") res += '\n';
-                else if (rcname == "w:tab") res += '\t';
-            }
-        } else if (name == "w:hyperlink") {
-            for (const pugi::xpath_node& t : c.select_nodes(".//w:t")) {
-                res += t.node().child_value();
-            }
-        } else if (name == "m:oMath") {
-            collect_math_text(c, res);
-        }
+    if (pugi::xml_node node = to_node(m_handle)) {
+        collect_paragraph_visible_text(node, res);
     }
     return res;
 }
@@ -319,28 +359,11 @@ std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_vi
     // 1. Предварительный проход нормализации: удаляем <w:proofErr/> и склеиваем соседние раны с одинаковым <w:rPr>
     coalesce_runs();
 
-    std::vector<pugi::xml_node> t_nodes;
-    collect_paragraph_t_nodes(node, t_nodes);
-    if (t_nodes.empty()) return 0;
-
-    // 2. Собираем единый логический текстовый буфер абзаца и строим карту смещений к узлам <w:t>
+    // 2. Собираем единый логический текстовый буфер абзаца (включая разделители <w:br/> и <w:tab/>)
     std::vector<TextNodeSegment> segments;
-    segments.reserve(t_nodes.size());
-
     std::string virtual_text;
-    for (pugi::xml_node tn : t_nodes) {
-        std::string val = tn.child_value();
-        const std::size_t start = virtual_text.size();
-        virtual_text += val;
-        segments.push_back(TextNodeSegment{
-            .t_node = tn,
-            .text = std::move(val),
-            .start_offset = start,
-            .end_offset = virtual_text.size(),
-            .modified = false,
-            .has_multiline_replacement = false
-        });
-    }
+    collect_paragraph_segments(node, segments, virtual_text);
+    if (segments.empty()) return 0;
 
     // 3. Находим все непересекающиеся вхождения плейсхолдера в исходном логическом буфере
     std::vector<std::size_t> match_positions;
@@ -355,6 +378,7 @@ std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_vi
     if (match_positions.empty()) return 0;
 
     const bool replacement_has_newline = (replacement.find('\n') != std::string_view::npos);
+    std::size_t replaced_count = 0;
 
     // 4. Применяем замены от конца к началу, чтобы локальные смещения внутри сегментов оставались валидными
     for (auto it = match_positions.rbegin(); it != match_positions.rend(); ++it) {
@@ -363,18 +387,19 @@ std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_vi
 
         std::size_t first_seg_idx = segments.size();
         for (std::size_t i = 0; i < segments.size(); ++i) {
-            if (segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
+            if (segments[i].t_node && segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
                 first_seg_idx = i;
                 break;
             }
         }
 
         if (first_seg_idx == segments.size()) continue;
+        ++replaced_count;
 
         for (std::size_t i = first_seg_idx; i < segments.size(); ++i) {
             auto& seg = segments[i];
             if (seg.start_offset >= match_end) break;
-            if (seg.end_offset <= match_pos) continue;
+            if (seg.end_offset <= match_pos || !seg.t_node) continue;
 
             const std::size_t overlap_start = std::max(seg.start_offset, match_pos);
             const std::size_t overlap_end = std::min(seg.end_offset, match_end);
@@ -395,7 +420,7 @@ std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_vi
 
     // 5. Записываем модифицированные сегменты обратно в DOM с обработкой '\n' -> <w:br/> и xml:space="preserve"
     for (const auto& seg : segments) {
-        if (!seg.modified) continue;
+        if (!seg.modified || !seg.t_node) continue;
 
         pugi::xml_node t = seg.t_node;
         pugi::xml_node r = t.parent();
@@ -417,7 +442,126 @@ std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_vi
         }
     }
 
-    return match_positions.size();
+    return replaced_count;
+}
+
+// Оптимизация (пункт 4.3): пакетная замена набора плейсхолдеров за один проход по абзацу
+std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, std::string_view>> replacements) {
+    pugi::xml_node node = to_node(m_handle);
+    if (!node || replacements.empty()) return 0;
+
+    // 1. Единый предварительный проход нормализации на весь пакет ключей
+    coalesce_runs();
+
+    // 2. Единый сбор сегментов и логического буфера абзаца
+    std::vector<TextNodeSegment> segments;
+    std::string virtual_text;
+    collect_paragraph_segments(node, segments, virtual_text);
+    if (segments.empty()) return 0;
+
+    // Структура найденного вхождения одного из плейсхолдеров
+    struct MatchEntry {
+        std::size_t pos = 0;
+        std::size_t length = 0;
+        std::string_view replacement;
+    };
+    std::vector<MatchEntry> all_matches;
+
+    for (const auto& [ph, repl] : replacements) {
+        if (ph.empty()) continue;
+        std::size_t search_pos = 0;
+        while (search_pos <= virtual_text.size()) {
+            const std::size_t pos = virtual_text.find(ph, search_pos);
+            if (pos == std::string::npos) break;
+            all_matches.push_back(MatchEntry{.pos = pos, .length = ph.size(), .replacement = repl});
+            search_pos = pos + ph.size();
+        }
+    }
+
+    if (all_matches.empty()) return 0;
+
+    // Сортируем все найденные вхождения по позиции в тексте
+    std::sort(all_matches.begin(), all_matches.end(), [](const MatchEntry& a, const MatchEntry& b) {
+        return a.pos < b.pos;
+    });
+
+    // Фильтруем возможные перекрывающиеся вхождения (берем первое встреченное)
+    std::vector<MatchEntry> non_overlapping;
+    non_overlapping.reserve(all_matches.size());
+    std::size_t current_end = 0;
+    for (const auto& m : all_matches) {
+        if (m.pos >= current_end) {
+            non_overlapping.push_back(m);
+            current_end = m.pos + m.length;
+        }
+    }
+
+    // 3. Применяем замены с конца текста к началу
+    std::size_t total_replaced = 0;
+    for (auto it = non_overlapping.rbegin(); it != non_overlapping.rend(); ++it) {
+        const std::size_t match_pos = it->pos;
+        const std::size_t match_end = match_pos + it->length;
+        const std::string_view repl = it->replacement;
+        const bool replacement_has_newline = (repl.find('\n') != std::string_view::npos);
+
+        std::size_t first_seg_idx = segments.size();
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            if (segments[i].t_node && segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
+                first_seg_idx = i;
+                break;
+            }
+        }
+
+        if (first_seg_idx == segments.size()) continue;
+        ++total_replaced;
+
+        for (std::size_t i = first_seg_idx; i < segments.size(); ++i) {
+            auto& seg = segments[i];
+            if (seg.start_offset >= match_end) break;
+            if (seg.end_offset <= match_pos || !seg.t_node) continue;
+
+            const std::size_t overlap_start = std::max(seg.start_offset, match_pos);
+            const std::size_t overlap_end = std::min(seg.end_offset, match_end);
+            const std::size_t local_start = overlap_start - seg.start_offset;
+            const std::size_t local_count = overlap_end - overlap_start;
+
+            if (i == first_seg_idx) {
+                seg.text.replace(local_start, local_count, repl);
+                if (replacement_has_newline) {
+                    seg.has_multiline_replacement = true;
+                }
+            } else {
+                seg.text.erase(local_start, local_count);
+            }
+            seg.modified = true;
+        }
+    }
+
+    // 4. Записываем результат обратно в DOM
+    for (const auto& seg : segments) {
+        if (!seg.modified || !seg.t_node) continue;
+
+        pugi::xml_node t = seg.t_node;
+        pugi::xml_node r = t.parent();
+
+        if (seg.text.empty()) {
+            r.remove_child(t);
+            if (r && !has_non_text_run_children(r) && !r.child("w:t")) {
+                r.parent().remove_child(r);
+            }
+        } else if (seg.has_multiline_replacement) {
+            set_t_node_text_with_breaks(t, seg.text);
+        } else {
+            t.text().set(seg.text.c_str());
+            if (needs_xml_space_preserve(seg.text)) {
+                ensure_attr(t, "xml:space") = "preserve";
+            } else {
+                t.remove_attribute("xml:space");
+            }
+        }
+    }
+
+    return total_replaced;
 }
 
 Alignment Paragraph::alignment() const noexcept {
@@ -437,7 +581,7 @@ int Paragraph::heading_level() const noexcept {
     pugi::xml_node style = to_node(m_handle).child("w:pPr").child("w:pStyle");
     if (!style) return 0;
     std::string_view val = style.attribute("w:val").as_string();
-    if (val.starts_with("Heading") && val.size() > 7) {
+    if (val.starts_with("Heading") && val.size() == 8 && val[7] >= '1' && val[7] <= '9') {
         return val[7] - '0';
     }
     return 0;
@@ -479,41 +623,25 @@ void Paragraph::set_style_id(std::string_view id) {
 }
 
 int Paragraph::add_footnote(std::string_view text, const TextStyle& style) {
-    if (m_document) {
-        return m_document->add_footnote(*this, text, style);
+    if (Document* doc = document()) {
+        return doc->add_footnote(*this, text, style);
     }
-    pugi::xml_node node = to_node(m_handle);
-    if (!node) return -1;
-    pugi::xml_node r = node.append_child("w:r");
-    pugi::xml_node rPr = ensure_rPr(r);
-    ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val") = "superscript";
-    sort_rPr(rPr);
-    pugi::xml_node ref = r.append_child("w:footnoteReference");
-    ensure_attr(ref, "w:id").set_value(1);
-    return 1;
+    return -1;
 }
 
 int Paragraph::add_endnote(std::string_view text, const TextStyle& style) {
-    if (m_document) {
-        return m_document->add_endnote(*this, text, style);
+    if (Document* doc = document()) {
+        return doc->add_endnote(*this, text, style);
     }
-    pugi::xml_node node = to_node(m_handle);
-    if (!node) return -1;
-    pugi::xml_node r = node.append_child("w:r");
-    pugi::xml_node rPr = ensure_rPr(r);
-    ensure_attr(ensure_child(rPr, "w:vertAlign"), "w:val") = "superscript";
-    sort_rPr(rPr);
-    pugi::xml_node ref = r.append_child("w:endnoteReference");
-    ensure_attr(ref, "w:id").set_value(1);
-    return 1;
+    return -1;
 }
 
 int Paragraph::add_comment(std::string_view text,
                            std::string_view author,
                            std::string_view initials,
                            std::string_view date_iso8601) {
-    if (m_document) {
-        return m_document->add_comment(*this, text, author, initials, date_iso8601);
+    if (Document* doc = document()) {
+        return doc->add_comment(*this, text, author, initials, date_iso8601);
     }
     return -1;
 }
@@ -560,8 +688,10 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     ensure_attr(extent, "cx").set_value(pt_to_emu(shape.width_pt));
     ensure_attr(extent, "cy").set_value(pt_to_emu(shape.height_pt));
 
+    Document* doc = document();
+    const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(generate_unique_drawing_id()));
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(docpr_id));
     ensure_attr(docPr, "name") = "Vector Shape";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -639,8 +769,10 @@ TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
     ensure_attr(extent, "cx").set_value(pt_to_emu(opt.width_pt));
     ensure_attr(extent, "cy").set_value(pt_to_emu(opt.height_pt));
 
+    Document* doc = document();
+    const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(generate_unique_drawing_id()));
+    ensure_attr(docPr, "id").set_value(static_cast<long long>(docpr_id));
     ensure_attr(docPr, "name") = "Text Box";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -690,7 +822,7 @@ TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
     bodyPr.append_attribute("bIns").set_value(ins_emu / 2);
     bodyPr.append_attribute("anchor") = "t";
 
-    return TextBox(to_handle(wsp), to_handle(content));
+    return TextBox(to_handle(wsp), to_handle(content), m_doc_anchor);
 }
 
 std::vector<TextBox> Paragraph::text_boxes() const {
@@ -699,7 +831,7 @@ std::vector<TextBox> Paragraph::text_boxes() const {
     for (const pugi::xpath_node& xp : node.select_nodes(".//wps:wsp")) {
         pugi::xml_node shape = xp.node();
         pugi::xml_node content = shape.child("wps:txbx").child("w:txbxContent");
-        if (content) res.emplace_back(to_handle(shape), to_handle(content));
+        if (content) res.emplace_back(to_handle(shape), to_handle(content), m_doc_anchor);
     }
     return res;
 }
@@ -761,7 +893,7 @@ void Paragraph::set_spacing(double before_pt, double after_pt, double line_multi
     pugi::xml_node sp = ensure_child(pPr, "w:spacing");
     ensure_attr(sp, "w:before").set_value(pt_to_twip(before_pt));
     ensure_attr(sp, "w:after").set_value(pt_to_twip(after_pt));
-    ensure_attr(sp, "w:line").set_value(static_cast<long long>(std::round(line_multiplier * 240.0)));
+    ensure_attr(sp, "w:line").set_value(safe_scale_round(line_multiplier, 240.0, 24LL, 31680LL));
     ensure_attr(sp, "w:lineRule") = "auto";
     sort_pPr(pPr);
 }
@@ -773,7 +905,7 @@ void Paragraph::set_line_spacing(double value, LineSpacingRule rule) {
     pugi::xml_node sp = ensure_child(pPr, "w:spacing");
     switch (rule) {
         case LineSpacingRule::Multiple:
-            ensure_attr(sp, "w:line").set_value(static_cast<long long>(std::round(value * 240.0)));
+            ensure_attr(sp, "w:line").set_value(safe_scale_round(value, 240.0, 24LL, 31680LL));
             ensure_attr(sp, "w:lineRule") = "auto";
             break;
         case LineSpacingRule::Exact:
@@ -896,7 +1028,10 @@ bool Paragraph::keep_lines_together() const noexcept {
 int Paragraph::add_bookmark(std::string_view name, int bookmark_id) {
     pugi::xml_node node = to_node(m_handle);
     if (!node || name.empty()) return -1;
-    const int id = (bookmark_id >= 0) ? bookmark_id : generate_unique_bookmark_id();
+    Document* doc = document();
+    const int id = (bookmark_id >= 0)
+        ? bookmark_id
+        : (doc ? doc->next_bookmark_id() : generate_unique_bookmark_id());
 
     pugi::xml_node bm_start = node.append_child("w:bookmarkStart");
     ensure_attr(bm_start, "w:id").set_value(id);
@@ -913,7 +1048,10 @@ TextRun Paragraph::add_bookmarked_run(std::string_view bookmark_name,
                                       int bookmark_id) {
     pugi::xml_node node = to_node(m_handle);
     if (!node) return TextRun{};
-    const int id = (bookmark_id >= 0) ? bookmark_id : generate_unique_bookmark_id();
+    Document* doc = document();
+    const int id = (bookmark_id >= 0)
+        ? bookmark_id
+        : (doc ? doc->next_bookmark_id() : generate_unique_bookmark_id());
 
     if (!bookmark_name.empty()) {
         pugi::xml_node bm_start = node.append_child("w:bookmarkStart");

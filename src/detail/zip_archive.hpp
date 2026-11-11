@@ -1,8 +1,17 @@
 #pragma once
 
 #include "docxlite/types.hpp"
-#include "miniz.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "miniz.h"
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
+
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -59,6 +68,67 @@ class ZipReaderGuard {
     bool m_initialized = false;
     std::size_t m_total_extracted_bytes = 0;
 
+    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size в заголовках ZIP (пункт 3.3)
+    struct SafeExtractStreamCtx {
+        unsigned char* buffer = nullptr;
+        std::size_t capacity = 0;
+        std::size_t size = 0;
+        std::size_t max_allowed_part = 0;
+        std::size_t max_allowed_remaining_total = 0;
+        std::uint64_t compressed_size = 1;
+        double max_ratio = 1000.0;
+        bool limit_exceeded = false;
+        bool alloc_failed = false;
+    };
+
+    static size_t safe_extract_write_callback(void* pOpaque,
+                                              mz_uint64 /*file_ofs*/,
+                                              const void* pBuf,
+                                              size_t n) noexcept {
+        auto* ctx = static_cast<SafeExtractStreamCtx*>(pOpaque);
+        if (!ctx || n == 0) return n;
+
+        if (n > ctx->max_allowed_part - ctx->size ||
+            n > ctx->max_allowed_remaining_total - ctx->size) {
+            ctx->limit_exceeded = true;
+            return 0;
+        }
+
+        const std::size_t new_size = ctx->size + n;
+        if (new_size > 4096) {
+            const double ratio = static_cast<double>(new_size) / static_cast<double>(ctx->compressed_size);
+            if (ratio > ctx->max_ratio) {
+                ctx->limit_exceeded = true;
+                return 0;
+            }
+        }
+
+        if (new_size > ctx->capacity) {
+            std::size_t new_cap = (ctx->capacity == 0) ? 4096 : ctx->capacity;
+            while (new_cap < new_size) {
+                if (new_cap > ctx->max_allowed_part / 2) {
+                    new_cap = ctx->max_allowed_part;
+                    break;
+                }
+                new_cap *= 2;
+            }
+            if (new_cap < new_size) new_cap = new_size;
+            auto* new_buf = static_cast<unsigned char*>(std::realloc(ctx->buffer, new_cap));
+            if (!new_buf) {
+                ctx->alloc_failed = true;
+                return 0;
+            }
+            ctx->buffer = new_buf;
+            ctx->capacity = new_cap;
+        }
+
+        if (pBuf) {
+            std::memcpy(ctx->buffer + ctx->size, pBuf, n);
+        }
+        ctx->size = new_size;
+        return n;
+    }
+
 public:
     ZipReaderGuard() noexcept { std::memset(&m_zip, 0, sizeof(m_zip)); }
     ~ZipReaderGuard() { close(); }
@@ -89,7 +159,6 @@ public:
         return m_initialized;
     }
 
-    // Безопасное извлечение файла в кучу с защитой от ZIP-бомб и превышения квот памяти
     [[nodiscard]] MzHeapBuffer extract_part_safe(int file_index,
                                                  const SecurityLimits& limits,
                                                  std::size_t& out_size,
@@ -122,15 +191,15 @@ public:
             return nullptr;
         }
 
-        if (m_total_extracted_bytes + static_cast<std::size_t>(stat.m_uncomp_size) > limits.max_total_xml_bytes) {
+        if (m_total_extracted_bytes > limits.max_total_xml_bytes ||
+            stat.m_uncomp_size > limits.max_total_xml_bytes - m_total_extracted_bytes) {
             out_err = ErrorCode::DecompressionLimitExceeded;
             out_msg = "Суммарный объем распакованных XML-данных превысил квоту RAM (max_total_xml_bytes)";
             return nullptr;
         }
 
-        // Проверка аномальной степени сжатия для нетривиальных частей (> 4 КБ после распаковки)
+        const std::uint64_t comp = (stat.m_comp_size == 0) ? 1 : stat.m_comp_size;
         if (stat.m_uncomp_size > 4096) {
-            const std::uint64_t comp = (stat.m_comp_size == 0) ? 1 : stat.m_comp_size;
             const double ratio = static_cast<double>(stat.m_uncomp_size) / static_cast<double>(comp);
             if (ratio > limits.max_compression_ratio) {
                 out_err = ErrorCode::DecompressionLimitExceeded;
@@ -139,17 +208,50 @@ public:
             }
         }
 
-        size_t extracted_sz = 0;
-        MzHeapBuffer buf(mz_zip_reader_extract_to_heap(&m_zip, static_cast<mz_uint>(file_index), &extracted_sz, 0));
-        if (!buf) {
-            out_err = ErrorCode::ZipExtractionFailed;
-            out_msg = "Ошибка декомпрессии данных miniz";
+        SafeExtractStreamCtx ctx{};
+        ctx.max_allowed_part = limits.max_single_part_bytes;
+        ctx.max_allowed_remaining_total = limits.max_total_xml_bytes - m_total_extracted_bytes;
+        ctx.compressed_size = comp;
+        ctx.max_ratio = limits.max_compression_ratio;
+
+        if (stat.m_uncomp_size > 0 && stat.m_uncomp_size <= 16ULL * 1024ULL * 1024ULL) {
+            const auto initial_cap = static_cast<std::size_t>(stat.m_uncomp_size);
+            ctx.buffer = static_cast<unsigned char*>(std::malloc(initial_cap));
+            if (ctx.buffer) ctx.capacity = initial_cap;
+        }
+
+        const mz_bool ok = mz_zip_reader_extract_to_callback(
+            &m_zip,
+            static_cast<mz_uint>(file_index),
+            &ZipReaderGuard::safe_extract_write_callback,
+            &ctx,
+            0
+        );
+
+        if (!ok || ctx.limit_exceeded || ctx.alloc_failed) {
+            std::free(ctx.buffer);
+            if (ctx.limit_exceeded) {
+                out_err = ErrorCode::DecompressionLimitExceeded;
+                out_msg = "Превышен лимит безопасности во время потоковой распаковки (защита от спуфинга ZIP-бомбы)";
+            } else {
+                out_err = ErrorCode::ZipExtractionFailed;
+                out_msg = "Ошибка декомпрессии данных miniz";
+            }
             return nullptr;
         }
 
-        m_total_extracted_bytes += extracted_sz;
-        out_size = extracted_sz;
-        return buf;
+        if (!ctx.buffer) {
+            ctx.buffer = static_cast<unsigned char*>(std::malloc(1));
+            if (!ctx.buffer) {
+                out_err = ErrorCode::ZipExtractionFailed;
+                out_msg = "Не удалось выделить буфер памяти";
+                return nullptr;
+            }
+        }
+
+        m_total_extracted_bytes += ctx.size;
+        out_size = ctx.size;
+        return MzHeapBuffer(ctx.buffer);
     }
 
     void close() noexcept {
@@ -214,7 +316,11 @@ public:
         return m_finalized;
     }
 
-    bool finalize_to_memory(std::vector<std::byte>& out_buffer) noexcept {
+    // Оптимизация (пункт 4.4): прямая финализация как в std::vector<std::byte>, так и в std::vector<std::uint8_t>
+    // без промежуточного буфера и двойного копирования в куче
+    template <typename ByteT>
+        requires (sizeof(ByteT) == 1)
+    bool finalize_to_memory(std::vector<ByteT>& out_buffer) noexcept {
         if (!m_initialized || !m_is_heap || m_finalized) return false;
         void* buf = nullptr;
         size_t sz = 0;
@@ -224,7 +330,7 @@ public:
         m_finalized = true;
         MzHeapBuffer guard(buf);
         if (buf && sz > 0) {
-            const auto* ptr = static_cast<const std::byte*>(buf);
+            const auto* ptr = static_cast<const ByteT*>(buf);
             out_buffer.assign(ptr, ptr + sz);
         } else {
             out_buffer.clear();
