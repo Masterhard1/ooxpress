@@ -15,21 +15,43 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: "Linux (Ubuntu / GCC)"
+          - name: "Linux (Ubuntu / GCC Release)"
             os: ubuntu-latest
             cc: gcc
             cxx: g++
             build_type: Release
+            sanitizers: OFF
+            shared: OFF
 
-          - name: "Linux (Ubuntu / Clang)"
+          - name: "Linux (Ubuntu / Clang + ASan/UBSan)"
             os: ubuntu-latest
             cc: clang
             cxx: clang++
-            build_type: Release
+            build_type: Debug
+            sanitizers: ON
+            shared: OFF
 
-          - name: "Windows (MSVC)"
+          - name: "Linux (Ubuntu / GCC Shared Library)"
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Release
+            sanitizers: OFF
+            shared: ON
+
+          - name: "macOS (AppleClang Release)"
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
+            sanitizers: OFF
+            shared: OFF
+
+          - name: "Windows (MSVC Release)"
             os: windows-latest
             build_type: Release
+            sanitizers: OFF
+            shared: OFF
 
     steps:
       - name: Checkout repository
@@ -44,11 +66,22 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
-        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+          -DDOCXLITE_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
+          -DDOCXLITE_BUILD_TESTS=ON
+          -DDOCXLITE_BUILD_EXAMPLES=ON
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
-        run: cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+        run: >
+          cmake -B build -G "Ninja"
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+          -DDOCXLITE_BUILD_TESTS=ON
+          -DDOCXLITE_BUILD_EXAMPLES=ON
 
       - name: Build Library, Tests and Examples
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -56,15 +89,16 @@ jobs:
       - name: Run Integration Tests via CTest
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
-      - name: Run Examples (Linux / macOS)
+      - name: Run Examples & Validate Generated DOCX (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
           cd build
           ./01_basic_report
           ./02_tables_and_charts
           ./03_mail_merge_invoice
+          python3 ../scripts/validate_docx.py 01_basic_report.docx 02_tables_and_charts.docx 03_mail_merge_invoice.docx
 
-      - name: Run Examples (Windows)
+      - name: Run Examples & Validate Generated DOCX (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -72,26 +106,4 @@ jobs:
           & "./01_basic_report.exe"
           & "./02_tables_and_charts.exe"
           & "./03_mail_merge_invoice.exe"
-
-      - name: Verify Generated Examples Output (Linux / macOS)
-        if: runner.os != 'Windows'
-        run: |
-          if [ -s "build/01_basic_report.docx" ] || [ -s "01_basic_report.docx" ]; then
-            echo "Примеры успешно сгенерировали .docx файлы!"
-          else
-            echo "Ошибка: выходные файлы примеров не найдены!"
-            exit 1
-          fi
-
-      - name: Verify Generated Examples Output (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $paths = @("build/01_basic_report.docx", "01_basic_report.docx", "build/Release/01_basic_report.docx")
-          $found = $paths | Where-Object { (Test-Path $_) -and ((Get-Item $_).Length -gt 0) }
-          if ($found) {
-            Write-Host "Файлы примеров успешно найдены: $found"
-          } else {
-            Write-Error "Выходные файлы примеров не найдены!"
-            exit 1
-          }
+          python ../scripts/validate_docx.py 01_basic_report.docx 02_tables_and_charts.docx 03_mail_merge_invoice.docx

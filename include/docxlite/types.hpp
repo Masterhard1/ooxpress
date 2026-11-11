@@ -57,7 +57,7 @@ struct CommentInfo {
     int id = 0;
     std::string author;
     std::string initials;
-    std::string date_iso8601 = "2026-11-07T00:00:00Z";
+    std::string date_iso8601;
     std::string text;
 };
 
@@ -107,6 +107,7 @@ struct TextStyle {
     std::string font_family;                   // Имя шрифта, например "Times New Roman" или "Calibri"
     std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta"
     std::string background_hex;                // Фоновая заливка символов текста в HEX (shading)
+    std::string style_id;                      // Именованный символьный стиль (<w:rStyle w:val="..."/>)
 };
 
 // Описание пользовательского именованного стиля абзаца или символов для word/styles.xml
@@ -372,8 +373,8 @@ struct DocumentProperties {
     std::string company = "DocxLite";
     std::string application = "DocxLite";
     std::string app_version = "1.0";
-    std::string created_iso8601 = "2026-11-07T00:00:00Z";
-    std::string modified_iso8601 = "2026-11-07T00:00:00Z";
+    std::string created_iso8601;
+    std::string modified_iso8601;
 };
 
 // Информация о найденной гиперссылке (внешней r:id или внутренней w:anchor)

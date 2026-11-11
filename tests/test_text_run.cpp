@@ -36,6 +36,7 @@ int rpr_tag_rank(std::string_view name) noexcept {
     if (name == "w:u")         return 160;
     if (name == "w:shd")       return 180;
     if (name == "w:vertAlign") return 190;
+    if (name == "w:lang")      return 210;
     return 999;
 }
 
@@ -47,7 +48,7 @@ int main() {
 
     auto p = doc.add_paragraph();
 
-    // 1. Проверка установки свойств в произвольном порядке и строгой сортировки sort_rPr (CT_RPr)
+    // 1. Проверка установки свойств в произвольном порядке, символьного стиля <w:rStyle> и строгой сортировки sort_rPr (CT_RPr)
     auto run = p.add_run("Formatted Run");
     run.set_vertical_align(docxlite::VerticalAlign::Superscript);
     run.set_background("EFEFEF");
@@ -59,7 +60,10 @@ int main() {
     run.set_italic(true);
     run.set_bold(true);
     run.set_font_family("Calibri");
+    run.set_style_id("CodeInline");
 
+    TEST_CHECK(run.style_id() == "CodeInline");
+    TEST_CHECK(run.style().style_id == "CodeInline");
     TEST_CHECK(run.is_bold());
     TEST_CHECK(run.is_italic());
     TEST_CHECK(run.is_underline());
@@ -73,8 +77,10 @@ int main() {
 
     pugi::xml_node rPr = run.raw_node().child("w:rPr");
     TEST_CHECK(static_cast<bool>(rPr));
+    TEST_CHECK(static_cast<bool>(rPr.child("w:rStyle")));
     TEST_CHECK(static_cast<bool>(rPr.child("w:bCs")));
     TEST_CHECK(static_cast<bool>(rPr.child("w:iCs")));
+    TEST_CHECK(std::strcmp(rPr.child("w:rFonts").attribute("w:eastAsia").as_string(), "Calibri") == 0);
 
     int prev_rank = -1;
     for (pugi::xml_node child : rPr.children()) {
@@ -83,6 +89,13 @@ int main() {
         prev_rank = current_rank;
     }
 
+    // Проверяем, что вызов set_style({}) сохраняет сторонние неуправляемые дочерние узлы в <w:rPr> (например, <w:lang>)
+    rPr.append_child("w:lang").append_attribute("w:val") = "ru-RU";
+    run.set_style({});
+    TEST_CHECK(static_cast<bool>(run.raw_node().child("w:rPr").child("w:lang")));
+    TEST_CHECK(!run.is_bold());
+    TEST_CHECK(run.style_id().empty());
+
     // 2. Проверка xml:space="preserve" и переносов строк '\n' -> <w:br/>
     auto run_spaces = p.add_run("  leading and  double spaces\nand second line ");
     pugi::xml_node first_t = run_spaces.raw_node().child("w:t");
@@ -90,10 +103,13 @@ int main() {
     TEST_CHECK(std::strcmp(first_t.attribute("xml:space").as_string(), "preserve") == 0);
     TEST_CHECK(static_cast<bool>(run_spaces.raw_node().child("w:br")));
 
-    // 3. Проверка цветов темы Office и символов <w:sym>
+    // 3. Проверка цветов темы Office, санитизации короткого HEX (#F00 -> FF0000) и символов <w:sym>
     auto run_theme = p.add_run("Accent Text");
     run_theme.set_theme_color(docxlite::ThemeColor::Accent1, "BF", "");
     TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::Accent1);
+
+    run_theme.set_color("#f0a");
+    TEST_CHECK(run_theme.color() == "FF00AA");
 
     auto run_sym = p.add_symbol("Wingdings", "#F0FC");
     TEST_CHECK(run_sym.is_symbol());

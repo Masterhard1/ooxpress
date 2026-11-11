@@ -75,6 +75,19 @@ int main() {
     TEST_CHECK(tbl.cell(1, 1).vertical_alignment() == docxlite::CellVerticalAlign::Center);
     TEST_CHECK(tbl.cell(1, 1).no_wrap());
 
+    // Проверка вложенной таблицы внутри ячейки (TableCell::add_table / TableCell::tables)
+    auto nested_tbl = tbl.cell(3, 0).add_table(2, 2);
+    TEST_CHECK(nested_tbl.is_valid());
+    nested_tbl.cell(0, 0).set_text("Вложенная А1");
+    nested_tbl.cell(1, 1).set_text("Вложенная Б2");
+    TEST_CHECK(tbl.cell(3, 0).tables().size() == 1);
+    TEST_CHECK(tbl.cell(3, 0).text().find("Вложенная А1") != std::string::npos);
+
+    // Проверка синхронизации <w:tblGrid> при вызове TableRow::add_cell()
+    tbl.rows()[3].add_cell("Дополнительная 5-я колонка");
+    TEST_CHECK(tbl.column_count() == 5);
+    TEST_CHECK(tbl.column_widths().size() == 5);
+
     // Проверка инвариантов ECMA-376: наличие <w:tblGrid> и завершающего <w:p> в каждой <w:tc>
     pugi::xml_node raw_tbl = tbl.raw_node();
     TEST_CHECK(static_cast<bool>(raw_tbl.child("w:tblGrid")));

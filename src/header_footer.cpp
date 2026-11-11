@@ -11,21 +11,14 @@ HeaderFooter::HeaderFooter(detail::XmlNodeHandle handle, Document* doc) noexcept
 
 std::string HeaderFooter::text() const {
     std::string res;
-    for (const auto& p : paragraphs()) {
-        res += p.text();
-        res += '\n';
-    }
-    for (const auto& tbl : tables()) {
-        for (const auto& row : tbl.rows()) {
-            for (const auto& cell : row.cells()) {
-                res += cell.text();
-            }
-        }
+    if (is_valid()) {
+        collect_block_container_text(to_node(m_handle), m_doc_anchor, res);
     }
     return res;
 }
 
 void HeaderFooter::clear() {
+    if (!is_valid()) return;
     pugi::xml_node node = to_node(m_handle);
     while (pugi::xml_node c = node.first_child()) {
         node.remove_child(c);
@@ -34,6 +27,7 @@ void HeaderFooter::clear() {
 
 std::vector<Paragraph> HeaderFooter::paragraphs() const {
     std::vector<Paragraph> res;
+    if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node p : node.children("w:p")) {
         res.emplace_back(to_handle(p), m_doc_anchor);
@@ -42,8 +36,8 @@ std::vector<Paragraph> HeaderFooter::paragraphs() const {
 }
 
 Paragraph HeaderFooter::add_paragraph(std::string_view text, const TextStyle& style) {
+    if (!is_valid()) return Paragraph{};
     pugi::xml_node node = to_node(m_handle);
-    if (!node) return Paragraph{};
     pugi::xml_node p = node.append_child("w:p");
     Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
@@ -52,6 +46,7 @@ Paragraph HeaderFooter::add_paragraph(std::string_view text, const TextStyle& st
 
 std::vector<Table> HeaderFooter::tables() const {
     std::vector<Table> res;
+    if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node tbl : node.children("w:tbl")) {
         res.emplace_back(to_handle(tbl), m_doc_anchor);
@@ -60,8 +55,8 @@ std::vector<Table> HeaderFooter::tables() const {
 }
 
 Table HeaderFooter::add_table(size_t rows, size_t cols) {
+    if (!is_valid()) return Table{};
     pugi::xml_node node = to_node(m_handle);
-    if (!node) return Table{};
     pugi::xml_node tbl = node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
     return Table(to_handle(tbl), m_doc_anchor);

@@ -96,7 +96,7 @@ public:
     Document& operator=(const Document&) = delete;
 
     // Стабильный косвенный указатель на текущий активный экземпляр Document (переживает std::move,
-    // но автоматически обнуляется при переоткрытии документа через open / create_empty)
+    // автоматически обнуляется при переоткрытии документа и при вызове ~Document())
     [[nodiscard]] detail::DocumentAnchorPtr self_anchor() const noexcept;
 
     // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
@@ -184,7 +184,7 @@ public:
                     std::string_view text,
                     std::string_view author = "DocxLite",
                     std::string_view initials = "DL",
-                    std::string_view date_iso8601 = "2026-11-07T00:00:00Z");
+                    std::string_view date_iso8601 = "");
     [[nodiscard]] std::vector<CommentInfo> comments() const;
     void accept_all_revisions_and_strip_comments();
 

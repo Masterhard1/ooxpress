@@ -58,6 +58,8 @@ int main() {
         });
 
         doc.add_table_of_contents("Содержание документа", 3);
+        TEST_CHECK(!doc.update_fields_on_open());
+        doc.set_update_fields_on_open(true);
         TEST_CHECK(doc.update_fields_on_open());
 
         auto h1 = doc.add_paragraph("1. Введение");

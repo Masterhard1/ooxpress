@@ -32,6 +32,10 @@ public:
     [[nodiscard]] TextStyle get_style() const { return style(); }
     void set_style(const TextStyle& style);
 
+    // Именованный символьный стиль из word/styles.xml (<w:rStyle w:val="..."/>)
+    [[nodiscard]] std::string style_id() const;
+    void set_style_id(std::string_view id);
+
     [[nodiscard]] bool is_bold() const noexcept;
     void set_bold(bool enable);
 

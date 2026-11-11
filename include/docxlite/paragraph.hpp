@@ -86,7 +86,7 @@ public:
     int add_comment(std::string_view text,
                     std::string_view author = "DocxLite",
                     std::string_view initials = "DL",
-                    std::string_view date_iso8601 = "2026-11-07T00:00:00Z");
+                    std::string_view date_iso8601 = "");
 
     // Вставка векторной фигуры в абзац
     TextRun add_shape(const ShapeInfo& shape);

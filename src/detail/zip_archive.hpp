@@ -11,6 +11,7 @@
 #  pragma GCC diagnostic pop
 #endif
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace docxlite::detail {
@@ -86,8 +88,9 @@ class ZipReaderGuard {
     FILE* m_file = nullptr;
     bool m_initialized = false;
     std::size_t m_total_extracted_bytes = 0;
+    std::uint64_t m_archive_total_bytes = 0;
 
-    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size в заголовках ZIP
+    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size и stat.m_comp_size в заголовках ZIP
     struct SafeExtractStreamCtx {
         unsigned char* buffer = nullptr;
         std::size_t capacity = 0;
@@ -157,6 +160,10 @@ public:
 
     bool open_file(const std::filesystem::path& path) noexcept {
         close();
+        std::error_code ec;
+        const auto fsz = std::filesystem::file_size(path, ec);
+        if (ec || fsz == 0) return false;
+        m_archive_total_bytes = static_cast<std::uint64_t>(fsz);
 #ifdef _WIN32
         m_file = _wfopen(path.c_str(), L"rb");
 #else
@@ -167,6 +174,7 @@ public:
         if (!m_initialized) {
             std::fclose(m_file);
             m_file = nullptr;
+            m_archive_total_bytes = 0;
         }
         return m_initialized;
     }
@@ -174,7 +182,11 @@ public:
     bool open_memory(std::span<const std::byte> buffer) noexcept {
         close();
         if (buffer.empty()) return false;
+        m_archive_total_bytes = buffer.size();
         m_initialized = (mz_zip_reader_init_mem(&m_zip, buffer.data(), buffer.size(), 0) != 0);
+        if (!m_initialized) {
+            m_archive_total_bytes = 0;
+        }
         return m_initialized;
     }
 
@@ -204,6 +216,12 @@ public:
             return nullptr;
         }
 
+        if (m_archive_total_bytes > 0 && stat.m_comp_size > m_archive_total_bytes) {
+            out_err = ErrorCode::InvalidZipArchive;
+            out_msg = "Поврежденный заголовок ZIP-записи: сжатый размер превышает размер архива";
+            return nullptr;
+        }
+
         if (stat.m_uncomp_size > limits.max_single_part_bytes) {
             out_err = ErrorCode::DecompressionLimitExceeded;
             out_msg = "Размер распакованной части превышает допустимый лимит безопасности (max_single_part_bytes)";
@@ -217,7 +235,11 @@ public:
             return nullptr;
         }
 
-        const std::uint64_t comp = (stat.m_comp_size == 0) ? 1 : stat.m_comp_size;
+        std::uint64_t comp = (stat.m_comp_size == 0) ? 1 : stat.m_comp_size;
+        if (m_archive_total_bytes > 0 && comp > m_archive_total_bytes) {
+            comp = m_archive_total_bytes;
+        }
+
         if (stat.m_uncomp_size > 4096) {
             const double ratio = static_cast<double>(stat.m_uncomp_size) / static_cast<double>(comp);
             if (ratio > limits.max_compression_ratio) {
@@ -283,6 +305,7 @@ public:
             m_file = nullptr;
         }
         m_total_extracted_bytes = 0;
+        m_archive_total_bytes = 0;
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_initialized; }
@@ -335,7 +358,6 @@ public:
         return m_finalized;
     }
 
-    // Прямая финализация как в std::vector<std::byte>, так и в std::vector<std::uint8_t>
     template <typename ByteT>
         requires (sizeof(ByteT) == 1)
     bool finalize_to_memory(std::vector<ByteT>& out_buffer) {

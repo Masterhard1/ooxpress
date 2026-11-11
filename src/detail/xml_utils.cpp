@@ -1,7 +1,16 @@
 #include "xml_utils.hpp"
+#include "docxlite/paragraph.hpp"
+#include "docxlite/table.hpp"
 
 #include <atomic>
+#include <cctype>
+#include <charconv>
+#include <chrono>
 #include <cstring>
+#include <ctime>
+#include <deque>
+#include <format>
+#include <mutex>
 #include <utility>
 
 namespace docxlite::detail {
@@ -9,7 +18,21 @@ namespace docxlite::detail {
 namespace {
 std::atomic<std::size_t> g_drawing_id{100};
 std::atomic<int> g_bookmark_id{1};
+
+std::mutex g_anchor_pool_mutex;
+// std::deque гарантирует стабильность адресов элементов при push_back
+std::deque<Document*> g_anchor_pool;
 } // namespace
+
+Document** allocate_document_anchor(Document* initial_owner) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(g_anchor_pool_mutex);
+        g_anchor_pool.push_back(initial_owner);
+        return &g_anchor_pool.back();
+    } catch (...) {
+        return nullptr;
+    }
+}
 
 std::string path_to_utf8(const std::filesystem::path& p) {
     const auto u8 = p.u8string();
@@ -40,14 +63,48 @@ std::string normalize_opc_target(std::string_view target, std::string_view defau
     return res;
 }
 
+double parse_double_invariant(std::string_view sv, double default_val) noexcept {
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) {
+        sv.remove_suffix(1);
+    }
+    if (sv.empty()) return default_val;
+    if (sv.front() == '+') sv.remove_prefix(1);
+
+    double result = default_val;
+    const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), result);
+    if (ec == std::errc{} && std::isfinite(result)) {
+        return result;
+    }
+    return default_val;
+}
+
+// Итеративный обход дерева в глубину без рекурсии и без выделения памяти в куче (O(1) RAM)
 pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept {
     if (!root || !tag_name) return pugi::xml_node{};
-    for (pugi::xml_node child = root.first_child(); child; child = child.next_sibling()) {
-        if (std::strcmp(child.name(), tag_name) == 0) {
-            return child;
+
+    pugi::xml_node cur = root.first_child();
+    std::size_t depth = 1;
+
+    while (cur && cur != root) {
+        if (std::strcmp(cur.name(), tag_name) == 0) {
+            return cur;
         }
-        if (pugi::xml_node found = find_descendant(child, tag_name)) {
-            return found;
+        if (depth < kMaxDomDepth && cur.first_child()) {
+            cur = cur.first_child();
+            ++depth;
+        } else if (cur.next_sibling()) {
+            cur = cur.next_sibling();
+        } else {
+            while (cur && cur != root && !cur.next_sibling()) {
+                cur = cur.parent();
+                if (depth > 0) --depth;
+            }
+            if (cur && cur != root) {
+                cur = cur.next_sibling();
+            }
         }
     }
     return pugi::xml_node{};
@@ -74,10 +131,105 @@ void ensure_min_bookmark_id(int min_id) noexcept {
 }
 
 std::string_view clean_hex(std::string_view hex) noexcept {
+    while (!hex.empty() && std::isspace(static_cast<unsigned char>(hex.front()))) {
+        hex.remove_prefix(1);
+    }
+    while (!hex.empty() && std::isspace(static_cast<unsigned char>(hex.back()))) {
+        hex.remove_suffix(1);
+    }
     if (!hex.empty() && hex.front() == '#') {
         hex.remove_prefix(1);
     }
     return hex;
+}
+
+std::string sanitize_hex_color(std::string_view hex, std::string_view fallback) {
+    hex = clean_hex(hex);
+    if (hex.empty() || ascii_iequals(hex, "auto")) {
+        return std::string(fallback);
+    }
+    auto is_hex_char = [](char c) noexcept {
+        return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+    };
+    if (hex.size() == 6 && std::all_of(hex.begin(), hex.end(), is_hex_char)) {
+        std::string res(hex);
+        for (char& c : res) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        return res;
+    }
+    if (hex.size() == 3 && std::all_of(hex.begin(), hex.end(), is_hex_char)) {
+        std::string res;
+        res.reserve(6);
+        for (char c : hex) {
+            const char up = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            res.push_back(up);
+            res.push_back(up);
+        }
+        return res;
+    }
+    return std::string(fallback);
+}
+
+std::string sanitize_bookmark_name(std::string_view name) {
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) {
+        name.remove_prefix(1);
+    }
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) {
+        name.remove_suffix(1);
+    }
+    if (name.empty()) return {};
+
+    std::string res;
+    res.reserve(std::min<std::size_t>(name.size(), 40));
+    for (char c : name) {
+        if (res.size() >= 40) break;
+        const auto uc = static_cast<unsigned char>(c);
+        if (std::isspace(uc) || c == '"' || c == '\'' || c == '<' || c == '>' || c == '&') {
+            res.push_back('_');
+        } else {
+            res.push_back(c);
+        }
+    }
+    if (!res.empty() && std::isdigit(static_cast<unsigned char>(res.front()))) {
+        res.insert(res.begin(), '_');
+        if (res.size() > 40) res.resize(40);
+    }
+    return res;
+}
+
+std::string current_iso8601_utc() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm utc_tm{};
+#if defined(_WIN32)
+    gmtime_s(&utc_tm, &t);
+#else
+    gmtime_r(&t, &utc_tm);
+#endif
+    return std::format("{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}Z",
+                       utc_tm.tm_year + 1900,
+                       utc_tm.tm_mon + 1,
+                       utc_tm.tm_mday,
+                       utc_tm.tm_hour,
+                       utc_tm.tm_min,
+                       utc_tm.tm_sec);
+}
+
+bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string_view local_name(std::string_view qname) noexcept {
+    const std::size_t colon = qname.find(':');
+    return (colon == std::string_view::npos) ? qname : qname.substr(colon + 1);
 }
 
 std::string escape_xml(std::string_view s) {
@@ -236,6 +388,27 @@ pugi::xml_node ensure_child(pugi::xml_node parent, const char* name) {
     return c ? c : parent.append_child(name);
 }
 
+pugi::xml_node find_child_by_local_name(pugi::xml_node parent, std::string_view expected_local) noexcept {
+    for (pugi::xml_node c : parent.children()) {
+        if (c.type() == pugi::node_element && local_name(c.name()) == expected_local) {
+            return c;
+        }
+    }
+    return pugi::xml_node{};
+}
+
+pugi::xml_node ensure_root_element(pugi::xml_document& doc, const char* default_qname, std::string_view expected_local) {
+    if (pugi::xml_node found = find_child_by_local_name(doc, expected_local)) {
+        return found;
+    }
+    for (pugi::xml_node c : doc.children()) {
+        if (c.type() == pugi::node_element) {
+            return c;
+        }
+    }
+    return doc.append_child(default_qname);
+}
+
 pugi::xml_attribute ensure_attr(pugi::xml_node node, const char* name) {
     pugi::xml_attribute a = node.attribute(name);
     return a ? a : node.append_attribute(name);
@@ -288,13 +461,12 @@ void write_border_node(pugi::xml_node b, const Border& border, bool include_spac
     ensure_attr(b, "w:val") = border_style_to_string(border.style);
     ensure_attr(b, "w:sz").set_value(pt_to_eighth_pt(border.size_pt));
     if (include_space) {
-        ensure_attr(b, "w:space").set_value(static_cast<long long>(std::round(border.space_pt)));
+        ensure_attr(b, "w:space").set_value(static_cast<long long>(std::round(std::max(0.0, border.space_pt))));
     } else {
         ensure_attr(b, "w:space").set_value(0);
     }
-    auto clean = clean_hex(border.color_hex);
-    if (clean.empty()) clean = "auto";
-    ensure_attr(b, "w:color").set_value(clean.data(), clean.size());
+    const std::string clean = sanitize_hex_color(border.color_hex, "auto");
+    ensure_attr(b, "w:color").set_value(clean.c_str());
 }
 
 void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) {
@@ -337,7 +509,6 @@ void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) 
     }
 }
 
-// Полный XSD-сортировщик для <w:rPr> согласно схеме CT_RPr (ISO/IEC 29500-1 / ECMA-376)
 void sort_rPr(pugi::xml_node rPr) {
     sort_children_by_rank(rPr, [](const char* name) noexcept -> int {
         if (std::strcmp(name, "w:rStyle") == 0)          return 10;
@@ -564,7 +735,6 @@ void sort_pg_borders(pugi::xml_node borders) {
     });
 }
 
-// Сортировщик <w:settings> согласно схеме CT_Settings в wml.xsd
 void sort_settings(pugi::xml_node settings) {
     sort_children_by_rank(settings, [](const char* name) noexcept -> int {
         if (std::strcmp(name, "w:writeProtection") == 0)                  return 10;
@@ -669,36 +839,36 @@ void sort_settings(pugi::xml_node settings) {
     });
 }
 
-// Сортировщик <Properties> в docProps/app.xml согласно схеме shared-documentPropertiesExtended.xsd
 void sort_app_props(pugi::xml_node props) {
     sort_children_by_rank(props, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "Template") == 0)              return 10;
-        if (std::strcmp(name, "Manager") == 0)               return 20;
-        if (std::strcmp(name, "Company") == 0)               return 30;
-        if (std::strcmp(name, "Pages") == 0)                 return 40;
-        if (std::strcmp(name, "Words") == 0)                 return 50;
-        if (std::strcmp(name, "Characters") == 0)            return 60;
-        if (std::strcmp(name, "PresentationFormat") == 0)    return 70;
-        if (std::strcmp(name, "Lines") == 0)                 return 80;
-        if (std::strcmp(name, "Paragraphs") == 0)            return 90;
-        if (std::strcmp(name, "Slides") == 0)                return 100;
-        if (std::strcmp(name, "Notes") == 0)                 return 110;
-        if (std::strcmp(name, "TotalTime") == 0)             return 120;
-        if (std::strcmp(name, "HiddenSlides") == 0)          return 130;
-        if (std::strcmp(name, "MMClips") == 0)               return 140;
-        if (std::strcmp(name, "ScaleCrop") == 0)             return 150;
-        if (std::strcmp(name, "HeadingPairs") == 0)          return 160;
-        if (std::strcmp(name, "TitlesOfParts") == 0)         return 170;
-        if (std::strcmp(name, "LinksUpToDate") == 0)         return 180;
-        if (std::strcmp(name, "CharactersWithSpaces") == 0)  return 190;
-        if (std::strcmp(name, "SharedDoc") == 0)             return 200;
-        if (std::strcmp(name, "HyperlinkBase") == 0)         return 210;
-        if (std::strcmp(name, "HLinks") == 0)                return 220;
-        if (std::strcmp(name, "HyperlinksChanged") == 0)     return 230;
-        if (std::strcmp(name, "DigSig") == 0)                return 240;
-        if (std::strcmp(name, "Application") == 0)           return 250;
-        if (std::strcmp(name, "AppVersion") == 0)            return 260;
-        if (std::strcmp(name, "DocSecurity") == 0)           return 270;
+        std::string_view ln = local_name(name);
+        if (ln == "Template")              return 10;
+        if (ln == "Manager")               return 20;
+        if (ln == "Company")               return 30;
+        if (ln == "Pages")                 return 40;
+        if (ln == "Words")                 return 50;
+        if (ln == "Characters")            return 60;
+        if (ln == "PresentationFormat")    return 70;
+        if (ln == "Lines")                 return 80;
+        if (ln == "Paragraphs")            return 90;
+        if (ln == "Slides")                return 100;
+        if (ln == "Notes")                 return 110;
+        if (ln == "TotalTime")             return 120;
+        if (ln == "HiddenSlides")          return 130;
+        if (ln == "MMClips")               return 140;
+        if (ln == "ScaleCrop")             return 150;
+        if (ln == "HeadingPairs")          return 160;
+        if (ln == "TitlesOfParts")         return 170;
+        if (ln == "LinksUpToDate")         return 180;
+        if (ln == "CharactersWithSpaces")  return 190;
+        if (ln == "SharedDoc")             return 200;
+        if (ln == "HyperlinkBase")         return 210;
+        if (ln == "HLinks")                return 220;
+        if (ln == "HyperlinksChanged")     return 230;
+        if (ln == "DigSig")                return 240;
+        if (ln == "Application")           return 250;
+        if (ln == "AppVersion")            return 260;
+        if (ln == "DocSecurity")           return 270;
         return 999;
     });
 }
@@ -710,13 +880,64 @@ std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve
     return std::move(writer.xml);
 }
 
-void collect_math_text(pugi::xml_node node, std::string& out) {
-    if (std::strcmp(node.name(), "m:t") == 0) {
-        out += node.child_value();
+// Итеративный сбор математического текста из <m:t> с защитой от глубокой рекурсии
+void collect_math_text(pugi::xml_node root, std::string& out) {
+    if (!root) return;
+    if (std::strcmp(root.name(), "m:t") == 0) {
+        out += root.child_value();
         return;
     }
-    for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
-        collect_math_text(child, out);
+
+    pugi::xml_node cur = root.first_child();
+    std::size_t depth = 1;
+    while (cur && cur != root) {
+        if (std::strcmp(cur.name(), "m:t") == 0) {
+            out += cur.child_value();
+        }
+        if (depth < kMaxDomDepth && std::strcmp(cur.name(), "m:t") != 0 && cur.first_child()) {
+            cur = cur.first_child();
+            ++depth;
+        } else if (cur.next_sibling()) {
+            cur = cur.next_sibling();
+        } else {
+            while (cur && cur != root && !cur.next_sibling()) {
+                cur = cur.parent();
+                if (depth > 0) --depth;
+            }
+            if (cur && cur != root) {
+                cur = cur.next_sibling();
+            }
+        }
+    }
+}
+
+void collect_block_container_text(pugi::xml_node container,
+                                  DocumentAnchorPtr anchor,
+                                  std::string& out,
+                                  std::size_t depth) {
+    if (!container || depth >= kMaxDomDepth) return;
+    for (pugi::xml_node child : container.children()) {
+        std::string_view name = child.name();
+        if (name == "w:p") {
+            Paragraph p(to_handle(child), anchor);
+            out += p.text();
+            out += '\n';
+            for (const auto& tb : p.text_boxes()) {
+                if (pugi::xml_node tb_content = to_node(tb.content_handle())) {
+                    collect_block_container_text(tb_content, anchor, out, depth + 1);
+                }
+            }
+        } else if (name == "w:tbl") {
+            for (pugi::xml_node tr : child.children("w:tr")) {
+                for (pugi::xml_node tc : tr.children("w:tc")) {
+                    collect_block_container_text(tc, anchor, out, depth + 1);
+                }
+            }
+        } else if (name == "w:sdt") {
+            if (pugi::xml_node sdt_content = child.child("w:sdtContent")) {
+                collect_block_container_text(sdt_content, anchor, out, depth + 1);
+            }
+        }
     }
 }
 

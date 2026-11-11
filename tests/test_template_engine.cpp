@@ -44,6 +44,7 @@ int main() {
     r2.raw_node().child("w:rPr").append_child("w:lang").append_attribute("w:val") = "en-US";
 
     auto r3 = p_split.add_run("name", {.underline = true});
+    (void)r3;
 
     pugi::xml_node proof_end = raw_p.append_child("w:proofErr");
     proof_end.append_attribute("w:type") = "spellEnd";
@@ -65,18 +66,22 @@ int main() {
 
     doc.set_watermark("{{watermark_status}}");
 
-    // 4. Табличный Mail Merge ({{#items}} ... {{/items}})
+    // 4. Табличный Mail Merge ({{#items}} ... {{/items}}) с вложенной таблицей внутри клонируемой строки
+    // (регрессионный тест против Heap Use-After-Free и Second-Order Template Injection)
     auto tbl = doc.add_table(2, 3);
     tbl.set_column_widths({200.0, 80.0, 120.0});
     tbl.cell(0, 0).set_text("Наименование", {.bold = true});
     tbl.cell(0, 1).set_text("Кол-во", {.bold = true});
     tbl.cell(0, 2).set_text("Сумма", {.bold = true});
 
-    // Вторая строка содержит разорванный открывающий тег {{#items}} и поля
     auto cell_item = tbl.cell(1, 0);
     auto p_item = cell_item.paragraphs()[0];
     p_item.add_run("{{#");
     p_item.add_run("items}}{{title}}");
+
+    // Вкладываем дочернюю таблицу внутрь ячейки шаблонной строки
+    auto inner_tbl = cell_item.add_table(1, 1);
+    inner_tbl.cell(0, 0).set_text("Спецификация: {{spec_code}}");
 
     tbl.cell(1, 1).set_text("{{qty}}");
     tbl.cell(1, 2).set_text("{{price}}{{/items}}");
@@ -88,13 +93,15 @@ int main() {
         {"{{invoice_id}}", "INV-2026-99"},
         {"{{signer_name}}", "Иванов И.И."},
         {"{{box_note}}", "Оплата в течение 5 банковских дней"},
-        {"{{watermark_status}}", "ОПЛАЧЕНО"}
+        {"{{watermark_status}}", "ОПЛАЧЕНО"},
+        {"{{injected_secret}}", "DO_NOT_LEAK_GLOBAL_SECRET"}
     };
 
     std::vector<docxlite::TemplateRowData> items_rows = {
-        {{"title", "Серверный узел связи"}, {"qty", "2"}, {"price", "240 000 ₽"}},
-        {{"title", "Оптический трансивер"}, {"qty", "8"}, {"price", "32 000 ₽"}},
-        {{"title", "Монтажный комплект\n(стойка 42U)"}, {"qty", "1"}, {"price", "45 000 ₽"}}
+        {{"title", "Серверный узел связи"}, {"spec_code", "SRV-01"}, {"qty", "2"}, {"price", "240 000 ₽"}},
+        // Вторая строка содержит строку "{{injected_secret}}", которая НЕ должна замениться глобальным словарем
+        {{"title", "Тест инъекции {{injected_secret}}"}, {"spec_code", "SEC-02"}, {"qty", "8"}, {"price", "32 000 ₽"}},
+        {{"title", "Монтажный комплект\n(стойка 42U)"}, {"spec_code", "RACK-42"}, {"qty", "1"}, {"price", "45 000 ₽"}}
     };
 
     const std::size_t ops = doc.render_template(globals, {{"items", items_rows}});
@@ -121,11 +128,14 @@ int main() {
     TEST_CHECK(ftr.text().find("Иванов И.И.") != std::string::npos);
     TEST_CHECK(tb.text().find("Оплата в течение 5 банковских дней") != std::string::npos);
 
-    // Проверяем клонирование строк таблицы (1 заголовок + 3 сгенерированные строки = 4)
+    // Проверяем клонирование строк таблицы, вложенной таблицы и защиту от Second-Order Template Injection
     TEST_CHECK(tbl.row_count() == 4);
-    TEST_CHECK(tbl.cell(1, 0).text() == "Серверный узел связи\n");
+    TEST_CHECK(tbl.cell(1, 0).text().find("Серверный узел связи") != std::string::npos);
+    TEST_CHECK(tbl.cell(1, 0).text().find("Спецификация: SRV-01") != std::string::npos);
+    TEST_CHECK(tbl.cell(2, 0).text().find("Тест инъекции {{injected_secret}}") != std::string::npos);
+    TEST_CHECK(tbl.cell(2, 0).text().find("DO_NOT_LEAK_GLOBAL_SECRET") == std::string::npos);
     TEST_CHECK(tbl.cell(2, 1).text() == "8\n");
-    TEST_CHECK(tbl.cell(3, 0).text() == "Монтажный комплект\n(стойка 42U)\n");
+    TEST_CHECK(tbl.cell(3, 0).text().find("Монтажный комплект\n(стойка 42U)") != std::string::npos);
     TEST_CHECK(tbl.cell(3, 2).text() == "45 000 ₽\n");
 
     if (g_failures == 0) {

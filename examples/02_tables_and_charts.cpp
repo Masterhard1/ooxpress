@@ -47,15 +47,15 @@ int main() {
     tbl.cell(3, 2).set_text("Q3-Q4: Норма");
     tbl.cell(3, 3).set_text("Выполнено", {.bold = true, .color_hex = "1F4E79"});
 
-    // 2. Математическая формула Office Math ML (OMML)
+    // 2. Математическая формула Office Math ML (OMML) без пустых базовых узлов
     doc.add_paragraph("Формула оценки пропускной способности:", {.bold = true}).set_spacing(14.0, 4.0);
     auto eq = doc.add_equation(docxlite::Alignment::Center);
     eq.add_text("R(N) = ")
       .add_fraction("N", "1 + α(N - 1) + βN(N - 1)")
       .add_text(" + ")
-      .add_integral("0", "∞", "e")
-      .add_superscript("", "-λt")
-      .add_text(" dt");
+      .add_integral("0", "∞", "P(t) dt")
+      .add_text(" · ")
+      .add_superscript("e", "-λt");
 
     // 3. Нативная диаграмма DrawingML
     docxlite::ChartData chart;

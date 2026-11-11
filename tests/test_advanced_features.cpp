@@ -1,16 +1,24 @@
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wunused-function"
+#endif
 #include "miniz.h"
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
 
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <cstring>
 
 namespace {
 
@@ -38,7 +46,6 @@ constexpr std::uint8_t kTinyPng[] = {
     0x42, 0x60, 0x82
 };
 
-// Вспомогательная сборка кастомного ZIP-буфера в памяти для проверки защиты от ZIP-бомб и Path Traversal
 std::vector<std::byte> build_malicious_zip(const char* rel_target, std::size_t doc_xml_padding_bytes) {
     mz_zip_archive zip{};
     mz_zip_writer_init_heap(&zip, 0, 8192);
@@ -80,13 +87,35 @@ std::vector<std::byte> build_malicious_zip(const char* rel_target, std::size_t d
 } // namespace
 
 int main() {
+    // 0. Проверка отсутствия Heap Use-After-Free при обращении к дескрипторам после разрушения ~Document()
+    {
+        docxlite::Paragraph dangling_para;
+        docxlite::Table dangling_table;
+        docxlite::Section dangling_section;
+        {
+            docxlite::Document temp_doc;
+            temp_doc.create_empty();
+            dangling_para = temp_doc.add_paragraph("Временный абзац");
+            dangling_table = temp_doc.add_table(1, 1);
+            dangling_section = temp_doc.last_section();
+            TEST_CHECK(dangling_para.is_valid());
+            TEST_CHECK(dangling_table.is_valid());
+            TEST_CHECK(dangling_section.is_valid());
+        }
+        // temp_doc уничтожен — все дескрипторы обязаны безопасно вернуть is_valid() == false
+        TEST_CHECK(!dangling_para.is_valid());
+        TEST_CHECK(!dangling_table.is_valid());
+        TEST_CHECK(!dangling_section.is_valid());
+        TEST_CHECK(dangling_para.text().empty());
+        TEST_CHECK(dangling_table.row_count() == 0);
+    }
+
     // 1. Тестирование Bidirectional DOM (insert_paragraph_before/after, Table::insert_row/remove_row с пересчетом vMerge)
     std::vector<std::byte> mem_archive_step1;
     {
         docxlite::Document doc;
         doc.create_empty();
 
-        // 2.3. Настройка глобального шрифта ГОСТ (Times New Roman 14pt) и пользовательского стиля
         doc.set_default_font("Times New Roman", 14.0, "000000");
         doc.add_style({
             .style_id = "GOSTQuote",
@@ -109,7 +138,6 @@ int main() {
         (void)p1_5;
         TEST_CHECK(doc.remove_paragraph(p2));
 
-        // Сноски, концевые сноски, комментарии и ревизии
         const int fn_id = p1.add_footnote("Текст постраничной сноски");
         const int en_id = p1.add_endnote("Текст концевой сноски");
         const int cm_id = p1.add_comment("Замечание рецензента", "Архитектор", "АР");
@@ -117,33 +145,32 @@ int main() {
         TEST_CHECK(en_id == 1);
         TEST_CHECK(cm_id == 1);
 
-        // Имитация тегов отслеживания исправлений <w:ins> и <w:del>
         pugi::xml_node ins_node = p1.raw_node().append_child("w:ins");
         ins_node.append_child("w:r").append_child("w:t").text().set(" [Добавлено в ревизии]");
         pugi::xml_node del_node = p1.raw_node().append_child("w:del");
         del_node.append_child("w:r").append_child("w:delText").text().set(" [Удаленный текст]");
 
-        // Динамическая модификация таблиц и пересчет <w:vMerge>
         auto tbl = doc.add_table(3, 2);
         tbl.set_column_widths({150.0, 200.0});
         tbl.merge_cells_vertical(/*col=*/0, /*start_row=*/0, /*count=*/3);
 
-        // Вставляем новую строку внутрь вертикально объединенного диапазона (между строками 0 и 1)
         tbl.insert_row(1);
         TEST_CHECK(tbl.row_count() == 4);
         TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
 
-        // Удаляем самую верхнюю строку (индекс 0), содержащую Restart -> строка 1 должна автоматически стать Restart
         TEST_CHECK(tbl.remove_row(0));
         TEST_CHECK(tbl.row_count() == 3);
         TEST_CHECK(tbl.cell(0, 0).get_vertical_merge() == docxlite::VerticalMergeType::Restart);
         TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
 
-        // Добавляем изображение в память для проверки ленивого стриминга из буфера в буфер
         auto p_img = doc.add_paragraph();
         TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "png", 32.0, 32.0));
 
-        // 2.2. Сохранение напрямую в оперативную память без обращения к диску
+        // Изображение внутри верхнего колонтитула (проверка сохранения и чтения связей header*.xml.rels)
+        auto hdr = doc.header();
+        auto hdr_p = hdr.add_paragraph("Колонтитул с логотипом: ");
+        TEST_CHECK(doc.add_image_from_memory(hdr_p, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
+
         TEST_CHECK(doc.save_to_memory(mem_archive_step1));
         TEST_CHECK(!mem_archive_step1.empty());
     }
@@ -179,14 +206,13 @@ int main() {
         TEST_CHECK(cms.size() == 1);
         TEST_CHECK(cms[0].author == "Архитектор");
         TEST_CHECK(cms[0].text == "Замечание рецензента");
+        TEST_CHECK(!cms[0].date_iso8601.empty());
 
-        // Санитизация: принимаем <w:ins>, удаляем <w:del> и вычищаем комментарии
         doc.accept_all_revisions_and_strip_comments();
         TEST_CHECK(doc.comments().empty());
-        TEST_CHECK( doc.paragraphs()[1].get_text().find("[Добавлено в ревизии]") != std::string::npos);
-        TEST_CHECK( doc.paragraphs()[1].get_text().find("[Удаленный текст]") == std::string::npos);
+        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Добавлено в ревизии]") != std::string::npos);
+        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Удаленный текст]") == std::string::npos);
 
-        // Проверяем устойчивость Tables Pro при выходе за границы сетки
         auto tbl = doc.tables().front();
         auto bad_cell = tbl.cell(99, 99);
         TEST_CHECK(!bad_cell.is_valid());
@@ -198,25 +224,36 @@ int main() {
         TEST_CHECK(!mem_archive_step2.empty());
     }
 
-    // 3. Проверка сохранности ленивого медиа-стриминга после цепочки RAM -> RAM -> RAM
+    // 3. Проверка сохранности ленивого медиа-стриминга после цепочки RAM -> RAM -> RAM (включая картинку в колонтитуле)
     {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(mem_archive_step2));
         TEST_CHECK(doc.comments().empty());
 
-        bool img_verified = false;
+        bool body_img_verified = false;
         for (const auto& p : doc.paragraphs()) {
             for (const auto& img : p.images()) {
                 auto bytes = doc.extract_image_data(img.relationship_id);
                 TEST_CHECK(bytes.size() == sizeof(kTinyPng));
                 TEST_CHECK(std::memcmp(bytes.data(), kTinyPng, sizeof(kTinyPng)) == 0);
-                img_verified = true;
+                body_img_verified = true;
             }
         }
-        TEST_CHECK(img_verified);
+        TEST_CHECK(body_img_verified);
+
+        bool hdr_img_verified = false;
+        for (const auto& p : doc.header().paragraphs()) {
+            for (const auto& img : p.images()) {
+                auto bytes = doc.extract_image_data(img.relationship_id);
+                TEST_CHECK(bytes.size() == sizeof(kTinyPng));
+                TEST_CHECK(std::memcmp(bytes.data(), kTinyPng, sizeof(kTinyPng)) == 0);
+                hdr_img_verified = true;
+            }
+        }
+        TEST_CHECK(hdr_img_verified);
     }
 
-    // 4. Security Hardening: проверка блокировки Path Traversal и ZIP-бомб
+    // 4. Security Hardening: проверка блокировки Path Traversal, ZIP-бомб и сверхглубокой вложенности XML
     {
         auto traversal_zip = build_malicious_zip("../../etc/passwd", 32);
         docxlite::Document doc;
@@ -224,17 +261,30 @@ int main() {
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::SecurityViolation);
     }
     {
-        // Создаем XML из 200 КБ повторяющихся символов 'A' (сжимается в ~300 байт, коэффициент > 500:1)
         auto bomb_zip = build_malicious_zip(nullptr, 200 * 1024);
         docxlite::Document doc;
         doc.set_security_limits({
             .max_single_part_bytes = 64 * 1024 * 1024,
             .max_total_xml_bytes = 256 * 1024 * 1024,
-            .max_compression_ratio = 50.0, // Жесткий порог коэффициента сжатия 50:1
+            .max_compression_ratio = 50.0,
             .max_archive_entries = 100
         });
         TEST_CHECK(!doc.open_from_memory(bomb_zip));
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::DecompressionLimitExceeded);
+    }
+    {
+        // Сверхглубокая вложенность тегов (500 уровней <w:ins>) не должна вызывать переполнение стека
+        docxlite::Document doc;
+        doc.create_empty();
+        auto p = doc.add_paragraph();
+        pugi::xml_node cur = p.raw_node();
+        for (int i = 0; i < 500; ++i) {
+            cur = cur.append_child("w:ins");
+        }
+        cur.append_child("w:r").append_child("w:t").text().set("Deep");
+        (void)doc.get_text();
+        doc.accept_all_revisions_and_strip_comments();
+        TEST_CHECK(true);
     }
 
     if (g_failures == 0) {

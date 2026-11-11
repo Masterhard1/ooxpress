@@ -19,6 +19,9 @@
 
 namespace docxlite::detail {
 
+// Максимальная глубина обхода дерева XML для защиты от Stack Overflow DoS
+inline constexpr std::size_t kMaxDomDepth = 256;
+
 // Мост между непрозрачным дескриптором публичного API (XmlNodeHandle) и pugi::xml_node
 [[nodiscard]] inline XmlNodeHandle to_handle(pugi::xml_node node) noexcept {
     return XmlNodeHandle{node.internal_object()};
@@ -27,6 +30,10 @@ namespace docxlite::detail {
 [[nodiscard]] inline pugi::xml_node to_node(XmlNodeHandle handle) noexcept {
     return pugi::xml_node{static_cast<pugi::xml_node_struct*>(handle.internal_ptr)};
 }
+
+// Выделяет стабильный слот якоря Document* в глобальном пуле, который никогда не освобождается
+// и гарантирует отсутствие Use-After-Free при проверке is_valid() даже после ~Document()
+[[nodiscard]] Document** allocate_document_anchor(Document* initial_owner) noexcept;
 
 // Прозрачный хешер и компаратор C++20 для гетерогенного поиска (Heterogeneous Lookup)
 // в std::unordered_set и std::unordered_map без аллокации временных std::string
@@ -50,12 +57,13 @@ template <typename ValueT>
 using StringMap = std::unordered_map<std::string, ValueT, TransparentStringHash, std::equal_to<>>;
 
 // Безопасная кроссплатформенная конвертация std::filesystem::path в UTF-8 std::string
-// (предотвращает исключения std::system_error и искажение кириллицы/Unicode на Windows)
 [[nodiscard]] std::string path_to_utf8(const std::filesystem::path& p);
 
-// Нормализация пути Target из связей OPC (.rels) относительно каталога word/
-// (корректно обрабатывает как ведущий слэш "/word/media/...", так и относительный "media/...")
+// Нормализация пути Target из связей OPC (.rels) относительно базового каталога (например, "word")
 [[nodiscard]] std::string normalize_opc_target(std::string_view target, std::string_view default_dir = "word");
+
+// Локаленезависимый парсинг вещественных чисел (игнорирует LC_NUMERIC)
+[[nodiscard]] double parse_double_invariant(std::string_view sv, double default_val = 0.0) noexcept;
 
 // C++20 концепт для арифметических типов (целых и вещественных)
 template <typename T>
@@ -80,7 +88,7 @@ concept TagRanker = std::regular_invocable<Fn, const char*> &&
     return static_cast<long long>(std::llround(clamped));
 }
 
-// Конвертация единиц измерения ECMA-376 (inline noexcept для переносимости между GCC/Clang/MSVC)
+// Конвертация единиц измерения ECMA-376
 template <Arithmetic T>
 inline long long pt_to_twip(T pt) noexcept {
     return safe_scale_round(static_cast<double>(pt), 20.0);
@@ -92,7 +100,6 @@ inline double twip_to_pt(long long twip) noexcept {
 
 template <Arithmetic T>
 inline long long px_to_emu(T px) noexcept {
-    // ST_PositiveCoordinate в схеме DrawingML обязан быть >= 0
     return safe_scale_round(static_cast<double>(px), 9525.0, 0LL, 27'273'042'316'900LL);
 }
 
@@ -102,7 +109,6 @@ inline double emu_to_px(long long emu) noexcept {
 
 template <Arithmetic T>
 inline long long pt_to_emu(T pt) noexcept {
-    // ST_PositiveCoordinate в схеме DrawingML обязан быть >= 0
     return safe_scale_round(static_cast<double>(pt), 12700.0, 0LL, 27'273'042'316'900LL);
 }
 
@@ -132,7 +138,6 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     pugi::xml_node first = parent.first_child();
     if (!first || !first.next_sibling()) return;
 
-    // Быстрый проход O(N): проверяем, отсортированы ли узлы уже
     bool already_sorted = true;
     int prev_rank = rank_fn(first.name());
     for (pugi::xml_node c = first.next_sibling(); c; c = c.next_sibling()) {
@@ -159,19 +164,23 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     }
 }
 
-// Быстрый безаллокационный поиск первого вложенного узла по имени тега (без компиляции XPath)
+// Быстрый итеративный безаллокационный поиск первого вложенного узла по имени тега (защищен от глубокой рекурсии)
 [[nodiscard]] pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept;
 
-// Потокобезопасные генераторы уникальных ID для объектов DrawingML (wp:docPr) и закладок (w:bookmarkStart)
-// с функциями синхронизации нижней границы при открытии существующих документов
+// Потокобезопасные генераторы уникальных ID для объектов DrawingML и закладок
 [[nodiscard]] std::size_t generate_unique_drawing_id() noexcept;
 void ensure_min_drawing_id(std::size_t min_id) noexcept;
 
 [[nodiscard]] int generate_unique_bookmark_id() noexcept;
 void ensure_min_bookmark_id(int min_id) noexcept;
 
-// Строковые и конверсионные утилиты
+// Строковые, временные и валидационные утилиты
 [[nodiscard]] std::string_view clean_hex(std::string_view hex) noexcept;
+[[nodiscard]] std::string sanitize_hex_color(std::string_view hex, std::string_view fallback = "auto");
+[[nodiscard]] std::string sanitize_bookmark_name(std::string_view name);
+[[nodiscard]] std::string current_iso8601_utc();
+[[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
+[[nodiscard]] std::string_view local_name(std::string_view qname) noexcept;
 [[nodiscard]] std::string escape_xml(std::string_view s);
 [[nodiscard]] bool needs_xml_space_preserve(std::string_view s) noexcept;
 
@@ -186,6 +195,8 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 
 // Работа с DOM-узлами pugixml
 pugi::xml_node ensure_child(pugi::xml_node parent, const char* name);
+pugi::xml_node find_child_by_local_name(pugi::xml_node parent, std::string_view expected_local) noexcept;
+pugi::xml_node ensure_root_element(pugi::xml_document& doc, const char* default_qname, std::string_view expected_local);
 pugi::xml_attribute ensure_attr(pugi::xml_node node, const char* name);
 
 pugi::xml_node ensure_pPr(pugi::xml_node p);
@@ -222,6 +233,10 @@ struct StringXmlWriter : pugi::xml_writer {
 
 [[nodiscard]] std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes = 4096);
 void collect_math_text(pugi::xml_node node, std::string& out);
+void collect_block_container_text(pugi::xml_node container,
+                                  DocumentAnchorPtr anchor,
+                                  std::string& out,
+                                  std::size_t depth = 0);
 [[nodiscard]] bool uses_list_numbering(const pugi::xml_node& root) noexcept;
 [[nodiscard]] bool uses_dynamic_fields(const pugi::xml_node& root) noexcept;
 

@@ -11,8 +11,9 @@
 namespace docxlite {
 
 class Document;
+class Table;
 
-// Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro)
+// Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro и вложенных таблиц)
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchorPtr m_doc_anchor = nullptr;
@@ -38,6 +39,10 @@ public:
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+
+    // Вложенные таблицы внутри ячейки (<w:tbl> с сохранением обязательного замыкающего <w:p>)
+    [[nodiscard]] std::vector<Table> tables() const;
+    Table add_table(size_t rows, size_t cols);
 
     // Горизонтальное объединение ячеек (<w:gridSpan w:val="..."/>)
     void set_grid_span(int span);
