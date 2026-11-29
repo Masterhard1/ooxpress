@@ -10,6 +10,8 @@ namespace docxlite {
 
 class Document;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем).
 // Хранит непрозрачный дескриптор detail::XmlNodeHandle и ref-counted якорь владельца
 // detail::DocumentAnchor для защиты от Use-After-Free после ~Document() или переоткрытия.
@@ -100,5 +102,7 @@ public:
     [[nodiscard]] bool has_chart() const noexcept;
     [[nodiscard]] ChartInfo chart_info() const;
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 } // namespace docxlite

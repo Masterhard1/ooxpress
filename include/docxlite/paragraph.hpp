@@ -15,6 +15,8 @@ namespace docxlite {
 
 class Document;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
 class DOCXLITE_API Paragraph {
     detail::XmlNodeHandle m_handle;
@@ -170,5 +172,7 @@ public:
     // Отступы слева, справа и красной строки (в пунктах)
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 } // namespace docxlite

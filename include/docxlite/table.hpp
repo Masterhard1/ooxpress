@@ -14,6 +14,8 @@ namespace docxlite {
 class Document;
 class Table;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro и вложенных таблиц)
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
@@ -195,5 +197,7 @@ public:
     bool merge_cells_vertical(size_t col, size_t start_row, size_t count);
     bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 } // namespace docxlite

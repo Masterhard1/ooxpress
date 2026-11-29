@@ -210,16 +210,20 @@ def validate_headless_pdf(docx_path: Path, require_pdf: bool = False) -> bool:
             )
             try:
                 with zipfile.ZipFile(docx_path, "r") as zf:
-                    print(f"[DIAG] ZIP entries in {docx_path.name}: {zf.namelist()}", file=sys.stderr)
-                    for diag_part in (
-                            "[Content_Types].xml",
-                            "_rels/.rels",
-                            "word/_rels/document.xml.rels",
-                            "word/document.xml",
-                    ):
-                        if diag_part in zf.namelist():
-                            content = zf.read(diag_part).decode("utf-8", errors="replace")
-                            print(f"[DIAG] --- {diag_part} ---\n{content[:4000]}", file=sys.stderr)
+                    for info in zf.infolist():
+                        print(
+                            f"[DIAG] ZIP entry: {info.filename} "
+                            f"method={info.compress_type} flags=0x{info.flag_bits:x} "
+                            f"size={info.file_size} comp={info.compress_size} crc=0x{info.CRC:08x}",
+                            file=sys.stderr,
+                        )
+                    for info in zf.infolist():
+                        name = info.filename
+                        if name.endswith(".xml") or name.endswith(".rels"):
+                            if name == "word/styles.xml":
+                                continue
+                            content = zf.read(name).decode("utf-8", errors="replace")
+                            print(f"[DIAG] --- {name} ---\n{content[:3000]}", file=sys.stderr)
             except Exception as diag_exc:
                 print(f"[DIAG] Failed to dump archive diagnostics: {diag_exc}", file=sys.stderr)
             return False

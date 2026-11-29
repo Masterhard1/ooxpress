@@ -126,7 +126,9 @@ using DocumentAnchorPtr = DocumentAnchor;
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.
 // Полностью изолирует публичные заголовки и ABI от внутренней структуры pugixml.
-struct DOCXLITE_API XmlNodeHandle {
+// Намеренно не помечается DOCXLITE_API, так как полностью header-only и содержит
+// условные inline-методы для white-box тестов (DOCXLITE_INTERNAL_TEST).
+struct XmlNodeHandle {
     void* internal_ptr = nullptr;
 
     constexpr XmlNodeHandle() noexcept = default;

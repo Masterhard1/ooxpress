@@ -24,6 +24,8 @@ using TemplateRowData = std::unordered_map<std::string, std::string>;
 
 class Document;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Полноценный раздел документа (ECMA-376 §17.6 / §17.10), инкапсулирующий <w:sectPr>
 // с собственными колонтитулами, полями, ориентацией, размером страницы и колонками
 class DOCXLITE_API Section {
@@ -77,8 +79,6 @@ public:
     void set_different_first_page(bool different = true);
     [[nodiscard]] bool different_first_page() const noexcept;
 };
-
-DOCXLITE_SUPPRESS_C4251_PUSH
 
 // Главный класс документа .docx, реализующий идиому PIMPL для полной изоляции pugixml и miniz
 class DOCXLITE_API Document {

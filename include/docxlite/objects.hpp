@@ -14,6 +14,8 @@ class Document;
 class Paragraph;
 class Table;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Полноценный контейнер текстового поля (TextBox), внутри которого можно размещать
 // форматированные абзацы, списки и таблицы
 class DOCXLITE_API TextBox {
@@ -105,5 +107,7 @@ public:
     // Сырой XML-код уравнения
     [[nodiscard]] std::string raw_xml() const;
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 } // namespace docxlite
