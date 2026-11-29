@@ -58,7 +58,7 @@ DOCXLITE_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
 // Легковесная RAII-ссылка на контрольный блок Document (размером ровно sizeof(void*)).
 // Переживает std::move(Document) и автоматически обнуляется при переоткрытии документа
 // (open / open_from_memory / create_empty) и при разрушении ~Document().
-class DocumentAnchor {
+class DOCXLITE_API DocumentAnchor {
     AnchorBlock* m_block = nullptr;
 
 public:
@@ -126,7 +126,7 @@ using DocumentAnchorPtr = DocumentAnchor;
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.
 // Полностью изолирует публичные заголовки и ABI от внутренней структуры pugixml.
-struct XmlNodeHandle {
+struct DOCXLITE_API XmlNodeHandle {
     void* internal_ptr = nullptr;
 
     constexpr XmlNodeHandle() noexcept = default;
