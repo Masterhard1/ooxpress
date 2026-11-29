@@ -464,6 +464,21 @@ int main() {
     pie_chart.series.push_back({"Share", {50.0, 35.0, 15.0}});
     doc.add_chart(pie_chart);
 
+    // Встроенное PNG-изображение — проверяет совместимость ZIP-записи медиафайла с Word и LibreOffice
+    constexpr std::uint8_t kTinyPng[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82
+    };
+    Paragraph p_img = doc.add_paragraph("Embedded PNG: ");
+    TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
+
     const std::filesystem::path out_docx = std::filesystem::temp_directory_path() / "docxlite_ecma376_validation.docx";
     TEST_CHECK(doc.save(out_docx));
     TEST_CHECK(std::filesystem::exists(out_docx));
@@ -507,12 +522,15 @@ int main() {
         }
     }
 
-    // Проверяем все диаграммы word/charts/*.xml (включая c:pieChart XSD sequence)
+    // Проверяем все диаграммы word/charts/*.xml (включая c:pieChart XSD sequence) и флаги ZIP-записей
     const mz_uint total_entries = mz_zip_reader_get_num_files(&zip);
     int validated_charts = 0;
     for (mz_uint i = 0; i < total_entries; ++i) {
         mz_zip_archive_file_stat st{};
         if (mz_zip_reader_file_stat(&zip, i, &st)) {
+            // Защита от несовместимой с Word/LibreOffice комбинации STORED (method=0) + Data Descriptor (0x0008)
+            TEST_CHECK_MSG(!(st.m_method == 0 && (st.m_bit_flag & 0x0008)),
+                           std::string("STORED + Data Descriptor on ") + st.m_filename);
             std::string_view fname(st.m_filename);
             if (fname.starts_with("word/charts/") && fname.ends_with(".xml")) {
                 size_t sz = 0;

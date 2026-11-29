@@ -14,6 +14,8 @@ namespace docxlite {
 
 class Document;
 
+DOCXLITE_SUPPRESS_C4251_PUSH
+
 // Полноценный контейнер верхнего или нижнего колонтитула (<w:hdr> / <w:ftr>)
 class DOCXLITE_API HeaderFooter {
     detail::XmlNodeHandle m_handle;
@@ -50,6 +52,8 @@ public:
                               std::string_view suffix = "",
                               const TextStyle& style = {});
 };
+
+DOCXLITE_SUPPRESS_C4251_POP
 
 using Header = HeaderFooter;
 using Footer = HeaderFooter;

@@ -102,6 +102,14 @@ def validate_zip_and_xml(
                 if bad_file is not None:
                     print(f"[ERROR] Corrupted ZIP entry in {docx_path}: {bad_file}", file=sys.stderr)
                     return False
+                for info in zf.infolist():
+                    if info.compress_type == zipfile.ZIP_STORED and (info.flag_bits & 0x0008):
+                        print(
+                            f"[ERROR] Incompatible ZIP entry in {docx_path}: '{info.filename}' uses "
+                            f"STORED (method=0) with Data Descriptor flag (0x0008), rejected by Word/LibreOffice",
+                            file=sys.stderr,
+                        )
+                        return False
                 names = set(zf.namelist())
                 for req in MANDATORY_OPC_FILES:
                     if req not in names:
@@ -208,24 +216,6 @@ def validate_headless_pdf(docx_path: Path, require_pdf: bool = False) -> bool:
                 f"(exit code {proc.returncode}):\n{proc.stderr}\n{proc.stdout}",
                 file=sys.stderr,
             )
-            try:
-                with zipfile.ZipFile(docx_path, "r") as zf:
-                    for info in zf.infolist():
-                        print(
-                            f"[DIAG] ZIP entry: {info.filename} "
-                            f"method={info.compress_type} flags=0x{info.flag_bits:x} "
-                            f"size={info.file_size} comp={info.compress_size} crc=0x{info.CRC:08x}",
-                            file=sys.stderr,
-                        )
-                    for info in zf.infolist():
-                        name = info.filename
-                        if name.endswith(".xml") or name.endswith(".rels"):
-                            if name == "word/styles.xml":
-                                continue
-                            content = zf.read(name).decode("utf-8", errors="replace")
-                            print(f"[DIAG] --- {name} ---\n{content[:3000]}", file=sys.stderr)
-            except Exception as diag_exc:
-                print(f"[DIAG] Failed to dump archive diagnostics: {diag_exc}", file=sys.stderr)
             return False
 
         expected_pdf = out_dir / f"{docx_path.stem}.pdf"

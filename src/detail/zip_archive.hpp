@@ -29,13 +29,15 @@
 namespace docxlite::detail {
 
 inline constexpr mz_uint kZipCompression = 6;
-inline constexpr mz_uint kZipNoCompression = 0;
+inline constexpr mz_uint kZipFastCompression = 1;
 
 // Выбор оптимального уровня сжатия для медиа-ресурсов:
-// PNG, JPEG, GIF и WebP уже сжаты, поэтому записываются с уровнем 0 (STORE) без двойного прогона DEFLATE
+// PNG, JPEG, GIF и WebP уже сжаты, поэтому используем быстрый DEFLATE (уровень 1, method=8),
+// а не STORE (method=0), так как комбинация STORED + Data Descriptor (flag 0x0008) в miniz
+// отклоняется строгими ZIP-парсерами Microsoft Word и LibreOffice.
 [[nodiscard]] inline mz_uint choose_media_compression(std::string_view ext) noexcept {
     if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp") {
-        return kZipNoCompression;
+        return kZipFastCompression;
     }
     return kZipCompression;
 }
