@@ -18,22 +18,22 @@ class Document;
 // Легковесная обертка над узлом <w:p> (Paragraph — абзац документа)
 class DOCXLITE_API Paragraph {
     detail::XmlNodeHandle m_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr Paragraph() noexcept = default;
-    constexpr Paragraph(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
-    explicit Paragraph(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    Paragraph() noexcept = default;
+    explicit Paragraph(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     // Склеивает весь текст абзаца (включая переносы строк и табуляции)
     [[nodiscard]] std::string text() const;
@@ -105,7 +105,7 @@ public:
     // Вставка символа из специфического шрифта OpenXML (Wingdings, Symbol, Webdings)
     TextRun add_symbol(std::string_view font_name, std::string_view char_hex, const TextStyle& style = {});
 
-    // Возвращает все фигуры и изображения внутри абзаца
+    // Возвращает все фигуры, изображения и диаграммы внутри абзаца
     [[nodiscard]] std::vector<ImageInfo> images() const;
     [[nodiscard]] std::vector<ShapeInfo> shapes() const;
     [[nodiscard]] std::vector<ChartInfo> charts() const;

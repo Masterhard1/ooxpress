@@ -13,17 +13,20 @@ namespace docxlite {
 using namespace detail;
 
 Paragraph::Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
 
 namespace {
 
 struct TextNodeSegment {
-    pugi::xml_node t_node; // Пустой узел означает разделительный токен (<w:br/> или <w:tab/>)
+    pugi::xml_node node; // <w:t> либо разделительный узел (<w:br/>, <w:cr/>, <w:tab/>)
     std::string text;
     std::size_t start_offset = 0;
     std::size_t end_offset = 0;
+    bool is_separator = false;
     bool modified = false;
-    bool has_multiline_replacement = false;
+    bool consumed_separator = false;
+    bool has_special_chars = false;
+    std::string separator_replacement;
 };
 
 [[nodiscard]] bool has_non_text_run_children(pugi::xml_node r) noexcept {
@@ -48,6 +51,12 @@ struct TextNodeSegment {
         }
     }
     return has_t;
+}
+
+[[nodiscard]] bool contains_break_or_tab(std::string_view sv) noexcept {
+    return sv.find('\n') != std::string_view::npos ||
+           sv.find('\t') != std::string_view::npos ||
+           sv.find('\r') != std::string_view::npos;
 }
 
 // Сравнивает два XML-поддерева с ограничением глубины рекурсии (защита от Stack Overflow)
@@ -118,12 +127,12 @@ void merge_t_nodes_in_run(pugi::xml_node r) {
     }
 }
 
-void set_t_node_text_with_breaks(pugi::xml_node t_node, std::string_view text) {
+// Записывает текст в существующий <w:t>, разворачивая '\n' -> <w:br/>, '\t' -> <w:tab/> и удаляя '\r'
+void set_t_node_text_with_controls(pugi::xml_node t_node, std::string_view text) {
     pugi::xml_node r = t_node.parent();
     if (!r) return;
 
-    const std::size_t first_nl = text.find('\n');
-    if (first_nl == std::string_view::npos) {
+    if (!contains_break_or_tab(text)) {
         t_node.text().set(text.data(), text.size());
         if (needs_xml_space_preserve(text)) {
             ensure_attr(t_node, "xml:space") = "preserve";
@@ -134,37 +143,45 @@ void set_t_node_text_with_breaks(pugi::xml_node t_node, std::string_view text) {
     }
 
     pugi::xml_node cursor = t_node;
-    std::size_t start = 0;
-    bool first_part = true;
+    bool used_initial_t = false;
+    std::string buf;
+    buf.reserve(text.size());
 
-    while (start <= text.size()) {
-        const std::size_t pos = text.find('\n', start);
-        std::string_view part = (pos == std::string_view::npos)
-            ? text.substr(start)
-            : text.substr(start, pos - start);
-
+    auto flush_buf = [&](bool force_initial) {
+        if (buf.empty() && !force_initial) return;
         pugi::xml_node current_t;
-        if (first_part) {
+        if (!used_initial_t) {
             current_t = t_node;
-            first_part = false;
+            used_initial_t = true;
         } else {
             current_t = r.insert_child_after("w:t", cursor);
         }
-
-        current_t.text().set(part.data(), part.size());
-        if (needs_xml_space_preserve(part)) {
+        current_t.text().set(buf.data(), buf.size());
+        if (needs_xml_space_preserve(buf)) {
             ensure_attr(current_t, "xml:space") = "preserve";
         } else {
             current_t.remove_attribute("xml:space");
         }
         cursor = current_t;
+        buf.clear();
+    };
 
-        if (pos != std::string_view::npos) {
-            cursor = r.insert_child_after("w:br", cursor);
-            start = pos + 1;
-        } else {
-            break;
+    for (char c : text) {
+        if (c == '\r') {
+            continue;
         }
+        if (c == '\n' || c == '\t') {
+            flush_buf(!used_initial_t);
+            cursor = r.insert_child_after((c == '\n') ? "w:br" : "w:tab", cursor);
+        } else {
+            buf.push_back(c);
+        }
+    }
+    flush_buf(!used_initial_t);
+
+    // Если исходный t_node остался пустым, а после него были вставлены <w:br/>/<w:tab/>, удаляем пустой <w:t>
+    if (used_initial_t && std::strlen(t_node.child_value()) == 0 && t_node != cursor) {
+        r.remove_child(t_node);
     }
 }
 
@@ -269,24 +286,35 @@ void collect_paragraph_segments(pugi::xml_node current,
             const std::size_t start = virtual_text.size();
             virtual_text += val;
             segments.push_back(TextNodeSegment{
-                .t_node = child,
+                .node = child,
                 .text = std::move(val),
                 .start_offset = start,
                 .end_offset = virtual_text.size(),
-                .modified = false,
-                .has_multiline_replacement = false
+                .is_separator = false
             });
-        } else if (name == "w:br" || name == "w:cr" || name == "w:tab") {
+        } else if (name == "w:br") {
+            std::string_view br_type = child.attribute("w:type").as_string();
+            if (br_type.empty() || br_type == "textWrapping") {
+                const std::size_t start = virtual_text.size();
+                virtual_text.push_back('\n');
+                segments.push_back(TextNodeSegment{
+                    .node = child,
+                    .text = "\n",
+                    .start_offset = start,
+                    .end_offset = virtual_text.size(),
+                    .is_separator = true
+                });
+            }
+        } else if (name == "w:cr" || name == "w:tab") {
             const char sep = (name == "w:tab") ? '\t' : '\n';
             const std::size_t start = virtual_text.size();
             virtual_text.push_back(sep);
             segments.push_back(TextNodeSegment{
-                .t_node = pugi::xml_node{},
+                .node = child,
                 .text = std::string(1, sep),
                 .start_offset = start,
                 .end_offset = virtual_text.size(),
-                .modified = false,
-                .has_multiline_replacement = false
+                .is_separator = true
             });
         } else {
             collect_paragraph_segments(child, segments, virtual_text, depth + 1);
@@ -295,7 +323,7 @@ void collect_paragraph_segments(pugi::xml_node current,
 }
 
 void collect_text_boxes_recursive(pugi::xml_node current,
-                                  detail::DocumentAnchorPtr anchor,
+                                  const detail::DocumentAnchor& anchor,
                                   std::vector<TextBox>& out,
                                   std::size_t depth = 0) {
     if (!current || depth >= kMaxDomDepth) return;
@@ -325,7 +353,7 @@ std::vector<TextRun> Paragraph::runs() const {
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node r : node.children("w:r")) {
-        res.emplace_back(to_handle(r));
+        res.emplace_back(to_handle(r), m_doc_anchor);
     }
     return res;
 }
@@ -334,7 +362,7 @@ TextRun Paragraph::add_run(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
-    TextRun run(to_handle(r));
+    TextRun run(to_handle(r), m_doc_anchor);
     if (!text.empty()) run.set_text(text);
     run.set_style(style);
     return run;
@@ -384,6 +412,21 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     if (!is_valid() || replacements.empty()) return 0;
     pugi::xml_node node = to_node(m_handle);
 
+    // Быстрая предварительная проверка без мутации DOM: если ни один плейсхолдер не встречается в тексте абзаца,
+    // сразу выходим без лишнего coalesce_runs()
+    std::string quick_text;
+    collect_paragraph_visible_text(node, quick_text);
+    if (quick_text.empty()) return 0;
+
+    bool any_match_possible = false;
+    for (const auto& [ph, repl] : replacements) {
+        if (!ph.empty() && quick_text.find(ph) != std::string::npos) {
+            any_match_possible = true;
+            break;
+        }
+    }
+    if (!any_match_possible) return 0;
+
     coalesce_runs();
 
     std::vector<TextNodeSegment> segments;
@@ -431,33 +474,49 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
         const std::size_t match_pos = it->pos;
         const std::size_t match_end = match_pos + it->length;
         const std::string_view repl = it->replacement;
-        const bool replacement_has_newline = (repl.find('\n') != std::string_view::npos);
+        const bool replacement_has_controls = contains_break_or_tab(repl);
 
-        std::size_t first_seg_idx = segments.size();
+        std::size_t first_text_seg_idx = segments.size();
+        std::size_t first_any_seg_idx = segments.size();
         for (std::size_t i = 0; i < segments.size(); ++i) {
-            if (segments[i].t_node && segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
-                first_seg_idx = i;
-                break;
+            if (segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
+                if (first_any_seg_idx == segments.size()) {
+                    first_any_seg_idx = i;
+                }
+                if (!segments[i].is_separator && segments[i].node) {
+                    first_text_seg_idx = i;
+                    break;
+                }
             }
         }
 
-        if (first_seg_idx == segments.size()) continue;
+        if (first_any_seg_idx == segments.size()) continue;
         ++total_replaced;
 
-        for (std::size_t i = first_seg_idx; i < segments.size(); ++i) {
+        for (std::size_t i = first_any_seg_idx; i < segments.size(); ++i) {
             auto& seg = segments[i];
             if (seg.start_offset >= match_end) break;
-            if (seg.end_offset <= match_pos || !seg.t_node) continue;
+            if (seg.end_offset <= match_pos || !seg.node) continue;
+
+            if (seg.is_separator) {
+                seg.consumed_separator = true;
+                if (first_text_seg_idx == segments.size() && i == first_any_seg_idx) {
+                    seg.separator_replacement = std::string(repl);
+                    seg.has_special_chars = replacement_has_controls;
+                }
+                seg.modified = true;
+                continue;
+            }
 
             const std::size_t overlap_start = std::max(seg.start_offset, match_pos);
             const std::size_t overlap_end = std::min(seg.end_offset, match_end);
             const std::size_t local_start = overlap_start - seg.start_offset;
             const std::size_t local_count = overlap_end - overlap_start;
 
-            if (i == first_seg_idx) {
+            if (i == first_text_seg_idx) {
                 seg.text.replace(local_start, local_count, repl);
-                if (replacement_has_newline) {
-                    seg.has_multiline_replacement = true;
+                if (replacement_has_controls) {
+                    seg.has_special_chars = true;
                 }
             } else {
                 seg.text.erase(local_start, local_count);
@@ -467,24 +526,39 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     }
 
     for (const auto& seg : segments) {
-        if (!seg.modified || !seg.t_node) continue;
+        if (!seg.modified || !seg.node) continue;
 
-        pugi::xml_node t = seg.t_node;
-        pugi::xml_node r = t.parent();
+        pugi::xml_node cur = seg.node;
+        pugi::xml_node r = cur.parent();
+        if (!r) continue;
+
+        if (seg.is_separator) {
+            if (seg.consumed_separator) {
+                if (!seg.separator_replacement.empty()) {
+                    pugi::xml_node t = r.insert_child_before("w:t", cur);
+                    set_t_node_text_with_controls(t, seg.separator_replacement);
+                }
+                r.remove_child(cur);
+                if (!has_non_text_run_children(r) && !r.child("w:t")) {
+                    r.parent().remove_child(r);
+                }
+            }
+            continue;
+        }
 
         if (seg.text.empty()) {
-            r.remove_child(t);
-            if (r && !has_non_text_run_children(r) && !r.child("w:t")) {
+            r.remove_child(cur);
+            if (!has_non_text_run_children(r) && !r.child("w:t")) {
                 r.parent().remove_child(r);
             }
-        } else if (seg.has_multiline_replacement) {
-            set_t_node_text_with_breaks(t, seg.text);
+        } else if (seg.has_special_chars) {
+            set_t_node_text_with_controls(cur, seg.text);
         } else {
-            t.text().set(seg.text.c_str());
+            cur.text().set(seg.text.c_str());
             if (needs_xml_space_preserve(seg.text)) {
-                ensure_attr(t, "xml:space") = "preserve";
+                ensure_attr(cur, "xml:space") = "preserve";
             } else {
-                t.remove_attribute("xml:space");
+                cur.remove_attribute("xml:space");
             }
         }
     }
@@ -674,7 +748,7 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     bodyPr.append_attribute("bIns") = "45720";
     bodyPr.append_attribute("anchor") = "t";
 
-    return TextRun(to_handle(r));
+    return TextRun(to_handle(r), m_doc_anchor);
 }
 
 TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
@@ -1036,7 +1110,7 @@ TextRun Paragraph::add_internal_hyperlink(std::string_view anchor,
     }
     ensure_attr(hl_node, "w:history") = "1";
 
-    TextRun run(to_handle(hl_node.append_child("w:r")));
+    TextRun run(to_handle(hl_node.append_child("w:r")), m_doc_anchor);
     run.set_text(text);
 
     TextStyle link_style = style;
@@ -1062,7 +1136,7 @@ TextRun Paragraph::add_external_hyperlink_with_rel(std::string_view rel_id,
     }
     ensure_attr(hl_node, "w:history") = "1";
 
-    TextRun run(to_handle(hl_node.append_child("w:r")));
+    TextRun run(to_handle(hl_node.append_child("w:r")), m_doc_anchor);
     run.set_text(text);
 
     TextStyle link_style = style;
@@ -1093,7 +1167,7 @@ TextRun Paragraph::add_page_number(const TextStyle& style) {
     if (!is_valid()) return TextRun{};
     pugi::xml_node fld = to_node(m_handle).append_child("w:fldSimple");
     ensure_attr(fld, "w:instr") = "PAGE";
-    TextRun run(to_handle(fld.append_child("w:r")));
+    TextRun run(to_handle(fld.append_child("w:r")), m_doc_anchor);
     run.set_text("1");
     run.set_style(style);
     return run;
@@ -1103,16 +1177,16 @@ TextRun Paragraph::add_total_pages(const TextStyle& style) {
     if (!is_valid()) return TextRun{};
     pugi::xml_node fld = to_node(m_handle).append_child("w:fldSimple");
     ensure_attr(fld, "w:instr") = "NUMPAGES";
-    TextRun run(to_handle(fld.append_child("w:r")));
+    TextRun run(to_handle(fld.append_child("w:r")), m_doc_anchor);
     run.set_text("1");
     run.set_style(style);
     return run;
 }
 
 void Paragraph::add_page_number_fields(std::string_view prefix,
-                                        std::string_view infix,
-                                        std::string_view suffix,
-                                        const TextStyle& style) {
+                                       std::string_view infix,
+                                       std::string_view suffix,
+                                       const TextStyle& style) {
     if (!prefix.empty()) add_run(prefix, style);
     add_page_number(style);
     if (!infix.empty()) add_run(infix, style);

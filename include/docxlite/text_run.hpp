@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
 
@@ -10,18 +11,26 @@ namespace docxlite {
 class Document;
 
 // Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем).
-// Хранит только непрозрачный дескриптор detail::XmlNodeHandle без заголовков pugixml (ровно sizeof(void*)).
+// Хранит непрозрачный дескриптор detail::XmlNodeHandle и ref-counted якорь владельца
+// detail::DocumentAnchor для защиты от Use-After-Free после ~Document() или переоткрытия.
 class DOCXLITE_API TextRun {
     detail::XmlNodeHandle m_handle;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr TextRun() noexcept = default;
-    constexpr explicit TextRun(detail::XmlNodeHandle handle) noexcept : m_handle(handle) {}
+    TextRun() noexcept = default;
+    explicit TextRun(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    TextRun(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept { return m_handle.is_valid(); }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
+    }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     // Возвращает полный текст прогона, включая переносы строк <w:br/> ('\n') и табуляции <w:tab/> ('\t')
     [[nodiscard]] std::string text() const;

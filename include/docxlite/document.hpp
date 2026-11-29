@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
@@ -27,22 +28,22 @@ class Document;
 // с собственными колонтитулами, полями, ориентацией, размером страницы и колонками
 class DOCXLITE_API Section {
     detail::XmlNodeHandle m_sect_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr Section() noexcept = default;
-    constexpr Section(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_sect_handle(handle), m_doc_anchor(anchor) {}
-    Section(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    Section() noexcept = default;
+    explicit Section(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_sect_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    Section(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_sect_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_sect_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_sect_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_sect_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_sect_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_sect_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     void set_page_orientation(PageOrientation orientation);
     [[nodiscard]] PageOrientation page_orientation() const;
@@ -95,9 +96,9 @@ public:
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
 
-    // Стабильный косвенный указатель на текущий активный экземпляр Document (переживает std::move,
+    // Стабильный ref-counted якорь владельца Document (переживает std::move,
     // автоматически обнуляется при переоткрытии документа и при вызове ~Document())
-    [[nodiscard]] detail::DocumentAnchorPtr self_anchor() const noexcept;
+    [[nodiscard]] detail::DocumentAnchor self_anchor() const noexcept;
 
     // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
     [[nodiscard]] std::size_t next_docpr_id() noexcept;
@@ -109,6 +110,10 @@ public:
     // Управление лимитами безопасности парсера (защита от ZIP-бомб и переполнения памяти)
     void set_security_limits(const SecurityLimits& limits) noexcept;
     [[nodiscard]] const SecurityLimits& security_limits() const noexcept;
+
+    // Управление форматированием сериализуемого XML (по умолчанию false — компактный формат без лишних отступов)
+    void set_pretty_print_xml(bool enable) noexcept;
+    [[nodiscard]] bool pretty_print_xml() const noexcept;
 
     // Запись ошибки из дочерних компонентов (например, Table при выходе за границы сетки)
     void report_error(ErrorCode code, std::string_view msg) const;
@@ -125,10 +130,11 @@ public:
     bool open_from_memory(std::vector<std::byte>&& buffer);
     void create_empty();
 
-    // Сохраняет документ в файл на диске или напрямую в буфер оперативной памяти
-    bool save(const std::filesystem::path& file_path = {}) const;
-    bool save_to_memory(std::vector<std::byte>& out_buffer) const;
-    bool save_to_memory(std::vector<std::uint8_t>& out_buffer) const;
+    // Сохраняет документ в файл на диске или напрямую в буфер оперативной памяти.
+    // Не-const: перед записью обновляет оглавление и очищает неиспользуемые ресурсы без const_cast/Data Race.
+    bool save(const std::filesystem::path& file_path = {});
+    bool save_to_memory(std::vector<std::byte>& out_buffer);
+    bool save_to_memory(std::vector<std::uint8_t>& out_buffer);
 
     // Полностью очищает содержимое тела документа (оставляя настройки страницы)
     void clear();
@@ -154,10 +160,13 @@ public:
     // Генерация встроенной титульной страницы с выбором стиля
     void add_cover_page(const CoverPageData& data);
 
-    // Автоматическое оглавление (Table of Contents: инструкция TOC \o "1-N" \h \z \u и <w:updateFields w:val="true"/>)
+    // Автоматическое оглавление (TOC \o "1-N" \h \z \u; автоматически включает <w:updateFields w:val="true"/>)
     void add_table_of_contents(std::string_view title = "Оглавление",
                                int max_level = 3,
                                const TextStyle& title_style = {.bold = true, .font_size_pt = 16.0, .color_hex = "1F4E79"});
+
+    // Явная пересборка кэшированных записей оглавления по текущим заголовкам документа
+    void refresh_table_of_contents();
 
     // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word
     void set_update_fields_on_open(bool enable = true) noexcept;
@@ -293,13 +302,13 @@ public:
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
-    // Работа с таблицами
+    // Работа с таблицами (при rows == 0 или cols == 0 возвращает невалидную таблицу и фиксирует InvalidArgument)
     [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
     bool remove_table(const Table& target);
 
-    // Работа с изображениями (поддерживаются PNG, JPEG, BMP, GIF)
+    // Работа с изображениями (поддерживаются PNG, JPEG, BMP, GIF и др.)
     bool add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px);
     Paragraph add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align = Alignment::Center);
 

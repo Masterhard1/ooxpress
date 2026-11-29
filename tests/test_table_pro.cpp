@@ -55,7 +55,7 @@ int main() {
     tbl.cell(0, 0).set_text("Категория");
     tbl.cell(0, 1).set_text("Полугодие I и II");
     tbl.cell(0, 3).set_text("Итог");
-    tbl.merge_cells_horizontal(0, 1, 2);
+    TEST_CHECK(tbl.merge_cells_horizontal(0, 1, 2));
 
     TEST_CHECK(tbl.cell(0, 1).grid_span() == 2);
     TEST_CHECK(std::abs(tbl.cell(0, 1).width() - 200.0) < 0.1);
@@ -66,7 +66,7 @@ int main() {
     tbl.cell(1, 1).set_background_color("#D9E1F2", docxlite::ThemeColor::Accent1);
     tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
     tbl.cell(1, 1).set_no_wrap(true);
-    tbl.merge_range(1, 1, 2, 2);
+    TEST_CHECK(tbl.merge_range(1, 1, 2, 2));
 
     TEST_CHECK(tbl.cell(1, 1).grid_span() == 2);
     TEST_CHECK(tbl.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Restart);
@@ -75,16 +75,38 @@ int main() {
     TEST_CHECK(tbl.cell(1, 1).vertical_alignment() == docxlite::CellVerticalAlign::Center);
     TEST_CHECK(tbl.cell(1, 1).no_wrap());
 
+    // Вставка строки в середину прямоугольного блока (строки 1..2, колонки 1..2) должна наследовать и vMerge, и gridSpan
+    tbl.insert_row(2);
+    TEST_CHECK(tbl.row_count() == 5);
+    TEST_CHECK(tbl.cell(2, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
+    TEST_CHECK(tbl.cell(2, 1).grid_span() == 2);
+    TEST_CHECK(std::abs(tbl.cell(2, 1).width() - 200.0) < 0.1);
+
+    // Транзакционность merge_range: выход за пределы по строкам не должен частично портить существующие строки
+    auto tbl_tx = doc.add_table(2, 3);
+    TEST_CHECK(!tbl_tx.merge_range(0, 0, 5, 2));
+    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+    TEST_CHECK(tbl_tx.rows()[0].cells().size() == 3);
+    TEST_CHECK(tbl_tx.cell(0, 0).grid_span() == 1);
+
+    // Защита от осиротевшего vMerge=Continue при горизонтальном слиянии поверх начала вертикального объединения
+    auto tbl_vm = doc.add_table(2, 3);
+    TEST_CHECK(tbl_vm.merge_cells_vertical(1, 0, 2));
+    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
+    TEST_CHECK(tbl_vm.merge_cells_horizontal(0, 0, 2));
+    // После поглощения (0,1) ячейка (1,1) обязана стать Restart, а не остаться осиротевшим Continue
+    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Restart);
+
     // Проверка вложенной таблицы внутри ячейки (TableCell::add_table / TableCell::tables)
-    auto nested_tbl = tbl.cell(3, 0).add_table(2, 2);
+    auto nested_tbl = tbl.cell(4, 0).add_table(2, 2);
     TEST_CHECK(nested_tbl.is_valid());
     nested_tbl.cell(0, 0).set_text("Вложенная А1");
     nested_tbl.cell(1, 1).set_text("Вложенная Б2");
-    TEST_CHECK(tbl.cell(3, 0).tables().size() == 1);
-    TEST_CHECK(tbl.cell(3, 0).text().find("Вложенная А1") != std::string::npos);
+    TEST_CHECK(tbl.cell(4, 0).tables().size() == 1);
+    TEST_CHECK(tbl.cell(4, 0).text().find("Вложенная А1") != std::string::npos);
 
     // Проверка синхронизации <w:tblGrid> при вызове TableRow::add_cell()
-    tbl.rows()[3].add_cell("Дополнительная 5-я колонка");
+    tbl.rows()[4].add_cell("Дополнительная 5-я колонка");
     TEST_CHECK(tbl.column_count() == 5);
     TEST_CHECK(tbl.column_widths().size() == 5);
 

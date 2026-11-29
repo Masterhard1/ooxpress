@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
@@ -16,22 +17,22 @@ class Document;
 // Полноценный контейнер верхнего или нижнего колонтитула (<w:hdr> / <w:ftr>)
 class DOCXLITE_API HeaderFooter {
     detail::XmlNodeHandle m_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr HeaderFooter() noexcept = default;
-    constexpr HeaderFooter(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
-    explicit HeaderFooter(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    HeaderFooter() noexcept = default;
+    explicit HeaderFooter(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    HeaderFooter(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
     void clear();

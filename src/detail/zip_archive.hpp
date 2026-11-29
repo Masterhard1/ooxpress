@@ -18,8 +18,10 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
@@ -30,20 +32,13 @@ inline constexpr mz_uint kZipCompression = 6;
 inline constexpr mz_uint kZipNoCompression = 0;
 
 // Выбор оптимального уровня сжатия для медиа-ресурсов:
-// PNG, JPEG и GIF уже сжаты, поэтому записываются с уровнем 0 (STORE) без двойного прогона DEFLATE
+// PNG, JPEG, GIF и WebP уже сжаты, поэтому записываются с уровнем 0 (STORE) без двойного прогона DEFLATE
 [[nodiscard]] inline mz_uint choose_media_compression(std::string_view ext) noexcept {
-    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif") {
+    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp") {
         return kZipNoCompression;
     }
     return kZipCompression;
 }
-
-// Делитер для буферов, выделенных внутренним аллокатором miniz (mz_zip_writer_finalize_heap_archive)
-struct MzFreeDeleter {
-    void operator()(void* p) const noexcept {
-        if (p) mz_free(p);
-    }
-};
 
 // Делитер для потоковых буферов распаковки, выделенных через std::malloc / std::realloc
 struct StdFreeDeleter {
@@ -52,17 +47,15 @@ struct StdFreeDeleter {
     }
 };
 
-using MzHeapBuffer = std::unique_ptr<void, MzFreeDeleter>;
 using ExtractedPartBuffer = std::unique_ptr<void, StdFreeDeleter>;
 
-// Валидация путей пакетов OPC против атак Path Traversal (../, абсолютные пути, нулевые байты, Windows drive letters)
+// Валидация имен файлов ВНУТРИ ZIP-архива против Path Traversal (в самом каталоге ZIP не должно быть "..", ".", "\" или ":")
 [[nodiscard]] inline bool is_safe_opc_path(std::string_view path) noexcept {
     if (path.empty()) return false;
     if (path.find('\0') != std::string_view::npos) return false;
     if (path.find('\\') != std::string_view::npos) return false;
     if (path.find(':') != std::string_view::npos) return false;
 
-    // Разрешаем одиночный ведущий '/' для корневых путей OPC, но запрещаем "//"
     if (path.starts_with("//")) return false;
     if (path.front() == '/') path.remove_prefix(1);
     if (path.empty()) return false;
@@ -98,7 +91,7 @@ class ZipReaderGuard {
         std::size_t max_allowed_part = 0;
         std::size_t max_allowed_remaining_total = 0;
         std::uint64_t compressed_size = 1;
-        double max_ratio = 1000.0;
+        double max_ratio = 200.0;
         bool limit_exceeded = false;
         bool alloc_failed = false;
     };
@@ -317,7 +310,35 @@ class ZipWriterGuard {
     FILE* m_file = nullptr;
     bool m_initialized = false;
     bool m_finalized = false;
-    bool m_is_heap = false;
+
+    // Потоковый коллбек записи напрямую в пользовательский std::vector<ByteT> (без двойного буфера в памяти)
+    template <typename ByteT>
+        requires (sizeof(ByteT) == 1)
+    static size_t vector_write_callback(void* pOpaque,
+                                        mz_uint64 file_ofs,
+                                        const void* pBuf,
+                                        size_t n) noexcept {
+        auto* vec = static_cast<std::vector<ByteT>*>(pOpaque);
+        if (!vec) return 0;
+        if (n == 0) return 0;
+
+        if (file_ofs > static_cast<mz_uint64>(std::numeric_limits<std::size_t>::max()) - n) {
+            return 0;
+        }
+        const std::size_t ofs = static_cast<std::size_t>(file_ofs);
+        const std::size_t end_pos = ofs + n;
+        try {
+            if (end_pos > vec->size()) {
+                vec->resize(end_pos);
+            }
+        } catch (...) {
+            return 0;
+        }
+        if (pBuf) {
+            std::memcpy(vec->data() + ofs, pBuf, n);
+        }
+        return n;
+    }
 
 public:
     ZipWriterGuard() noexcept { std::memset(&m_zip, 0, sizeof(m_zip)); }
@@ -334,7 +355,6 @@ public:
         m_file = std::fopen(path.c_str(), "wb");
 #endif
         if (!m_file) return false;
-        m_is_heap = false;
         m_initialized = (mz_zip_writer_init_cfile(&m_zip, m_file, 0) != 0);
         if (!m_initialized) {
             std::fclose(m_file);
@@ -343,39 +363,31 @@ public:
         return m_initialized;
     }
 
-    bool open_memory(std::size_t initial_allocation_size = 32768) noexcept {
+    template <typename ByteT>
+        requires (sizeof(ByteT) == 1)
+    bool open_vector(std::vector<ByteT>& out_buffer, std::size_t initial_reserve = 32768) noexcept {
         close();
-        m_is_heap = true;
-        m_initialized = (mz_zip_writer_init_heap(&m_zip, 0, initial_allocation_size) != 0);
+        try {
+            out_buffer.clear();
+            if (initial_reserve > 0) {
+                out_buffer.reserve(initial_reserve);
+            }
+        } catch (...) {
+            return false;
+        }
+        std::memset(&m_zip, 0, sizeof(m_zip));
+        m_zip.m_pWrite = &ZipWriterGuard::vector_write_callback<ByteT>;
+        m_zip.m_pIO_opaque = &out_buffer;
+        m_initialized = (mz_zip_writer_init(&m_zip, 0) != 0);
         return m_initialized;
     }
 
     bool finalize() noexcept {
-        if (m_initialized && !m_finalized && !m_is_heap) {
+        if (m_initialized && !m_finalized) {
             m_finalized = (mz_zip_writer_finalize_archive(&m_zip) != 0);
             return m_finalized;
         }
         return m_finalized;
-    }
-
-    template <typename ByteT>
-        requires (sizeof(ByteT) == 1)
-    bool finalize_to_memory(std::vector<ByteT>& out_buffer) {
-        if (!m_initialized || !m_is_heap || m_finalized) return false;
-        void* buf = nullptr;
-        size_t sz = 0;
-        if (!mz_zip_writer_finalize_heap_archive(&m_zip, &buf, &sz)) {
-            return false;
-        }
-        m_finalized = true;
-        MzHeapBuffer guard(buf);
-        if (buf && sz > 0) {
-            const auto* ptr = static_cast<const ByteT*>(buf);
-            out_buffer.assign(ptr, ptr + sz);
-        } else {
-            out_buffer.clear();
-        }
-        return true;
     }
 
     void close() noexcept {
@@ -388,7 +400,6 @@ public:
             m_file = nullptr;
         }
         m_finalized = false;
-        m_is_heap = false;
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_initialized; }

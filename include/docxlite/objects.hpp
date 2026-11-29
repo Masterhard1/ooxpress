@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
@@ -18,25 +19,25 @@ class Table;
 class DOCXLITE_API TextBox {
     detail::XmlNodeHandle m_shape_handle;
     detail::XmlNodeHandle m_content_handle; // <w:txbxContent>
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr TextBox() noexcept = default;
-    constexpr TextBox(detail::XmlNodeHandle shape,
-                      detail::XmlNodeHandle content,
-                      detail::DocumentAnchorPtr anchor) noexcept
-        : m_shape_handle(shape), m_content_handle(content), m_doc_anchor(anchor) {}
-    TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc = nullptr) noexcept;
+    TextBox() noexcept = default;
+    TextBox(detail::XmlNodeHandle shape,
+            detail::XmlNodeHandle content,
+            detail::DocumentAnchor anchor = {}) noexcept
+        : m_shape_handle(shape), m_content_handle(content), m_doc_anchor(std::move(anchor)) {}
+    TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_shape_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_shape_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle content_handle() const noexcept { return m_content_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_content_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_shape_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_shape_handle; }
+    [[nodiscard]] detail::XmlNodeHandle content_handle() const noexcept { return m_content_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_content_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
 
@@ -50,23 +51,23 @@ public:
 // Полноценная работа с математическими уравнениями Office Math ML (<m:oMath>)
 class DOCXLITE_API Equation {
     detail::XmlNodeHandle m_handle; // <m:oMath>
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr Equation() noexcept = default;
-    constexpr explicit Equation(detail::XmlNodeHandle handle,
-                                detail::DocumentAnchorPtr anchor = nullptr) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
+    Equation() noexcept = default;
+    explicit Equation(detail::XmlNodeHandle handle,
+                      detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
     Equation(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     // Добавление обычного математического текста/переменных (x, y, sin, cos)
     Equation& add_text(std::string_view text);
@@ -95,7 +96,7 @@ public:
     // Сумма от lower до upper
     Equation& add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term);
 
-    // Матрица размерности rows x cols
+    // Матрица размерности rows x cols (при rows == 0 или cols == 0 операция игнорируется и фиксируется ошибка)
     Equation& add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells);
 
     // Текстовое представление формулы

@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace docxlite::detail {
@@ -31,9 +32,9 @@ inline constexpr std::size_t kMaxDomDepth = 256;
     return pugi::xml_node{static_cast<pugi::xml_node_struct*>(handle.internal_ptr)};
 }
 
-// Выделяет стабильный слот якоря Document* в глобальном пуле, который никогда не освобождается
-// и гарантирует отсутствие Use-After-Free при проверке is_valid() даже после ~Document()
-[[nodiscard]] Document** allocate_document_anchor(Document* initial_owner) noexcept;
+// Фабрика и обновление владельца для ref-counted якоря DocumentAnchor (без глобальных утечек памяти)
+[[nodiscard]] DocumentAnchor create_document_anchor(Document* initial_owner) noexcept;
+void anchor_set_owner(AnchorBlock* block, Document* new_owner) noexcept;
 
 // Прозрачный хешер и компаратор C++20 для гетерогенного поиска (Heterogeneous Lookup)
 // в std::unordered_set и std::unordered_map без аллокации временных std::string
@@ -59,7 +60,14 @@ using StringMap = std::unordered_map<std::string, ValueT, TransparentStringHash,
 // Безопасная кроссплатформенная конвертация std::filesystem::path в UTF-8 std::string
 [[nodiscard]] std::string path_to_utf8(const std::filesystem::path& p);
 
-// Нормализация пути Target из связей OPC (.rels) относительно базового каталога (например, "word")
+// Безопасное разрешение и нормализация относительного OPC-пути Target относительно базового каталога
+// (например, "../customXml/item1.xml" из "word" -> "customXml/item1.xml").
+// Возвращает false при попытке выйти за пределы корня архива или при наличии запрещенных символов.
+[[nodiscard]] bool resolve_safe_opc_target(std::string_view target,
+                                           std::string_view base_dir,
+                                           std::string& out_resolved);
+
+// Удобная обертка нормализации OPC-пути (возвращает пустую строку, если путь небезопасен)
 [[nodiscard]] std::string normalize_opc_target(std::string_view target, std::string_view default_dir = "word");
 
 // Локаленезависимый парсинг вещественных чисел (игнорирует LC_NUMERIC)
@@ -130,7 +138,41 @@ inline double fiftieths_to_pct(long long val) noexcept {
     return static_cast<double>(val) / 50.0;
 }
 
-// Обобщенная сортировка дочерних узлов DOM-дерева с проверкой концепта TagRanker
+// Итеративный безаллокационный обход всех потомков DOM с защитой от переполнения стека (kMaxDomDepth).
+// Посетитель fn(pugi::xml_node) может возвращать void или bool (false = остановить обход).
+// Внимание: fn не должен удалять текущий посещаемый узел или его предков во время обхода.
+template <typename Fn>
+inline void for_each_descendant(pugi::xml_node root, Fn&& fn, std::size_t max_depth = kMaxDomDepth) {
+    if (!root) return;
+
+    pugi::xml_node cur = root.first_child();
+    std::size_t depth = 1;
+
+    while (cur && cur != root) {
+        if constexpr (std::is_convertible_v<std::invoke_result_t<Fn&, pugi::xml_node>, bool>) {
+            if (!fn(cur)) return;
+        } else {
+            fn(cur);
+        }
+
+        if (depth < max_depth && cur.first_child()) {
+            cur = cur.first_child();
+            ++depth;
+        } else if (cur.next_sibling()) {
+            cur = cur.next_sibling();
+        } else {
+            while (cur && cur != root && !cur.next_sibling()) {
+                cur = cur.parent();
+                if (depth > 0) --depth;
+            }
+            if (cur && cur != root) {
+                cur = cur.next_sibling();
+            }
+        }
+    }
+}
+
+// Обобщенная сортировка дочерних узлов DOM-дерева с однократным предвычислением рангов
 template <TagRanker RankFn>
 inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     if (!parent) return;
@@ -141,7 +183,7 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     bool already_sorted = true;
     int prev_rank = rank_fn(first.name());
     for (pugi::xml_node c = first.next_sibling(); c; c = c.next_sibling()) {
-        int cur_rank = rank_fn(c.name());
+        const int cur_rank = rank_fn(c.name());
         if (cur_rank < prev_rank) {
             already_sorted = false;
             break;
@@ -150,17 +192,22 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     }
     if (already_sorted) return;
 
-    std::vector<pugi::xml_node> children;
+    struct RankedNode {
+        pugi::xml_node node;
+        int rank = 999;
+    };
+
+    std::vector<RankedNode> children;
     children.reserve(16);
     for (pugi::xml_node c = first; c; c = c.next_sibling()) {
-        children.push_back(c);
+        children.push_back(RankedNode{c, rank_fn(c.name())});
     }
 
-    std::stable_sort(children.begin(), children.end(), [&](pugi::xml_node a, pugi::xml_node b) {
-        return rank_fn(a.name()) < rank_fn(b.name());
+    std::stable_sort(children.begin(), children.end(), [](const RankedNode& a, const RankedNode& b) noexcept {
+        return a.rank < b.rank;
     });
-    for (pugi::xml_node c : children) {
-        parent.append_move(c);
+    for (const auto& entry : children) {
+        parent.append_move(entry.node);
     }
 }
 
@@ -178,6 +225,9 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 [[nodiscard]] std::string_view clean_hex(std::string_view hex) noexcept;
 [[nodiscard]] std::string sanitize_hex_color(std::string_view hex, std::string_view fallback = "auto");
 [[nodiscard]] std::string sanitize_bookmark_name(std::string_view name);
+[[nodiscard]] std::string sanitize_media_extension(std::string_view ext);
+[[nodiscard]] std::string sanitize_css_font_family(std::string_view font);
+[[nodiscard]] bool is_valid_highlight_color(std::string_view val) noexcept;
 [[nodiscard]] std::string current_iso8601_utc();
 [[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
 [[nodiscard]] std::string_view local_name(std::string_view qname) noexcept;
@@ -231,10 +281,12 @@ struct StringXmlWriter : pugi::xml_writer {
     }
 };
 
-[[nodiscard]] std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes = 4096);
+[[nodiscard]] std::string serialize_xml_doc(const pugi::xml_document& doc,
+                                            std::size_t reserve_bytes = 4096,
+                                            bool pretty_print = false);
 void collect_math_text(pugi::xml_node node, std::string& out);
 void collect_block_container_text(pugi::xml_node container,
-                                  DocumentAnchorPtr anchor,
+                                  const DocumentAnchor& anchor,
                                   std::string& out,
                                   std::size_t depth = 0);
 [[nodiscard]] bool uses_list_numbering(const pugi::xml_node& root) noexcept;

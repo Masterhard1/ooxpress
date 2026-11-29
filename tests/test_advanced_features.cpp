@@ -10,6 +10,7 @@
 #  pragma GCC diagnostic pop
 #endif
 
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -46,7 +47,9 @@ constexpr std::uint8_t kTinyPng[] = {
     0x42, 0x60, 0x82
 };
 
-std::vector<std::byte> build_malicious_zip(const char* rel_target, std::size_t doc_xml_padding_bytes) {
+std::vector<std::byte> build_custom_zip(const char* rel_target,
+                                        std::size_t doc_xml_padding_bytes,
+                                        const char* rel_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image") {
     mz_zip_archive zip{};
     mz_zip_writer_init_heap(&zip, 0, 8192);
 
@@ -63,8 +66,9 @@ std::vector<std::byte> build_malicious_zip(const char* rel_target, std::size_t d
         std::string rels_xml = std::format(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-            "<Relationship Id=\"rIdEvil\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{}\"/>"
+            "<Relationship Id=\"rIdTest\" Type=\"{}\" Target=\"{}\"/>"
             "</Relationships>",
+            rel_type,
             rel_target
         );
         mz_zip_writer_add_mem(&zip, "word/_rels/document.xml.rels", rels_xml.data(), rels_xml.size(), 6);
@@ -87,34 +91,44 @@ std::vector<std::byte> build_malicious_zip(const char* rel_target, std::size_t d
 } // namespace
 
 int main() {
-    // 0. Проверка отсутствия Heap Use-After-Free при обращении к дескрипторам после разрушения ~Document()
+    // 0. Проверка отсутствия Heap Use-After-Free у всех оберток (включая TextRun) после разрушения ~Document()
     {
         docxlite::Paragraph dangling_para;
+        docxlite::TextRun dangling_run;
         docxlite::Table dangling_table;
         docxlite::Section dangling_section;
         {
             docxlite::Document temp_doc;
             temp_doc.create_empty();
             dangling_para = temp_doc.add_paragraph("Временный абзац");
+            dangling_run = dangling_para.runs().front();
             dangling_table = temp_doc.add_table(1, 1);
             dangling_section = temp_doc.last_section();
             TEST_CHECK(dangling_para.is_valid());
+            TEST_CHECK(dangling_run.is_valid());
             TEST_CHECK(dangling_table.is_valid());
             TEST_CHECK(dangling_section.is_valid());
         }
         // temp_doc уничтожен — все дескрипторы обязаны безопасно вернуть is_valid() == false
         TEST_CHECK(!dangling_para.is_valid());
+        TEST_CHECK(!dangling_run.is_valid());
         TEST_CHECK(!dangling_table.is_valid());
         TEST_CHECK(!dangling_section.is_valid());
         TEST_CHECK(dangling_para.text().empty());
+        TEST_CHECK(dangling_run.text().empty());
         TEST_CHECK(dangling_table.row_count() == 0);
     }
 
-    // 1. Тестирование Bidirectional DOM (insert_paragraph_before/after, Table::insert_row/remove_row с пересчетом vMerge)
+    // 1. Тестирование Bidirectional DOM, стилей, сносок, ревизий, таблиц и изоляции секций
     std::vector<std::byte> mem_archive_step1;
     {
         docxlite::Document doc;
         doc.create_empty();
+
+        // Проверка защиты от нулевых размеров таблицы и матрицы OMML
+        auto bad_tbl = doc.add_table(0, 2);
+        TEST_CHECK(!bad_tbl.is_valid());
+        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
 
         doc.set_default_font("Times New Roman", 14.0, "000000");
         doc.add_style({
@@ -164,12 +178,22 @@ int main() {
         TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
 
         auto p_img = doc.add_paragraph();
-        TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "png", 32.0, 32.0));
+        // Проверка санитизации расширения изображения (Path Traversal в extension должен отбрасываться)
+        TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "../../png", 32.0, 32.0));
 
-        // Изображение внутри верхнего колонтитула (проверка сохранения и чтения связей header*.xml.rels)
+        // Изображение внутри верхнего колонтитула первой секции
         auto hdr = doc.header();
-        auto hdr_p = hdr.add_paragraph("Колонтитул с логотипом: ");
+        auto hdr_p = hdr.add_paragraph("Колонтитул секции 1: ");
         TEST_CHECK(doc.add_image_from_memory(hdr_p, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
+
+        // Разрыв раздела: колонтитул второй секции должен быть изолирован от первой
+        doc.add_section_break(docxlite::PageOrientation::Landscape);
+        auto hdr2 = doc.header();
+        hdr2.add_paragraph("Колонтитул секции 2");
+        TEST_CHECK(doc.sections().size() == 2);
+        TEST_CHECK(doc.section(0).header().text().find("Колонтитул секции 1") != std::string::npos);
+        TEST_CHECK(doc.section(0).header().text().find("Колонтитул секции 2") == std::string::npos);
+        TEST_CHECK(doc.section(1).header().text().find("Колонтитул секции 2") != std::string::npos);
 
         TEST_CHECK(doc.save_to_memory(mem_archive_step1));
         TEST_CHECK(!mem_archive_step1.empty());
@@ -187,7 +211,7 @@ int main() {
         TEST_CHECK(doc.has_style("GOSTQuote"));
 
         auto paras = doc.paragraphs();
-        TEST_CHECK(paras.size() == 4);
+        TEST_CHECK(paras.size() == 5); // 4 абзаца + пустой абзац разрыва раздела
         TEST_CHECK(paras[0].get_text() == "Абзац 0 (вставлен перед 1)");
         TEST_CHECK(paras[0].runs().front().get_style().bold);
         TEST_CHECK(paras[0].runs().front().get_style().color_hex == "C00000");
@@ -224,11 +248,12 @@ int main() {
         TEST_CHECK(!mem_archive_step2.empty());
     }
 
-    // 3. Проверка сохранности ленивого медиа-стриминга после цепочки RAM -> RAM -> RAM (включая картинку в колонтитуле)
+    // 3. Проверка сохранности ленивого медиа-стриминга после цепочки RAM -> RAM -> RAM (включая картинку в колонтитуле секции 0)
     {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(mem_archive_step2));
         TEST_CHECK(doc.comments().empty());
+        TEST_CHECK(doc.section_count() == 2);
 
         bool body_img_verified = false;
         for (const auto& p : doc.paragraphs()) {
@@ -242,7 +267,7 @@ int main() {
         TEST_CHECK(body_img_verified);
 
         bool hdr_img_verified = false;
-        for (const auto& p : doc.header().paragraphs()) {
+        for (const auto& p : doc.section(0).header().paragraphs()) {
             for (const auto& img : p.images()) {
                 auto bytes = doc.extract_image_data(img.relationship_id);
                 TEST_CHECK(bytes.size() == sizeof(kTinyPng));
@@ -253,15 +278,25 @@ int main() {
         TEST_CHECK(hdr_img_verified);
     }
 
-    // 4. Security Hardening: проверка блокировки Path Traversal, ZIP-бомб и сверхглубокой вложенности XML
+    // 4. Security Hardening: разрешение легальных ../ внутри архива, блокировка выхода за корень, ZIP-бомб и глубокой вложенности
     {
-        auto traversal_zip = build_malicious_zip("../../etc/passwd", 32);
+        // Легальная относительная связь из word/_rels/document.xml.rels -> ../customXml/item1.xml (нормализуется в customXml/item1.xml)
+        auto legal_rel_zip = build_custom_zip(
+            "../customXml/item1.xml",
+            32,
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml");
+        docxlite::Document doc;
+        TEST_CHECK(doc.open_from_memory(legal_rel_zip));
+    }
+    {
+        // Выход за пределы корня ZIP-архива (word/ + ../../etc/passwd -> escape) должен блокироваться
+        auto traversal_zip = build_custom_zip("../../etc/passwd", 32);
         docxlite::Document doc;
         TEST_CHECK(!doc.open_from_memory(traversal_zip));
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::SecurityViolation);
     }
     {
-        auto bomb_zip = build_malicious_zip(nullptr, 200 * 1024);
+        auto bomb_zip = build_custom_zip(nullptr, 200 * 1024);
         docxlite::Document doc;
         doc.set_security_limits({
             .max_single_part_bytes = 64 * 1024 * 1024,

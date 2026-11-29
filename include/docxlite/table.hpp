@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "docxlite/export.hpp"
 #include "docxlite/types.hpp"
@@ -16,22 +17,22 @@ class Table;
 // Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro и вложенных таблиц)
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr TableCell() noexcept = default;
-    constexpr TableCell(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
-    explicit TableCell(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    TableCell() noexcept = default;
+    explicit TableCell(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    TableCell(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
@@ -89,22 +90,22 @@ public:
 // Строка таблицы <w:tr> (с поддержкой функций Таблиц Pro)
 class DOCXLITE_API TableRow {
     detail::XmlNodeHandle m_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr TableRow() noexcept = default;
-    constexpr TableRow(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
-    explicit TableRow(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    TableRow() noexcept = default;
+    explicit TableRow(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    TableRow(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
@@ -127,27 +128,27 @@ public:
 // Таблица документа <w:tbl> (с поддержкой <w:tblGrid> и функций Таблиц Pro)
 class DOCXLITE_API Table {
     detail::XmlNodeHandle m_handle;
-    detail::DocumentAnchorPtr m_doc_anchor = nullptr;
+    detail::DocumentAnchor m_doc_anchor;
 
 public:
-    constexpr Table() noexcept = default;
-    constexpr Table(detail::XmlNodeHandle handle, detail::DocumentAnchorPtr anchor) noexcept
-        : m_handle(handle), m_doc_anchor(anchor) {}
-    explicit Table(detail::XmlNodeHandle handle, Document* doc = nullptr) noexcept;
+    Table() noexcept = default;
+    explicit Table(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
+        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+    Table(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
-    [[nodiscard]] constexpr Document* document() const noexcept { return m_doc_anchor ? *m_doc_anchor : nullptr; }
-    [[nodiscard]] constexpr detail::DocumentAnchorPtr doc_anchor() const noexcept { return m_doc_anchor; }
-    [[nodiscard]] constexpr bool is_valid() const noexcept {
-        return m_handle.is_valid() && (!m_doc_anchor || *m_doc_anchor != nullptr);
+    [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
+    [[nodiscard]] detail::XmlNodeHandle raw_node() const noexcept { return m_handle; }
+    [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
+    [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
     }
-    constexpr explicit operator bool() const noexcept { return is_valid(); }
+    explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableRow> rows() const;
     TableRow add_row();
 
-    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge>
+    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge> и <w:gridSpan>
     TableRow insert_row(size_t index);
     bool remove_row(size_t index);
 

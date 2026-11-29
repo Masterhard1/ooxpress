@@ -4,6 +4,8 @@
 #include "docxlite/table.hpp"
 #include "detail/xml_utils.hpp"
 
+#include <cstring>
+
 namespace docxlite {
 
 using namespace detail;
@@ -28,7 +30,7 @@ void append_math_run(pugi::xml_node container, std::string_view text) {
 TextBox::TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc) noexcept
     : m_shape_handle(shape),
       m_content_handle(content),
-      m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
 
 std::string TextBox::text() const {
     std::string res;
@@ -80,8 +82,24 @@ std::vector<Table> TextBox::tables() const {
 
 Table TextBox::add_table(size_t rows, size_t cols) {
     if (!is_valid()) return Table{};
+    if (rows == 0 || cols == 0) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidArgument, "Таблица внутри TextBox должна иметь минимум 1 строку и 1 колонку");
+        }
+        return Table{};
+    }
+
     pugi::xml_node content_node = to_node(m_content_handle);
-    pugi::xml_node tbl = content_node.append_child("w:tbl");
+    // По спецификации ECMA-376 (CT_TxbxContent) контейнер обязан завершаться элементом <w:p> после таблицы.
+    pugi::xml_node last = content_node.last_child();
+    pugi::xml_node tbl;
+    if (last && std::strcmp(last.name(), "w:p") == 0 && !last.first_child() && !last.first_attribute()) {
+        tbl = content_node.insert_child_before("w:tbl", last);
+    } else {
+        tbl = content_node.append_child("w:tbl");
+        content_node.append_child("w:p");
+    }
+
     init_table_structure(tbl, rows, cols);
     return Table(to_handle(tbl), m_doc_anchor);
 }
@@ -92,7 +110,7 @@ Table TextBox::add_table(size_t rows, size_t cols) {
 
 Equation::Equation(detail::XmlNodeHandle handle, Document* doc) noexcept
     : m_handle(handle),
-      m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
 
 Equation& Equation::add_text(std::string_view text) {
     if (!is_valid()) return *this;
@@ -177,6 +195,12 @@ Equation& Equation::add_summation(std::string_view lower_limit, std::string_view
 
 Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells) {
     if (!is_valid()) return *this;
+    if (rows == 0 || cols == 0) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidArgument, "Матрица OMML должна иметь минимум 1 строку и 1 колонку");
+        }
+        return *this;
+    }
     pugi::xml_node m = to_node(m_handle).append_child("m:m");
     std::size_t idx = 0;
     for (std::size_t r = 0; r < rows; ++r) {

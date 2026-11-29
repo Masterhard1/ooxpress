@@ -2,65 +2,485 @@
 #include "docxlite/paragraph.hpp"
 #include "docxlite/table.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cstring>
 #include <ctime>
-#include <deque>
 #include <format>
-#include <mutex>
 #include <utility>
+#include <vector>
 
 namespace docxlite::detail {
+
+// ============================================================================
+// Ref-Counted AnchorBlock (защита от Use-After-Free без глобальных утечек)
+// ============================================================================
+struct AnchorBlock {
+    std::atomic<Document*> owner{nullptr};
+    std::atomic<std::size_t> ref_count{1};
+
+    explicit AnchorBlock(Document* initial_owner) noexcept : owner(initial_owner) {}
+};
+
+void anchor_retain(AnchorBlock* block) noexcept {
+    if (block) {
+        block->ref_count.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+void anchor_release(AnchorBlock* block) noexcept {
+    if (block && block->ref_count.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        delete block;
+    }
+}
+
+Document* anchor_get_owner(const AnchorBlock* block) noexcept {
+    return block ? block->owner.load(std::memory_order_acquire) : nullptr;
+}
+
+DocumentAnchor create_document_anchor(Document* initial_owner) noexcept {
+    try {
+        auto* block = new AnchorBlock(initial_owner);
+        DocumentAnchor anchor(block);
+        anchor_release(block); // Балансируем начальный ref_count = 1
+        return anchor;
+    } catch (...) {
+        return DocumentAnchor{};
+    }
+}
+
+void anchor_set_owner(AnchorBlock* block, Document* new_owner) noexcept {
+    if (block) {
+        block->owner.store(new_owner, std::memory_order_release);
+    }
+}
 
 namespace {
 std::atomic<std::size_t> g_drawing_id{100};
 std::atomic<int> g_bookmark_id{1};
 
-std::mutex g_anchor_pool_mutex;
-// std::deque гарантирует стабильность адресов элементов при push_back
-std::deque<Document*> g_anchor_pool;
-} // namespace
+struct TagRankEntry {
+    std::string_view name;
+    int rank;
+};
 
-Document** allocate_document_anchor(Document* initial_owner) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_anchor_pool_mutex);
-        g_anchor_pool.push_back(initial_owner);
-        return &g_anchor_pool.back();
-    } catch (...) {
-        return nullptr;
+template <std::size_t N>
+consteval bool is_sorted_rank_table(const std::array<TagRankEntry, N>& table) noexcept {
+    for (std::size_t i = 1; i < N; ++i) {
+        if (table[i - 1].name >= table[i].name) return false;
     }
+    return true;
 }
+
+template <std::size_t N>
+[[nodiscard]] int lookup_tag_rank(const std::array<TagRankEntry, N>& table,
+                                  std::string_view name,
+                                  int fallback_rank = 999) noexcept {
+    std::size_t lo = 0;
+    std::size_t hi = N;
+    while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        const std::string_view cur = table[mid].name;
+        if (cur == name) return table[mid].rank;
+        if (cur < name) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return fallback_rank;
+}
+
+// Отсортированные по алфавиту таблицы рангов для XSD sequence стандарта ECMA-376
+constexpr auto kRPrRanks = std::to_array<TagRankEntry>({
+    {"w:b", 30},
+    {"w:bCs", 35},
+    {"w:bdr", 170},
+    {"w:caps", 50},
+    {"w:color", 110},
+    {"w:cs", 200},
+    {"w:dstrike", 65},
+    {"w:eastAsianLayout", 215},
+    {"w:effect", 165},
+    {"w:em", 205},
+    {"w:emboss", 80},
+    {"w:fitText", 185},
+    {"w:highlight", 150},
+    {"w:i", 40},
+    {"w:iCs", 45},
+    {"w:imprint", 85},
+    {"w:kern", 125},
+    {"w:lang", 210},
+    {"w:noProof", 90},
+    {"w:oMath", 225},
+    {"w:outline", 70},
+    {"w:position", 130},
+    {"w:rFonts", 20},
+    {"w:rPrChange", 230},
+    {"w:rStyle", 10},
+    {"w:rtl", 195},
+    {"w:shadow", 75},
+    {"w:shd", 180},
+    {"w:smallCaps", 55},
+    {"w:snapToGrid", 95},
+    {"w:spacing", 115},
+    {"w:specVanish", 220},
+    {"w:strike", 60},
+    {"w:sz", 140},
+    {"w:szCs", 145},
+    {"w:u", 160},
+    {"w:vanish", 100},
+    {"w:vertAlign", 190},
+    {"w:w", 120},
+    {"w:webHidden", 105}
+});
+static_assert(is_sorted_rank_table(kRPrRanks), "kRPrRanks must be sorted by tag name");
+
+constexpr auto kPPrRanks = std::to_array<TagRankEntry>({
+    {"w:adjustRightInd", 200},
+    {"w:autoSpaceDE", 170},
+    {"w:autoSpaceDN", 180},
+    {"w:bidi", 190},
+    {"w:cnfStyle", 330},
+    {"w:contextualSpacing", 240},
+    {"w:divId", 320},
+    {"w:framePr", 50},
+    {"w:ind", 230},
+    {"w:jc", 270},
+    {"w:keepLines", 30},
+    {"w:keepNext", 20},
+    {"w:kinsoku", 130},
+    {"w:mirrorIndents", 250},
+    {"w:numPr", 70},
+    {"w:outlineLvl", 310},
+    {"w:overflowPunct", 150},
+    {"w:pBdr", 90},
+    {"w:pPrChange", 360},
+    {"w:pStyle", 10},
+    {"w:pageBreakBefore", 40},
+    {"w:rPr", 340},
+    {"w:sectPr", 350},
+    {"w:shd", 100},
+    {"w:snapToGrid", 210},
+    {"w:spacing", 220},
+    {"w:suppressAutoHyphens", 120},
+    {"w:suppressLineNumbers", 80},
+    {"w:suppressOverlap", 260},
+    {"w:tabs", 110},
+    {"w:textAlignment", 290},
+    {"w:textDirection", 280},
+    {"w:textboxTightWrap", 300},
+    {"w:topLinePunct", 160},
+    {"w:widowControl", 60},
+    {"w:wordWrap", 140}
+});
+static_assert(is_sorted_rank_table(kPPrRanks), "kPPrRanks must be sorted by tag name");
+
+constexpr auto kTcPrRanks = std::to_array<TagRankEntry>({
+    {"w:cellDel", 160},
+    {"w:cellIns", 150},
+    {"w:cellMerge", 170},
+    {"w:cnfStyle", 10},
+    {"w:gridSpan", 30},
+    {"w:hMerge", 40},
+    {"w:headers", 140},
+    {"w:hideMark", 130},
+    {"w:noWrap", 80},
+    {"w:shd", 70},
+    {"w:tcBorders", 60},
+    {"w:tcFitText", 110},
+    {"w:tcMar", 90},
+    {"w:tcPrChange", 180},
+    {"w:tcW", 20},
+    {"w:textDirection", 100},
+    {"w:vAlign", 120},
+    {"w:vMerge", 50}
+});
+static_assert(is_sorted_rank_table(kTcPrRanks), "kTcPrRanks must be sorted by tag name");
+
+constexpr auto kTrPrRanks = std::to_array<TagRankEntry>({
+    {"w:cantSplit", 70},
+    {"w:cnfStyle", 10},
+    {"w:del", 150},
+    {"w:divId", 20},
+    {"w:gridAfter", 40},
+    {"w:gridBefore", 30},
+    {"w:hidden", 130},
+    {"w:ins", 140},
+    {"w:jc", 120},
+    {"w:tblCellSpacing", 100},
+    {"w:tblHeader", 90},
+    {"w:tblInd", 110},
+    {"w:trHeight", 80},
+    {"w:trPrChange", 160},
+    {"w:wAfter", 60},
+    {"w:wBefore", 50}
+});
+static_assert(is_sorted_rank_table(kTrPrRanks), "kTrPrRanks must be sorted by tag name");
+
+constexpr auto kTblPrRanks = std::to_array<TagRankEntry>({
+    {"w:bidiVisual", 40},
+    {"w:jc", 80},
+    {"w:shd", 120},
+    {"w:tblBorders", 110},
+    {"w:tblCaption", 160},
+    {"w:tblCellMar", 140},
+    {"w:tblCellSpacing", 90},
+    {"w:tblDescription", 170},
+    {"w:tblInd", 100},
+    {"w:tblLayout", 130},
+    {"w:tblLook", 150},
+    {"w:tblOverlap", 30},
+    {"w:tblPrChange", 180},
+    {"w:tblStyle", 10},
+    {"w:tblStyleColBandSize", 60},
+    {"w:tblStyleRowBandSize", 50},
+    {"w:tblW", 70},
+    {"w:tblpPr", 20}
+});
+static_assert(is_sorted_rank_table(kTblPrRanks), "kTblPrRanks must be sorted by tag name");
+
+constexpr auto kSectPrRanks = std::to_array<TagRankEntry>({
+    {"w:bidi", 180},
+    {"w:cols", 120},
+    {"w:docGrid", 200},
+    {"w:endnotePr", 40},
+    {"w:footerReference", 20},
+    {"w:footnotePr", 30},
+    {"w:formProt", 130},
+    {"w:headerReference", 10},
+    {"w:lnNumType", 100},
+    {"w:noEndnote", 150},
+    {"w:paperSrc", 80},
+    {"w:pgBorders", 90},
+    {"w:pgMar", 70},
+    {"w:pgNumType", 110},
+    {"w:pgSz", 60},
+    {"w:printerSettings", 210},
+    {"w:rtlGutter", 190},
+    {"w:sectPrChange", 220},
+    {"w:textDirection", 170},
+    {"w:titlePg", 160},
+    {"w:type", 50},
+    {"w:vAlign", 140}
+});
+static_assert(is_sorted_rank_table(kSectPrRanks), "kSectPrRanks must be sorted by tag name");
+
+constexpr auto kSettingsRanksTable = std::to_array<TagRankEntry>({
+    {"m:mathPr", 490},
+    {"sl:schemaLibrary", 590},
+    {"w:activeWritingStyle", 135},
+    {"w:alignBordersAndEdges", 105},
+    {"w:alwaysMergeEmptyNamespace", 410},
+    {"w:alwaysShowPlaceholderText", 380},
+    {"w:attachedSchema", 500},
+    {"w:attachedTemplate", 150},
+    {"w:autoFormatOverride", 205},
+    {"w:autoHyphenation", 225},
+    {"w:bookFoldPrinting", 280},
+    {"w:bookFoldPrintingSheets", 285},
+    {"w:bookFoldRevPrinting", 275},
+    {"w:bordersDoNotSurroundFooter", 115},
+    {"w:bordersDoNotSurroundHeader", 110},
+    {"w:captions", 560},
+    {"w:characterSpacingControl", 335},
+    {"w:clickAndTypeStyle", 255},
+    {"w:clrSchemeMapping", 520},
+    {"w:compat", 460},
+    {"w:consecutiveHyphenLimit", 230},
+    {"w:decimalSymbol", 620},
+    {"w:defaultTabStop", 220},
+    {"w:defaultTableStyle", 260},
+    {"w:displayBackgroundShape", 60},
+    {"w:displayHorizontalDrawingGridEvery", 300},
+    {"w:displayVerticalDrawingGridEvery", 305},
+    {"w:doNotAutoCompressPictures", 540},
+    {"w:doNotDemarcateInvalidXml", 385},
+    {"w:doNotDisplayPageBoundaries", 50},
+    {"w:doNotEmbedSmartTags", 610},
+    {"w:doNotHyphenateCaps", 240},
+    {"w:doNotIncludeSubdocsInStats", 530},
+    {"w:doNotShadeFormData", 325},
+    {"w:doNotTrackFormatting", 195},
+    {"w:doNotTrackMoves", 190},
+    {"w:doNotUseMarginsForDrawingGridOrigin", 310},
+    {"w:doNotValidateAgainstSchema", 365},
+    {"w:docVars", 470},
+    {"w:documentProtection", 200},
+    {"w:documentType", 170},
+    {"w:drawingGridHorizontalOrigin", 315},
+    {"w:drawingGridHorizontalSpacing", 290},
+    {"w:drawingGridVerticalOrigin", 320},
+    {"w:drawingGridVerticalSpacing", 295},
+    {"w:embedSystemFonts", 85},
+    {"w:embedTrueTypeFonts", 80},
+    {"w:endnotePr", 450},
+    {"w:evenAndOddHeaders", 270},
+    {"w:footnotePr", 440},
+    {"w:forceUpgrade", 550},
+    {"w:formsDesign", 145},
+    {"w:gutterAtTop", 120},
+    {"w:hdrShapeDefaults", 430},
+    {"w:hideGrammaticalErrors", 130},
+    {"w:hideSpellingErrors", 125},
+    {"w:hyphenationZone", 235},
+    {"w:ignoreMixedContent", 375},
+    {"w:linkStyles", 155},
+    {"w:listSeparator", 630},
+    {"w:mailMerge", 175},
+    {"w:mirrorMargins", 100},
+    {"w:noLineBreaksAfter", 350},
+    {"w:noLineBreaksBefore", 355},
+    {"w:noPunctuationKerning", 330},
+    {"w:printFormsData", 75},
+    {"w:printFractionalCharacterWidth", 70},
+    {"w:printPostScriptOverText", 65},
+    {"w:printTwoOnOne", 340},
+    {"w:proofState", 140},
+    {"w:readModeInkLockDown", 570},
+    {"w:removeDateAndTime", 45},
+    {"w:removePersonalInformation", 40},
+    {"w:revisionView", 180},
+    {"w:rsids", 480},
+    {"w:saveFormsData", 95},
+    {"w:saveInvalidXml", 370},
+    {"w:savePreviewPicture", 360},
+    {"w:saveSubsetFonts", 90},
+    {"w:saveThroughXslt", 400},
+    {"w:saveXmlDataOnly", 390},
+    {"w:shapeDefaults", 600},
+    {"w:showEnvelope", 245},
+    {"w:showXMLTags", 405},
+    {"w:smartTagType", 580},
+    {"w:strictFirstAndLastChars", 345},
+    {"w:styleLockQFSet", 215},
+    {"w:styleLockTheme", 210},
+    {"w:stylePaneFormatFilter", 160},
+    {"w:stylePaneSortMethod", 165},
+    {"w:summaryLength", 250},
+    {"w:themeFontLang", 510},
+    {"w:trackRevisions", 185},
+    {"w:updateFields", 420},
+    {"w:useXSLTWhenSaving", 395},
+    {"w:view", 20},
+    {"w:writeProtection", 10},
+    {"w:zoom", 30}
+});
+static_assert(is_sorted_rank_table(kSettingsRanksTable), "kSettingsRanksTable must be sorted by tag name");
+
+constexpr auto kAppPropsRanks = std::to_array<TagRankEntry>({
+    {"AppVersion", 260},
+    {"Application", 250},
+    {"Characters", 60},
+    {"CharactersWithSpaces", 190},
+    {"Company", 30},
+    {"DigSig", 240},
+    {"DocSecurity", 270},
+    {"HLinks", 220},
+    {"HeadingPairs", 160},
+    {"HiddenSlides", 130},
+    {"HyperlinkBase", 210},
+    {"HyperlinksChanged", 230},
+    {"Lines", 80},
+    {"LinksUpToDate", 180},
+    {"MMClips", 140},
+    {"Manager", 20},
+    {"Notes", 110},
+    {"Pages", 40},
+    {"Paragraphs", 90},
+    {"PresentationFormat", 70},
+    {"ScaleCrop", 150},
+    {"SharedDoc", 200},
+    {"Slides", 100},
+    {"Template", 10},
+    {"TitlesOfParts", 170},
+    {"TotalTime", 120},
+    {"Words", 50}
+});
+static_assert(is_sorted_rank_table(kAppPropsRanks), "kAppPropsRanks must be sorted by local name");
+
+} // namespace
 
 std::string path_to_utf8(const std::filesystem::path& p) {
     const auto u8 = p.u8string();
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
-std::string normalize_opc_target(std::string_view target, std::string_view default_dir) {
-    while (!target.empty() && target.front() == '/') {
-        target.remove_prefix(1);
-    }
-    if (target.empty()) return {};
-    if (default_dir.empty()) return std::string(target);
+bool resolve_safe_opc_target(std::string_view target,
+                             std::string_view base_dir,
+                             std::string& out_resolved) {
+    out_resolved.clear();
+    if (target.empty()) return false;
+    if (target.find('\0') != std::string_view::npos) return false;
+    if (target.find('\\') != std::string_view::npos) return false;
+    if (target.find(':') != std::string_view::npos) return false;
+    if (target.starts_with("//")) return false;
 
-    if (target.starts_with(default_dir) &&
-        target.size() > default_dir.size() &&
-        target[default_dir.size()] == '/') {
-        return std::string(target);
+    std::vector<std::string_view> stack;
+    stack.reserve(8);
+
+    // Если target начинается с '/', он задан от корня OPC-контейнера; иначе — относительно base_dir
+    if (target.front() == '/') {
+        target.remove_prefix(1);
+    } else if (!base_dir.empty()) {
+        std::size_t bstart = 0;
+        while (bstart < base_dir.size()) {
+            const std::size_t slash = base_dir.find('/', bstart);
+            std::string_view seg = (slash == std::string_view::npos)
+                ? base_dir.substr(bstart)
+                : base_dir.substr(bstart, slash - bstart);
+            if (!seg.empty() && seg != ".") {
+                if (seg == "..") return false;
+                stack.push_back(seg);
+            }
+            if (slash == std::string_view::npos) break;
+            bstart = slash + 1;
+        }
     }
-    if (target.starts_with("../")) {
-        target.remove_prefix(3);
-        return std::string(target);
+
+    std::size_t start = 0;
+    while (start <= target.size()) {
+        const std::size_t slash = target.find('/', start);
+        std::string_view seg = (slash == std::string_view::npos)
+            ? target.substr(start)
+            : target.substr(start, slash - start);
+
+        if (seg == "..") {
+            if (stack.empty()) {
+                // Попытка выйти выше корня ZIP-архива (Path Traversal)
+                return false;
+            }
+            stack.pop_back();
+        } else if (!seg.empty() && seg != ".") {
+            stack.push_back(seg);
+        }
+
+        if (slash == std::string_view::npos) break;
+        start = slash + 1;
     }
-    std::string res;
-    res.reserve(default_dir.size() + 1 + target.size());
-    res.append(default_dir);
-    res.push_back('/');
-    res.append(target);
-    return res;
+
+    if (stack.empty()) return false;
+
+    std::size_t total_len = stack.size() - 1;
+    for (std::string_view s : stack) total_len += s.size();
+    out_resolved.reserve(total_len);
+    for (std::size_t i = 0; i < stack.size(); ++i) {
+        if (i > 0) out_resolved.push_back('/');
+        out_resolved.append(stack[i]);
+    }
+    return true;
+}
+
+std::string normalize_opc_target(std::string_view target, std::string_view default_dir) {
+    std::string resolved;
+    if (!resolve_safe_opc_target(target, default_dir, resolved)) {
+        return {};
+    }
+    return resolved;
 }
 
 double parse_double_invariant(std::string_view sv, double default_val) noexcept {
@@ -81,33 +501,17 @@ double parse_double_invariant(std::string_view sv, double default_val) noexcept 
     return default_val;
 }
 
-// Итеративный обход дерева в глубину без рекурсии и без выделения памяти в куче (O(1) RAM)
 pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept {
     if (!root || !tag_name) return pugi::xml_node{};
-
-    pugi::xml_node cur = root.first_child();
-    std::size_t depth = 1;
-
-    while (cur && cur != root) {
+    pugi::xml_node found;
+    for_each_descendant(root, [&](pugi::xml_node cur) noexcept -> bool {
         if (std::strcmp(cur.name(), tag_name) == 0) {
-            return cur;
+            found = cur;
+            return false;
         }
-        if (depth < kMaxDomDepth && cur.first_child()) {
-            cur = cur.first_child();
-            ++depth;
-        } else if (cur.next_sibling()) {
-            cur = cur.next_sibling();
-        } else {
-            while (cur && cur != root && !cur.next_sibling()) {
-                cur = cur.parent();
-                if (depth > 0) --depth;
-            }
-            if (cur && cur != root) {
-                cur = cur.next_sibling();
-            }
-        }
-    }
-    return pugi::xml_node{};
+        return true;
+    });
+    return found;
 }
 
 std::size_t generate_unique_drawing_id() noexcept {
@@ -196,6 +600,47 @@ std::string sanitize_bookmark_name(std::string_view name) {
         if (res.size() > 40) res.resize(40);
     }
     return res;
+}
+
+std::string sanitize_media_extension(std::string_view ext) {
+    while (!ext.empty() && (ext.front() == '.' || std::isspace(static_cast<unsigned char>(ext.front())))) {
+        ext.remove_prefix(1);
+    }
+    std::string res;
+    res.reserve(8);
+    for (char c : ext) {
+        if (res.size() >= 8) break;
+        const auto uc = static_cast<unsigned char>(c);
+        if (std::isalnum(uc)) {
+            res.push_back(static_cast<char>(std::tolower(uc)));
+        }
+    }
+    return res.empty() ? std::string("png") : res;
+}
+
+std::string sanitize_css_font_family(std::string_view font) {
+    std::string res;
+    res.reserve(font.size());
+    for (char c : font) {
+        const auto uc = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\'' || c == ';' || c == '<' || c == '>' || c == '&' || uc < 0x20) {
+            continue;
+        }
+        res.push_back(c);
+    }
+    return res.empty() ? std::string("Calibri") : res;
+}
+
+bool is_valid_highlight_color(std::string_view val) noexcept {
+    constexpr auto kAllowedHighlights = std::to_array<std::string_view>({
+        "black", "blue", "cyan", "darkBlue", "darkCyan", "darkGray", "darkGreen",
+        "darkMagenta", "darkRed", "darkYellow", "green", "lightGray", "magenta",
+        "red", "white", "yellow"
+    });
+    for (std::string_view allowed : kAllowedHighlights) {
+        if (val == allowed) return true;
+    }
+    return false;
 }
 
 std::string current_iso8601_utc() {
@@ -290,7 +735,7 @@ std::string_view symbol_to_utf8(Symbol sym) noexcept {
         case Symbol::Bullet:            return "•";
         case Symbol::GreekAlpha:        return "α";
         case Symbol::GreekBeta:         return "β";
-        case Symbol::GreekPi:            return "π";
+        case Symbol::GreekPi:           return "π";
         case Symbol::GreekDelta:        return "Δ";
         case Symbol::GreekSigma:        return "Σ";
         case Symbol::GreekOmega:        return "Ω";
@@ -511,89 +956,13 @@ void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) 
 
 void sort_rPr(pugi::xml_node rPr) {
     sort_children_by_rank(rPr, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:rStyle") == 0)          return 10;
-        if (std::strcmp(name, "w:rFonts") == 0)          return 20;
-        if (std::strcmp(name, "w:b") == 0)               return 30;
-        if (std::strcmp(name, "w:bCs") == 0)             return 35;
-        if (std::strcmp(name, "w:i") == 0)               return 40;
-        if (std::strcmp(name, "w:iCs") == 0)             return 45;
-        if (std::strcmp(name, "w:caps") == 0)            return 50;
-        if (std::strcmp(name, "w:smallCaps") == 0)       return 55;
-        if (std::strcmp(name, "w:strike") == 0)          return 60;
-        if (std::strcmp(name, "w:dstrike") == 0)         return 65;
-        if (std::strcmp(name, "w:outline") == 0)         return 70;
-        if (std::strcmp(name, "w:shadow") == 0)          return 75;
-        if (std::strcmp(name, "w:emboss") == 0)          return 80;
-        if (std::strcmp(name, "w:imprint") == 0)         return 85;
-        if (std::strcmp(name, "w:noProof") == 0)         return 90;
-        if (std::strcmp(name, "w:snapToGrid") == 0)      return 95;
-        if (std::strcmp(name, "w:vanish") == 0)          return 100;
-        if (std::strcmp(name, "w:webHidden") == 0)       return 105;
-        if (std::strcmp(name, "w:color") == 0)           return 110;
-        if (std::strcmp(name, "w:spacing") == 0)         return 115;
-        if (std::strcmp(name, "w:w") == 0)               return 120;
-        if (std::strcmp(name, "w:kern") == 0)            return 125;
-        if (std::strcmp(name, "w:position") == 0)        return 130;
-        if (std::strcmp(name, "w:sz") == 0)              return 140;
-        if (std::strcmp(name, "w:szCs") == 0)            return 145;
-        if (std::strcmp(name, "w:highlight") == 0)       return 150;
-        if (std::strcmp(name, "w:u") == 0)               return 160;
-        if (std::strcmp(name, "w:effect") == 0)          return 165;
-        if (std::strcmp(name, "w:bdr") == 0)             return 170;
-        if (std::strcmp(name, "w:shd") == 0)             return 180;
-        if (std::strcmp(name, "w:fitText") == 0)         return 185;
-        if (std::strcmp(name, "w:vertAlign") == 0)       return 190;
-        if (std::strcmp(name, "w:rtl") == 0)             return 195;
-        if (std::strcmp(name, "w:cs") == 0)              return 200;
-        if (std::strcmp(name, "w:em") == 0)              return 205;
-        if (std::strcmp(name, "w:lang") == 0)            return 210;
-        if (std::strcmp(name, "w:eastAsianLayout") == 0) return 215;
-        if (std::strcmp(name, "w:specVanish") == 0)      return 220;
-        if (std::strcmp(name, "w:oMath") == 0)           return 225;
-        if (std::strcmp(name, "w:rPrChange") == 0)       return 230;
-        return 999;
+        return lookup_tag_rank(kRPrRanks, name);
     });
 }
 
 void sort_pPr(pugi::xml_node pPr) {
     sort_children_by_rank(pPr, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:pStyle") == 0)              return 10;
-        if (std::strcmp(name, "w:keepNext") == 0)            return 20;
-        if (std::strcmp(name, "w:keepLines") == 0)           return 30;
-        if (std::strcmp(name, "w:pageBreakBefore") == 0)     return 40;
-        if (std::strcmp(name, "w:framePr") == 0)             return 50;
-        if (std::strcmp(name, "w:widowControl") == 0)        return 60;
-        if (std::strcmp(name, "w:numPr") == 0)               return 70;
-        if (std::strcmp(name, "w:suppressLineNumbers") == 0) return 80;
-        if (std::strcmp(name, "w:pBdr") == 0)                return 90;
-        if (std::strcmp(name, "w:shd") == 0)                 return 100;
-        if (std::strcmp(name, "w:tabs") == 0)                return 110;
-        if (std::strcmp(name, "w:suppressAutoHyphens") == 0) return 120;
-        if (std::strcmp(name, "w:kinsoku") == 0)             return 130;
-        if (std::strcmp(name, "w:wordWrap") == 0)            return 140;
-        if (std::strcmp(name, "w:overflowPunct") == 0)       return 150;
-        if (std::strcmp(name, "w:topLinePunct") == 0)        return 160;
-        if (std::strcmp(name, "w:autoSpaceDE") == 0)         return 170;
-        if (std::strcmp(name, "w:autoSpaceDN") == 0)         return 180;
-        if (std::strcmp(name, "w:bidi") == 0)                return 190;
-        if (std::strcmp(name, "w:adjustRightInd") == 0)      return 200;
-        if (std::strcmp(name, "w:snapToGrid") == 0)          return 210;
-        if (std::strcmp(name, "w:spacing") == 0)             return 220;
-        if (std::strcmp(name, "w:ind") == 0)                 return 230;
-        if (std::strcmp(name, "w:contextualSpacing") == 0)   return 240;
-        if (std::strcmp(name, "w:mirrorIndents") == 0)       return 250;
-        if (std::strcmp(name, "w:suppressOverlap") == 0)     return 260;
-        if (std::strcmp(name, "w:jc") == 0)                  return 270;
-        if (std::strcmp(name, "w:textDirection") == 0)       return 280;
-        if (std::strcmp(name, "w:textAlignment") == 0)       return 290;
-        if (std::strcmp(name, "w:textboxTightWrap") == 0)    return 300;
-        if (std::strcmp(name, "w:outlineLvl") == 0)          return 310;
-        if (std::strcmp(name, "w:divId") == 0)               return 320;
-        if (std::strcmp(name, "w:cnfStyle") == 0)            return 330;
-        if (std::strcmp(name, "w:rPr") == 0)                 return 340;
-        if (std::strcmp(name, "w:sectPr") == 0)              return 350;
-        if (std::strcmp(name, "w:pPrChange") == 0)           return 360;
-        return 999;
+        return lookup_tag_rank(kPPrRanks, name);
     });
 }
 
@@ -629,99 +998,25 @@ void sort_cell_margins_node(pugi::xml_node mar) {
 
 void sort_tcPr(pugi::xml_node tcPr) {
     sort_children_by_rank(tcPr, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:cnfStyle") == 0)      return 10;
-        if (std::strcmp(name, "w:tcW") == 0)           return 20;
-        if (std::strcmp(name, "w:gridSpan") == 0)      return 30;
-        if (std::strcmp(name, "w:hMerge") == 0)        return 40;
-        if (std::strcmp(name, "w:vMerge") == 0)        return 50;
-        if (std::strcmp(name, "w:tcBorders") == 0)     return 60;
-        if (std::strcmp(name, "w:shd") == 0)           return 70;
-        if (std::strcmp(name, "w:noWrap") == 0)        return 80;
-        if (std::strcmp(name, "w:tcMar") == 0)         return 90;
-        if (std::strcmp(name, "w:textDirection") == 0) return 100;
-        if (std::strcmp(name, "w:tcFitText") == 0)     return 110;
-        if (std::strcmp(name, "w:vAlign") == 0)        return 120;
-        if (std::strcmp(name, "w:hideMark") == 0)      return 130;
-        if (std::strcmp(name, "w:headers") == 0)       return 140;
-        if (std::strcmp(name, "w:cellIns") == 0)       return 150;
-        if (std::strcmp(name, "w:cellDel") == 0)       return 160;
-        if (std::strcmp(name, "w:cellMerge") == 0)     return 170;
-        if (std::strcmp(name, "w:tcPrChange") == 0)    return 180;
-        return 999;
+        return lookup_tag_rank(kTcPrRanks, name);
     });
 }
 
 void sort_trPr(pugi::xml_node trPr) {
     sort_children_by_rank(trPr, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:cnfStyle") == 0)       return 10;
-        if (std::strcmp(name, "w:divId") == 0)          return 20;
-        if (std::strcmp(name, "w:gridBefore") == 0)     return 30;
-        if (std::strcmp(name, "w:gridAfter") == 0)      return 40;
-        if (std::strcmp(name, "w:wBefore") == 0)        return 50;
-        if (std::strcmp(name, "w:wAfter") == 0)         return 60;
-        if (std::strcmp(name, "w:cantSplit") == 0)      return 70;
-        if (std::strcmp(name, "w:trHeight") == 0)       return 80;
-        if (std::strcmp(name, "w:tblHeader") == 0)      return 90;
-        if (std::strcmp(name, "w:tblCellSpacing") == 0) return 100;
-        if (std::strcmp(name, "w:tblInd") == 0)         return 110;
-        if (std::strcmp(name, "w:jc") == 0)             return 120;
-        if (std::strcmp(name, "w:hidden") == 0)         return 130;
-        if (std::strcmp(name, "w:ins") == 0)            return 140;
-        if (std::strcmp(name, "w:del") == 0)            return 150;
-        if (std::strcmp(name, "w:trPrChange") == 0)     return 160;
-        return 999;
+        return lookup_tag_rank(kTrPrRanks, name);
     });
 }
 
 void sort_tblPr(pugi::xml_node tblPr) {
     sort_children_by_rank(tblPr, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:tblStyle") == 0)            return 10;
-        if (std::strcmp(name, "w:tblpPr") == 0)              return 20;
-        if (std::strcmp(name, "w:tblOverlap") == 0)          return 30;
-        if (std::strcmp(name, "w:bidiVisual") == 0)          return 40;
-        if (std::strcmp(name, "w:tblStyleRowBandSize") == 0) return 50;
-        if (std::strcmp(name, "w:tblStyleColBandSize") == 0) return 60;
-        if (std::strcmp(name, "w:tblW") == 0)                return 70;
-        if (std::strcmp(name, "w:jc") == 0)                  return 80;
-        if (std::strcmp(name, "w:tblCellSpacing") == 0)      return 90;
-        if (std::strcmp(name, "w:tblInd") == 0)              return 100;
-        if (std::strcmp(name, "w:tblBorders") == 0)          return 110;
-        if (std::strcmp(name, "w:shd") == 0)                 return 120;
-        if (std::strcmp(name, "w:tblLayout") == 0)           return 130;
-        if (std::strcmp(name, "w:tblCellMar") == 0)          return 140;
-        if (std::strcmp(name, "w:tblLook") == 0)             return 150;
-        if (std::strcmp(name, "w:tblCaption") == 0)          return 160;
-        if (std::strcmp(name, "w:tblDescription") == 0)      return 170;
-        if (std::strcmp(name, "w:tblPrChange") == 0)         return 180;
-        return 999;
+        return lookup_tag_rank(kTblPrRanks, name);
     });
 }
 
 void sort_sect_pr(pugi::xml_node sect) {
     sort_children_by_rank(sect, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:headerReference") == 0) return 10;
-        if (std::strcmp(name, "w:footerReference") == 0) return 20;
-        if (std::strcmp(name, "w:footnotePr") == 0)      return 30;
-        if (std::strcmp(name, "w:endnotePr") == 0)       return 40;
-        if (std::strcmp(name, "w:type") == 0)            return 50;
-        if (std::strcmp(name, "w:pgSz") == 0)            return 60;
-        if (std::strcmp(name, "w:pgMar") == 0)           return 70;
-        if (std::strcmp(name, "w:paperSrc") == 0)        return 80;
-        if (std::strcmp(name, "w:pgBorders") == 0)       return 90;
-        if (std::strcmp(name, "w:lnNumType") == 0)       return 100;
-        if (std::strcmp(name, "w:pgNumType") == 0)       return 110;
-        if (std::strcmp(name, "w:cols") == 0)            return 120;
-        if (std::strcmp(name, "w:formProt") == 0)        return 130;
-        if (std::strcmp(name, "w:vAlign") == 0)          return 140;
-        if (std::strcmp(name, "w:noEndnote") == 0)       return 150;
-        if (std::strcmp(name, "w:titlePg") == 0)         return 160;
-        if (std::strcmp(name, "w:textDirection") == 0)   return 170;
-        if (std::strcmp(name, "w:bidi") == 0)            return 180;
-        if (std::strcmp(name, "w:rtlGutter") == 0)       return 190;
-        if (std::strcmp(name, "w:docGrid") == 0)         return 200;
-        if (std::strcmp(name, "w:printerSettings") == 0) return 210;
-        if (std::strcmp(name, "w:sectPrChange") == 0)    return 220;
-        return 999;
+        return lookup_tag_rank(kSectPrRanks, name);
     });
 }
 
@@ -737,150 +1032,29 @@ void sort_pg_borders(pugi::xml_node borders) {
 
 void sort_settings(pugi::xml_node settings) {
     sort_children_by_rank(settings, [](const char* name) noexcept -> int {
-        if (std::strcmp(name, "w:writeProtection") == 0)                  return 10;
-        if (std::strcmp(name, "w:view") == 0)                             return 20;
-        if (std::strcmp(name, "w:zoom") == 0)                             return 30;
-        if (std::strcmp(name, "w:removePersonalInformation") == 0)        return 40;
-        if (std::strcmp(name, "w:removeDateAndTime") == 0)                return 45;
-        if (std::strcmp(name, "w:doNotDisplayPageBoundaries") == 0)       return 50;
-        if (std::strcmp(name, "w:displayBackgroundShape") == 0)           return 60;
-        if (std::strcmp(name, "w:printPostScriptOverText") == 0)          return 65;
-        if (std::strcmp(name, "w:printFractionalCharacterWidth") == 0)    return 70;
-        if (std::strcmp(name, "w:printFormsData") == 0)                   return 75;
-        if (std::strcmp(name, "w:embedTrueTypeFonts") == 0)               return 80;
-        if (std::strcmp(name, "w:embedSystemFonts") == 0)                 return 85;
-        if (std::strcmp(name, "w:saveSubsetFonts") == 0)                  return 90;
-        if (std::strcmp(name, "w:saveFormsData") == 0)                    return 95;
-        if (std::strcmp(name, "w:mirrorMargins") == 0)                    return 100;
-        if (std::strcmp(name, "w:alignBordersAndEdges") == 0)             return 105;
-        if (std::strcmp(name, "w:bordersDoNotSurroundHeader") == 0)       return 110;
-        if (std::strcmp(name, "w:bordersDoNotSurroundFooter") == 0)       return 115;
-        if (std::strcmp(name, "w:gutterAtTop") == 0)                      return 120;
-        if (std::strcmp(name, "w:hideSpellingErrors") == 0)               return 125;
-        if (std::strcmp(name, "w:hideGrammaticalErrors") == 0)            return 130;
-        if (std::strcmp(name, "w:activeWritingStyle") == 0)               return 135;
-        if (std::strcmp(name, "w:proofState") == 0)                       return 140;
-        if (std::strcmp(name, "w:formsDesign") == 0)                      return 145;
-        if (std::strcmp(name, "w:attachedTemplate") == 0)                 return 150;
-        if (std::strcmp(name, "w:linkStyles") == 0)                       return 155;
-        if (std::strcmp(name, "w:stylePaneFormatFilter") == 0)            return 160;
-        if (std::strcmp(name, "w:stylePaneSortMethod") == 0)              return 165;
-        if (std::strcmp(name, "w:documentType") == 0)                     return 170;
-        if (std::strcmp(name, "w:mailMerge") == 0)                        return 175;
-        if (std::strcmp(name, "w:revisionView") == 0)                     return 180;
-        if (std::strcmp(name, "w:trackRevisions") == 0)                   return 185;
-        if (std::strcmp(name, "w:doNotTrackMoves") == 0)                  return 190;
-        if (std::strcmp(name, "w:doNotTrackFormatting") == 0)             return 195;
-        if (std::strcmp(name, "w:documentProtection") == 0)               return 200;
-        if (std::strcmp(name, "w:autoFormatOverride") == 0)               return 205;
-        if (std::strcmp(name, "w:styleLockTheme") == 0)                   return 210;
-        if (std::strcmp(name, "w:styleLockQFSet") == 0)                   return 215;
-        if (std::strcmp(name, "w:defaultTabStop") == 0)                   return 220;
-        if (std::strcmp(name, "w:autoHyphenation") == 0)                  return 225;
-        if (std::strcmp(name, "w:consecutiveHyphenLimit") == 0)           return 230;
-        if (std::strcmp(name, "w:hyphenationZone") == 0)                  return 235;
-        if (std::strcmp(name, "w:doNotHyphenateCaps") == 0)               return 240;
-        if (std::strcmp(name, "w:showEnvelope") == 0)                     return 245;
-        if (std::strcmp(name, "w:summaryLength") == 0)                    return 250;
-        if (std::strcmp(name, "w:clickAndTypeStyle") == 0)                return 255;
-        if (std::strcmp(name, "w:defaultTableStyle") == 0)                return 260;
-        if (std::strcmp(name, "w:evenAndOddHeaders") == 0)                return 270;
-        if (std::strcmp(name, "w:bookFoldRevPrinting") == 0)              return 275;
-        if (std::strcmp(name, "w:bookFoldPrinting") == 0)                 return 280;
-        if (std::strcmp(name, "w:bookFoldPrintingSheets") == 0)           return 285;
-        if (std::strcmp(name, "w:drawingGridHorizontalSpacing") == 0)     return 290;
-        if (std::strcmp(name, "w:drawingGridVerticalSpacing") == 0)       return 295;
-        if (std::strcmp(name, "w:displayHorizontalDrawingGridEvery") == 0)return 300;
-        if (std::strcmp(name, "w:displayVerticalDrawingGridEvery") == 0)  return 305;
-        if (std::strcmp(name, "w:doNotUseMarginsForDrawingGridOrigin") == 0) return 310;
-        if (std::strcmp(name, "w:drawingGridHorizontalOrigin") == 0)      return 315;
-        if (std::strcmp(name, "w:drawingGridVerticalOrigin") == 0)        return 320;
-        if (std::strcmp(name, "w:doNotShadeFormData") == 0)               return 325;
-        if (std::strcmp(name, "w:noPunctuationKerning") == 0)             return 330;
-        if (std::strcmp(name, "w:characterSpacingControl") == 0)          return 335;
-        if (std::strcmp(name, "w:printTwoOnOne") == 0)                    return 340;
-        if (std::strcmp(name, "w:strictFirstAndLastChars") == 0)          return 345;
-        if (std::strcmp(name, "w:noLineBreaksAfter") == 0)                return 350;
-        if (std::strcmp(name, "w:noLineBreaksBefore") == 0)               return 355;
-        if (std::strcmp(name, "w:savePreviewPicture") == 0)               return 360;
-        if (std::strcmp(name, "w:doNotValidateAgainstSchema") == 0)       return 365;
-        if (std::strcmp(name, "w:saveInvalidXml") == 0)                   return 370;
-        if (std::strcmp(name, "w:ignoreMixedContent") == 0)               return 375;
-        if (std::strcmp(name, "w:alwaysShowPlaceholderText") == 0)        return 380;
-        if (std::strcmp(name, "w:doNotDemarcateInvalidXml") == 0)         return 385;
-        if (std::strcmp(name, "w:saveXmlDataOnly") == 0)                  return 390;
-        if (std::strcmp(name, "w:useXSLTWhenSaving") == 0)                return 395;
-        if (std::strcmp(name, "w:saveThroughXslt") == 0)                  return 400;
-        if (std::strcmp(name, "w:showXMLTags") == 0)                      return 405;
-        if (std::strcmp(name, "w:alwaysMergeEmptyNamespace") == 0)        return 410;
-        if (std::strcmp(name, "w:updateFields") == 0)                     return 420;
-        if (std::strcmp(name, "w:hdrShapeDefaults") == 0)                 return 430;
-        if (std::strcmp(name, "w:footnotePr") == 0)                       return 440;
-        if (std::strcmp(name, "w:endnotePr") == 0)                        return 450;
-        if (std::strcmp(name, "w:compat") == 0)                           return 460;
-        if (std::strcmp(name, "w:docVars") == 0)                          return 470;
-        if (std::strcmp(name, "w:rsids") == 0)                            return 480;
-        if (std::strcmp(name, "m:mathPr") == 0)                           return 490;
-        if (std::strcmp(name, "w:attachedSchema") == 0)                   return 500;
-        if (std::strcmp(name, "w:themeFontLang") == 0)                    return 510;
-        if (std::strcmp(name, "w:clrSchemeMapping") == 0)                 return 520;
-        if (std::strcmp(name, "w:doNotIncludeSubdocsInStats") == 0)       return 530;
-        if (std::strcmp(name, "w:doNotAutoCompressPictures") == 0)        return 540;
-        if (std::strcmp(name, "w:forceUpgrade") == 0)                     return 550;
-        if (std::strcmp(name, "w:captions") == 0)                         return 560;
-        if (std::strcmp(name, "w:readModeInkLockDown") == 0)              return 570;
-        if (std::strcmp(name, "w:smartTagType") == 0)                     return 580;
-        if (std::strcmp(name, "sl:schemaLibrary") == 0)                   return 590;
-        if (std::strcmp(name, "w:shapeDefaults") == 0)                    return 600;
-        if (std::strcmp(name, "w:doNotEmbedSmartTags") == 0)              return 610;
-        if (std::strcmp(name, "w:decimalSymbol") == 0)                    return 620;
-        if (std::strcmp(name, "w:listSeparator") == 0)                    return 630;
-        return 900;
+        return lookup_tag_rank(kSettingsRanksTable, name, 900);
     });
 }
 
 void sort_app_props(pugi::xml_node props) {
     sort_children_by_rank(props, [](const char* name) noexcept -> int {
-        std::string_view ln = local_name(name);
-        if (ln == "Template")              return 10;
-        if (ln == "Manager")               return 20;
-        if (ln == "Company")               return 30;
-        if (ln == "Pages")                 return 40;
-        if (ln == "Words")                 return 50;
-        if (ln == "Characters")            return 60;
-        if (ln == "PresentationFormat")    return 70;
-        if (ln == "Lines")                 return 80;
-        if (ln == "Paragraphs")            return 90;
-        if (ln == "Slides")                return 100;
-        if (ln == "Notes")                 return 110;
-        if (ln == "TotalTime")             return 120;
-        if (ln == "HiddenSlides")          return 130;
-        if (ln == "MMClips")               return 140;
-        if (ln == "ScaleCrop")             return 150;
-        if (ln == "HeadingPairs")          return 160;
-        if (ln == "TitlesOfParts")         return 170;
-        if (ln == "LinksUpToDate")         return 180;
-        if (ln == "CharactersWithSpaces")  return 190;
-        if (ln == "SharedDoc")             return 200;
-        if (ln == "HyperlinkBase")         return 210;
-        if (ln == "HLinks")                return 220;
-        if (ln == "HyperlinksChanged")     return 230;
-        if (ln == "DigSig")                return 240;
-        if (ln == "Application")           return 250;
-        if (ln == "AppVersion")            return 260;
-        if (ln == "DocSecurity")           return 270;
-        return 999;
+        return lookup_tag_rank(kAppPropsRanks, local_name(name));
     });
 }
 
-std::string serialize_xml_doc(const pugi::xml_document& doc, std::size_t reserve_bytes) {
+std::string serialize_xml_doc(const pugi::xml_document& doc,
+                              std::size_t reserve_bytes,
+                              bool pretty_print) {
     StringXmlWriter writer;
     writer.xml.reserve(reserve_bytes);
-    doc.save(writer, "  ", pugi::format_default);
+    if (pretty_print) {
+        doc.save(writer, "  ", pugi::format_default);
+    } else {
+        doc.save(writer, "", pugi::format_raw);
+    }
     return std::move(writer.xml);
 }
 
-// Итеративный сбор математического текста из <m:t> с защитой от глубокой рекурсии
 void collect_math_text(pugi::xml_node root, std::string& out) {
     if (!root) return;
     if (std::strcmp(root.name(), "m:t") == 0) {
@@ -912,7 +1086,7 @@ void collect_math_text(pugi::xml_node root, std::string& out) {
 }
 
 void collect_block_container_text(pugi::xml_node container,
-                                  DocumentAnchorPtr anchor,
+                                  const DocumentAnchor& anchor,
                                   std::string& out,
                                   std::size_t depth) {
     if (!container || depth >= kMaxDomDepth) return;

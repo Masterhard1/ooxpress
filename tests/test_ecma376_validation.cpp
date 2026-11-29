@@ -1,6 +1,14 @@
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wunused-function"
+#endif
 #include "miniz.h"
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -225,6 +233,16 @@ int rank_app_props(std::string_view name) noexcept {
     return 999;
 }
 
+// Ранжирование тегов внутри <c:pieChart> согласно dml-chart.xsd (CT_PieChart)
+int rank_pie_chart(std::string_view name) noexcept {
+    if (name == "c:varyColors")    return 10;
+    if (name == "c:ser")           return 20;
+    if (name == "c:dLbls")         return 30;
+    if (name == "c:firstSliceAng") return 40;
+    if (name == "c:extLst")        return 50;
+    return 999;
+}
+
 template <typename RankFn>
 void verify_sequence_order(pugi::xml_node parent, RankFn rank_fn, std::string_view context_label) {
     int prev_rank = -1;
@@ -258,6 +276,9 @@ void validate_xml_tree_ecma376(const pugi::xml_document& doc, std::string_view p
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:sectPr")) {
         verify_sequence_order(xp.node(), rank_sectPr, std::string(part_name) + " -> w:sectPr");
     }
+    for (const pugi::xpath_node& xp : doc.select_nodes(".//c:pieChart")) {
+        verify_sequence_order(xp.node(), rank_pie_chart, std::string(part_name) + " -> c:pieChart");
+    }
     if (pugi::xml_node props = doc.child("Properties")) {
         verify_sequence_order(props, rank_app_props, std::string(part_name) + " -> Properties");
     }
@@ -268,12 +289,13 @@ void validate_xml_tree_ecma376(const pugi::xml_document& doc, std::string_view p
     }
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:txbxContent")) {
         pugi::xml_node txbx = xp.node();
-        const bool has_block = static_cast<bool>(txbx.child("w:p")) || static_cast<bool>(txbx.child("w:tbl"));
-        TEST_CHECK_MSG(has_block, std::string(part_name) + ": w:txbxContent must contain at least one w:p or w:tbl");
+        TEST_CHECK_MSG(static_cast<bool>(txbx.last_child()) && std::strcmp(txbx.last_child().name(), "w:p") == 0,
+                       std::string(part_name) + ": w:txbxContent must end with w:p");
     }
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:tc")) {
         pugi::xml_node tc = xp.node();
-        TEST_CHECK_MSG(static_cast<bool>(tc.child("w:p")), std::string(part_name) + ": w:tc must contain w:p");
+        TEST_CHECK_MSG(static_cast<bool>(tc.last_child()) && std::strcmp(tc.last_child().name(), "w:p") == 0,
+                       std::string(part_name) + ": w:tc must end with w:p");
     }
     for (const pugi::xpath_node& xp : doc.select_nodes(".//w:tbl")) {
         pugi::xml_node tbl = xp.node();
@@ -382,7 +404,7 @@ int main() {
     Paragraph li2 = doc.add_paragraph("Nested numbered item");
     li2.set_list(ListType::Numbered, 1);
 
-    Paragraph h2 = doc.add_paragraph("2. Tables Pro & Office Math ML");
+    Paragraph h2 = doc.add_paragraph("2. Tables Pro, TextBox & Office Math ML");
     h2.set_heading_level(2);
 
     Table tbl = doc.add_table(3, 3);
@@ -405,6 +427,13 @@ int main() {
     tbl.cell(2, 2).set_text("99.9%");
     TEST_CHECK(tbl.merge_cells_vertical(0, 1, 2));
 
+    // TextBox с таблицей (проверяем, что w:txbxContent оканчивается на <w:p>)
+    TextBox tb = doc.add_text_box({.width_pt = 260.0, .height_pt = 90.0});
+    tb.add_paragraph("Box Header", {.bold = true});
+    Table tb_tbl = tb.add_table(1, 2);
+    tb_tbl.cell(0, 0).set_text("Key");
+    tb_tbl.cell(0, 1).set_text("Value");
+
     Equation eq = doc.add_equation(Alignment::Center);
     eq.add_text("f(x)=")
       .add_fraction("1", "2")
@@ -420,12 +449,20 @@ int main() {
         .text = "Vector Shape ECMA-376"
     });
 
-    ChartData chart;
-    chart.title = "CI Performance Metrics";
-    chart.type = ChartType::Bar;
-    chart.categories = {"Q1", "Q2", "Q3"};
-    chart.series.push_back({"Throughput", {120.0, 185.0, 240.0}});
-    doc.add_chart(chart);
+    ChartData bar_chart;
+    bar_chart.title = "CI Performance Metrics";
+    bar_chart.type = ChartType::Bar;
+    bar_chart.categories = {"Q1", "Q2", "Q3"};
+    bar_chart.series.push_back({"Throughput", {120.0, 185.0, 240.0}});
+    doc.add_chart(bar_chart);
+
+    // Круговая диаграмма — проверяет порядок c:varyColors -> c:ser -> c:firstSliceAng по dml-chart.xsd
+    ChartData pie_chart;
+    pie_chart.title = "Workload Share";
+    pie_chart.type = ChartType::Pie;
+    pie_chart.categories = {"XML", "ZIP", "Media"};
+    pie_chart.series.push_back({"Share", {50.0, 35.0, 15.0}});
+    doc.add_chart(pie_chart);
 
     const std::filesystem::path out_docx = std::filesystem::temp_directory_path() / "docxlite_ecma376_validation.docx";
     TEST_CHECK(doc.save(out_docx));
@@ -469,6 +506,30 @@ int main() {
             }
         }
     }
+
+    // Проверяем все диаграммы word/charts/*.xml (включая c:pieChart XSD sequence)
+    const mz_uint total_entries = mz_zip_reader_get_num_files(&zip);
+    int validated_charts = 0;
+    for (mz_uint i = 0; i < total_entries; ++i) {
+        mz_zip_archive_file_stat st{};
+        if (mz_zip_reader_file_stat(&zip, i, &st)) {
+            std::string_view fname(st.m_filename);
+            if (fname.starts_with("word/charts/") && fname.ends_with(".xml")) {
+                size_t sz = 0;
+                void* buf = mz_zip_reader_extract_to_heap(&zip, i, &sz, 0);
+                TEST_CHECK(buf != nullptr && sz > 0);
+                if (buf) {
+                    pugi::xml_document ch_doc;
+                    pugi::xml_parse_result res = ch_doc.load_buffer(buf, sz);
+                    TEST_CHECK_MSG(static_cast<bool>(res), std::string("XML parse error in ") + std::string(fname));
+                    validate_xml_tree_ecma376(ch_doc, fname);
+                    mz_free(buf);
+                    ++validated_charts;
+                }
+            }
+        }
+    }
+    TEST_CHECK(validated_charts == 2);
     mz_zip_reader_end(&zip);
 
 #ifndef _WIN32

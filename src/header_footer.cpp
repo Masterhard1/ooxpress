@@ -7,7 +7,7 @@ namespace docxlite {
 using namespace detail;
 
 HeaderFooter::HeaderFooter(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : nullptr) {}
+    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
 
 std::string HeaderFooter::text() const {
     std::string res;
@@ -56,6 +56,12 @@ std::vector<Table> HeaderFooter::tables() const {
 
 Table HeaderFooter::add_table(size_t rows, size_t cols) {
     if (!is_valid()) return Table{};
+    if (rows == 0 || cols == 0) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidArgument, "Таблица в колонтитуле должна иметь минимум 1 строку и 1 колонку");
+        }
+        return Table{};
+    }
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tbl = node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);

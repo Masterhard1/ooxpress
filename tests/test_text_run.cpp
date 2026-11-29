@@ -75,6 +75,11 @@ int main() {
     TEST_CHECK(run.highlight() == "yellow");
     TEST_CHECK(run.background() == "EFEFEF");
 
+    // Невалидное имя цвета маркера должно очищать <w:highlight>, не генерируя битый XML
+    run.set_highlight("not_a_valid_word_color");
+    TEST_CHECK(run.highlight().empty());
+    TEST_CHECK(!run.raw_node().child("w:rPr").child("w:highlight"));
+
     pugi::xml_node rPr = run.raw_node().child("w:rPr");
     TEST_CHECK(static_cast<bool>(rPr));
     TEST_CHECK(static_cast<bool>(rPr.child("w:rStyle")));
@@ -96,25 +101,53 @@ int main() {
     TEST_CHECK(!run.is_bold());
     TEST_CHECK(run.style_id().empty());
 
-    // 2. Проверка xml:space="preserve" и переносов строк '\n' -> <w:br/>
-    auto run_spaces = p.add_run("  leading and  double spaces\nand second line ");
+    // 2. Проверка xml:space="preserve", переносов строк '\r\n' -> <w:br/> и табуляций '\t' -> <w:tab/>
+    auto run_spaces = p.add_run("  leading\tand  double spaces\r\nand second line ");
     pugi::xml_node first_t = run_spaces.raw_node().child("w:t");
     TEST_CHECK(static_cast<bool>(first_t));
     TEST_CHECK(std::strcmp(first_t.attribute("xml:space").as_string(), "preserve") == 0);
+    TEST_CHECK(static_cast<bool>(run_spaces.raw_node().child("w:tab")));
     TEST_CHECK(static_cast<bool>(run_spaces.raw_node().child("w:br")));
+    TEST_CHECK(run_spaces.text() == "  leading\tand  double spaces\nand second line ");
 
-    // 3. Проверка цветов темы Office, санитизации короткого HEX (#F00 -> FF0000) и символов <w:sym>
+    // 3. Проверка цветов темы Office, сброса themeColor при set_color(), set_theme_color(None) и символов <w:sym>
     auto run_theme = p.add_run("Accent Text");
-    run_theme.set_theme_color(docxlite::ThemeColor::Accent1, "BF", "");
+    run_theme.set_theme_color(docxlite::ThemeColor::Accent1, "BF", "80");
     TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::Accent1);
 
+    // Сброс через ThemeColor::None должен убирать w:themeColor
+    run_theme.set_theme_color(docxlite::ThemeColor::None);
+    TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
+    TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeColor"));
+
+    // Установка явного RGB цвета поверх themeColor должна очищать w:themeColor/themeShade/themeTint
+    run_theme.set_theme_color(docxlite::ThemeColor::Accent2, "AA", "");
     run_theme.set_color("#f0a");
     TEST_CHECK(run_theme.color() == "FF00AA");
+    TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
+    TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeShade"));
+
+    // 4. Проверка фолбэка font_family() на w:hAnsi, когда w:ascii отсутствует (типично для кириллицы)
+    auto run_cyr = p.add_run("Кириллица");
+    pugi::xml_node raw_cyr = run_cyr.raw_node();
+    pugi::xml_node cyr_fonts = raw_cyr.prepend_child("w:rPr").append_child("w:rFonts");
+    cyr_fonts.append_attribute("w:hAnsi") = "PT Serif";
+    TEST_CHECK(run_cyr.font_family() == "PT Serif");
+    TEST_CHECK(run_cyr.style().font_family == "PT Serif");
 
     auto run_sym = p.add_symbol("Wingdings", "#F0FC");
     TEST_CHECK(run_sym.is_symbol());
     TEST_CHECK(run_sym.symbol_font() == "Wingdings");
     TEST_CHECK(run_sym.symbol_char() == "F0FC");
+
+    // 5. Проверка замены текста в Paragraph, проходящей через <w:br/> и <w:tab/>
+    auto p_ctrl = doc.add_paragraph();
+    p_ctrl.add_run("Alpha\nBeta\tGamma");
+    TEST_CHECK(p_ctrl.replace_text("Alpha\nBeta\t", "Replaced:") == 1);
+    TEST_CHECK(p_ctrl.text() == "Replaced:Gamma");
+    pugi::xml_node raw_ctrl = p_ctrl.raw_node();
+    TEST_CHECK(!raw_ctrl.select_node(".//w:br"));
+    TEST_CHECK(!raw_ctrl.select_node(".//w:tab"));
 
     if (g_failures == 0) {
         const char* ok = "[PASS] test_text_run passed successfully.\n";

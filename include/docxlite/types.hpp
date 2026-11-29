@@ -24,8 +24,9 @@ enum class ErrorCode {
     RelationshipNotFound,       // Не найдена связь rId в word/_rels/document.xml.rels
     MediaReadFailed,            // Не удалось прочитать внешний файл картинки
     DecompressionLimitExceeded, // Превышен лимит распаковки или обнаружена ZIP-бомба (аномальный коэффициент сжатия)
-    SecurityViolation,          // Обнаружена попытка Path Traversal (../ или абсолютный путь) в связях OPC
+    SecurityViolation,          // Обнаружена попытка Path Traversal (выход за пределы архива) в связях OPC
     InvalidTableCoordinates,    // Выход за границы сетки таблицы или поврежденная структура <w:tblGrid>
+    InvalidArgument,            // Переданы некорректные параметры (например, таблица 0x0 или матрица 0x0)
     UnknownError                // Непредвиденная внутренняя ошибка
 };
 
@@ -41,7 +42,7 @@ struct ErrorInfo {
 struct SecurityLimits {
     std::size_t max_single_part_bytes = 64ULL * 1024ULL * 1024ULL;  // Макс. размер одной распакованной XML-части (64 МБ)
     std::size_t max_total_xml_bytes = 256ULL * 1024ULL * 1024ULL;   // Суммарный лимит распаковки XML в RAM (256 МБ)
-    double max_compression_ratio = 1000.0;                          // Макс. допустимая степень сжатия (1000:1)
+    double max_compression_ratio = 200.0;                           // Макс. допустимая степень сжатия (200:1)
     std::size_t max_archive_entries = 10000;                        // Макс. количество файлов внутри ZIP-контейнера
 };
 
@@ -105,7 +106,7 @@ struct TextStyle {
     std::string theme_shade;                   // Тень темы в HEX (например "BF")
     std::string theme_tint;                    // Осветление темы в HEX (например "80")
     std::string font_family;                   // Имя шрифта, например "Times New Roman" или "Calibri"
-    std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta"
+    std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta" и т.д.
     std::string background_hex;                // Фоновая заливка символов текста в HEX (shading)
     std::string style_id;                      // Именованный символьный стиль (<w:rStyle w:val="..."/>)
 };

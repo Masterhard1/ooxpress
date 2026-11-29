@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 // ============================================================================
 // Поддержка динамической (Shared / DLL) и статической линковки (DOCXLITE_API)
 // ============================================================================
@@ -44,10 +46,83 @@ class Document;
 
 namespace docxlite::detail {
 
-// Тип косвенной привязки к владельцу Document (хранится в куче внутри Document::Impl),
-// предотвращающий появление висячих указателей (Use-After-Free) при std::move(Document)
-// и автоматически инвалидирующийся при переоткрытии документа (open / create_empty)
-using DocumentAnchorPtr = Document* const*;
+// Непрозрачный контрольный блок якоря владельца Document с атомарным подсчетом ссылок.
+// Освобождается автоматически при уничтожении Document и всех ссылающихся на него оберток,
+// не допуская утечек памяти и не экспортируя STL-типы через границу ABI/DLL.
+struct AnchorBlock;
+
+DOCXLITE_API void anchor_retain(AnchorBlock* block) noexcept;
+DOCXLITE_API void anchor_release(AnchorBlock* block) noexcept;
+DOCXLITE_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
+
+// Легковесная RAII-ссылка на контрольный блок Document (размером ровно sizeof(void*)).
+// Переживает std::move(Document) и автоматически обнуляется при переоткрытии документа
+// (open / open_from_memory / create_empty) и при разрушении ~Document().
+class DocumentAnchor {
+    AnchorBlock* m_block = nullptr;
+
+public:
+    constexpr DocumentAnchor() noexcept = default;
+    constexpr DocumentAnchor(std::nullptr_t) noexcept : m_block(nullptr) {}
+
+    explicit DocumentAnchor(AnchorBlock* block) noexcept : m_block(block) {
+        if (m_block) anchor_retain(m_block);
+    }
+
+    DocumentAnchor(const DocumentAnchor& other) noexcept : m_block(other.m_block) {
+        if (m_block) anchor_retain(m_block);
+    }
+
+    constexpr DocumentAnchor(DocumentAnchor&& other) noexcept : m_block(other.m_block) {
+        other.m_block = nullptr;
+    }
+
+    DocumentAnchor& operator=(const DocumentAnchor& other) noexcept {
+        if (this != &other) {
+            if (other.m_block) anchor_retain(other.m_block);
+            if (m_block) anchor_release(m_block);
+            m_block = other.m_block;
+        }
+        return *this;
+    }
+
+    DocumentAnchor& operator=(DocumentAnchor&& other) noexcept {
+        if (this != &other) {
+            if (m_block) anchor_release(m_block);
+            m_block = other.m_block;
+            other.m_block = nullptr;
+        }
+        return *this;
+    }
+
+    ~DocumentAnchor() noexcept {
+        if (m_block) anchor_release(m_block);
+    }
+
+    [[nodiscard]] Document* owner() const noexcept {
+        return m_block ? anchor_get_owner(m_block) : nullptr;
+    }
+
+    // Возвращает true, если обертка либо не привязана к Document (standalone),
+    // либо ее владелец Document все еще жив и не был переоткрыт.
+    [[nodiscard]] bool is_alive_or_unbound() const noexcept {
+        return !m_block || anchor_get_owner(m_block) != nullptr;
+    }
+
+    [[nodiscard]] constexpr bool has_anchor() const noexcept { return m_block != nullptr; }
+    constexpr explicit operator bool() const noexcept { return m_block != nullptr; }
+    [[nodiscard]] constexpr AnchorBlock* raw_block() const noexcept { return m_block; }
+
+    friend constexpr bool operator==(const DocumentAnchor& a, const DocumentAnchor& b) noexcept {
+        return a.m_block == b.m_block;
+    }
+    friend constexpr bool operator!=(const DocumentAnchor& a, const DocumentAnchor& b) noexcept {
+        return a.m_block != b.m_block;
+    }
+};
+
+// Псевдоним для обратной совместимости с внутренним и публичным API
+using DocumentAnchorPtr = DocumentAnchor;
 
 // Layout-совместимый непрозрачный дескриптор XML-узла.
 // Полностью изолирует публичные заголовки и ABI от внутренней структуры pugixml.
