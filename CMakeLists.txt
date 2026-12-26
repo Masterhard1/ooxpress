@@ -175,6 +175,8 @@ set(DOCXLITE_SOURCES
         src/detail/xml_utils.cpp
 
         src/detail/xml_utils.hpp
+        src/detail/table_cache.cpp
+        src/detail/table_cache.hpp
 
         src/detail/zip_archive.hpp
 
@@ -506,6 +508,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_corrections
 
+            test_corrections_round2
+
             test_audit_fixes
 
     )
@@ -563,6 +567,8 @@ if(DOCXLITE_BUILD_TESTS)
             fuzz_table_merges
 
             fuzz_template_engine
+
+            fuzz_api_invariants
 
     )
 

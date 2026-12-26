@@ -156,9 +156,11 @@ public:
     TableRow add_row();
 
     // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge> и <w:gridSpan>.
-    // insert_row() при отсутствии <w:tblGrid> создаёт его по числу логических колонок таблицы (как add_cell()).
+    // insert_row() при отсутствии <w:tblGrid> создаёт его по числу логических колонок таблицы (как add_cell());
+    // index >= row_count() (включая SIZE_MAX) добавляет строку в конец таблицы.
     // remove_row() для единственной строки таблицы заменяет её пустой: по CT_Tbl таблица обязана
-    // содержать хотя бы одну <w:tr>, поэтому row_count() никогда не становится нулём
+    // содержать хотя бы одну <w:tr>, поэтому row_count() никогда не становится нулём; при
+    // index >= row_count() строка не удаляется, возвращается false и устанавливается ErrorCode::InvalidTableCoordinates
     TableRow insert_row(size_t index);
     bool remove_row(size_t index);
 
@@ -166,8 +168,14 @@ public:
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
+    // Число строк и логических колонок (с учётом w:gridSpan) таблицы
     [[nodiscard]] size_t row_count() const noexcept;
     [[nodiscard]] size_t column_count() const noexcept;
+    // Ячейка, покрывающая логическую колонку col_idx (с учётом w:gridSpan) строки row_idx. При выходе
+    // row_idx или col_idx за пределы таблицы возвращается невалидная ячейка и устанавливается
+    // ErrorCode::InvalidTableCoordinates. Список строк и индекс ячеек кэшируются в Document:
+    // последовательное заполнение и серийные insert_row()/remove_row() выполняются за O(1)
+    // амортизированно на вызов
     [[nodiscard]] TableCell cell(size_t row_idx, size_t col_idx) const;
 
     // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек.

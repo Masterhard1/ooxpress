@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <format>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -517,20 +518,38 @@ pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexce
 }
 
 std::size_t generate_unique_drawing_id() noexcept {
-    return g_drawing_id.fetch_add(1, std::memory_order_relaxed) + 1;
+    constexpr std::size_t kMaxDrawingId = static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
+    std::size_t cur = g_drawing_id.load(std::memory_order_relaxed);
+    for (;;) {
+        const std::size_t next = (cur < kMaxDrawingId) ? (cur + 1) : 100;
+        if (g_drawing_id.compare_exchange_weak(cur, next, std::memory_order_relaxed)) {
+            return next;
+        }
+    }
 }
 
 void ensure_min_drawing_id(std::size_t min_id) noexcept {
+    constexpr std::size_t kMaxAccepted =
+        static_cast<std::size_t>(std::numeric_limits<int>::max() - 1);
+    if (min_id == 0 || min_id > kMaxAccepted) return;
     std::size_t cur = g_drawing_id.load(std::memory_order_relaxed);
     while (cur < min_id && !g_drawing_id.compare_exchange_weak(cur, min_id, std::memory_order_relaxed)) {
     }
 }
 
 int generate_unique_bookmark_id() noexcept {
-    return g_bookmark_id.fetch_add(1, std::memory_order_relaxed);
+    constexpr int kMaxInt = std::numeric_limits<int>::max();
+    int cur = g_bookmark_id.load(std::memory_order_relaxed);
+    for (;;) {
+        const int next = (cur < kMaxInt) ? (cur + 1) : 1;
+        if (g_bookmark_id.compare_exchange_weak(cur, next, std::memory_order_relaxed)) {
+            return next;
+        }
+    }
 }
 
 void ensure_min_bookmark_id(int min_id) noexcept {
+    if (min_id <= 0 || min_id >= std::numeric_limits<int>::max()) return;
     int cur = g_bookmark_id.load(std::memory_order_relaxed);
     while (cur < min_id && !g_bookmark_id.compare_exchange_weak(cur, min_id, std::memory_order_relaxed)) {
     }
@@ -578,8 +597,135 @@ std::string sanitize_hex_color(std::string_view hex, std::string_view fallback) 
 }
 
 namespace {
-// Длина UTF-8 последовательности, начинающейся с байта c (1 для ASCII и некорректных байтов).
-std::size_t utf8_sequence_length(char c) noexcept {
+[[nodiscard]] constexpr bool is_utf8_cont(unsigned char b) noexcept {
+    return b >= 0x80 && b <= 0xBF;
+}
+
+// Возвращает длину валидной по RFC 3629 последовательности UTF-8 (1..4) с позиции pos,
+// -3 для запрещённых в XML 1.0 не-символов U+FFFE (EF BF BE) / U+FFFF (EF BF BF),
+// либо 0, если последовательность с позиции pos невалидна
+[[nodiscard]] int utf8_xml_seq_len(std::string_view s, std::size_t pos) noexcept {
+    const std::size_t n = s.size();
+    const auto b0 = static_cast<unsigned char>(s[pos]);
+    if (b0 <= 0x7F) return 1;
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        if (pos + 1 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 1]))) return 2;
+        return 0;
+    }
+    if (b0 == 0xE0) {
+        if (pos + 2 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            if (b1 >= 0xA0 && b1 <= 0xBF && is_utf8_cont(b2)) return 3;
+        }
+        return 0;
+    }
+    if ((b0 >= 0xE1 && b0 <= 0xEC) || b0 == 0xEE || b0 == 0xEF) {
+        if (pos + 2 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            if (is_utf8_cont(b1) && is_utf8_cont(b2)) {
+                if (b0 == 0xEF && b1 == 0xBF && (b2 == 0xBE || b2 == 0xBF)) {
+                    return -3; // U+FFFE / U+FFFF запрещены в XML 1.0 Char
+                }
+                return 3;
+            }
+        }
+        return 0;
+    }
+    if (b0 == 0xED) {
+        // Только U+D000..U+D7FF (b1 в 0x80..0x9F); U+D800..U+DFFF — запрещённые UTF-16-суррогаты
+        if (pos + 2 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            if (b1 >= 0x80 && b1 <= 0x9F && is_utf8_cont(b2)) return 3;
+        }
+        return 0;
+    }
+    if (b0 == 0xF0) {
+        if (pos + 3 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            const auto b3 = static_cast<unsigned char>(s[pos + 3]);
+            if (b1 >= 0x90 && b1 <= 0xBF && is_utf8_cont(b2) && is_utf8_cont(b3)) return 4;
+        }
+        return 0;
+    }
+    if (b0 >= 0xF1 && b0 <= 0xF3) {
+        if (pos + 3 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            const auto b3 = static_cast<unsigned char>(s[pos + 3]);
+            if (is_utf8_cont(b1) && is_utf8_cont(b2) && is_utf8_cont(b3)) return 4;
+        }
+        return 0;
+    }
+    if (b0 == 0xF4) {
+        if (pos + 3 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+            const auto b3 = static_cast<unsigned char>(s[pos + 3]);
+            if (b1 >= 0x80 && b1 <= 0x8F && is_utf8_cont(b2) && is_utf8_cont(b3)) return 4;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+// Длина максимального невалидного подпути (Unicode maximal subpart), начинающегося в pos
+[[nodiscard]] std::size_t invalid_utf8_subpart_len(std::string_view s, std::size_t pos) noexcept {
+    const std::size_t n = s.size();
+    const auto b0 = static_cast<unsigned char>(s[pos]);
+    if (b0 == 0xE0) {
+        if (pos + 1 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            if (b1 >= 0xA0 && b1 <= 0xBF) return 2;
+        }
+        return 1;
+    }
+    if ((b0 >= 0xE1 && b0 <= 0xEC) || b0 == 0xEE || b0 == 0xEF) {
+        if (pos + 1 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 1]))) return 2;
+        return 1;
+    }
+    if (b0 == 0xED) {
+        if (pos + 1 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            if (b1 >= 0x80 && b1 <= 0x9F) return 2;
+        }
+        return 1;
+    }
+    if (b0 == 0xF0) {
+        if (pos + 1 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            if (b1 >= 0x90 && b1 <= 0xBF) {
+                if (pos + 2 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 2]))) return 3;
+                return 2;
+            }
+        }
+        return 1;
+    }
+    if (b0 >= 0xF1 && b0 <= 0xF3) {
+        if (pos + 1 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 1]))) {
+            if (pos + 2 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 2]))) return 3;
+            return 2;
+        }
+        return 1;
+    }
+    if (b0 == 0xF4) {
+        if (pos + 1 < n) {
+            const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+            if (b1 >= 0x80 && b1 <= 0x8F) {
+                if (pos + 2 < n && is_utf8_cont(static_cast<unsigned char>(s[pos + 2]))) return 3;
+                return 2;
+            }
+        }
+        return 1;
+    }
+    return 1;
+}
+
+// Длина валидной последовательности UTF-8 после предварительной санитизации
+[[nodiscard]] std::size_t utf8_sequence_length(char c) noexcept {
     const auto uc = static_cast<unsigned char>(c);
     if (uc < 0x80) return 1;
     if ((uc & 0xE0) == 0xC0) return 2;
@@ -589,7 +735,88 @@ std::size_t utf8_sequence_length(char c) noexcept {
 }
 } // namespace
 
+bool is_valid_utf8_xml(std::string_view s) noexcept {
+    for (std::size_t i = 0; i < s.size(); ) {
+        const int len = utf8_xml_seq_len(s, i);
+        if (len <= 0) return false;
+        i += static_cast<std::size_t>(len);
+    }
+    return true;
+}
+
+std::string sanitize_utf8_xml(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    constexpr std::string_view kReplacement = "\xEF\xBF\xBD"; // U+FFFD
+    for (std::size_t i = 0; i < s.size(); ) {
+        const int len = utf8_xml_seq_len(s, i);
+        if (len > 0) {
+            out.append(s.substr(i, static_cast<std::size_t>(len)));
+            i += static_cast<std::size_t>(len);
+        } else if (len == -3) {
+            out.append(kReplacement);
+            i += 3;
+        } else {
+            out.append(kReplacement);
+            i += invalid_utf8_subpart_len(s, i);
+        }
+    }
+    return out;
+}
+
+std::string sanitize_xml_utf8(std::string_view s) {
+    std::string utf8_storage;
+    if (!is_valid_utf8_xml(s)) {
+        utf8_storage = sanitize_utf8_xml(s);
+        s = utf8_storage;
+    }
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (!is_invalid_xml_char(c)) out.push_back(c);
+    }
+    return out;
+}
+
+void set_attr_utf8(pugi::xml_node node, const char* attr_name, std::string_view value) {
+    bool has_bad_c0 = false;
+    for (char c : value) {
+        if (is_invalid_xml_char(c)) {
+            has_bad_c0 = true;
+            break;
+        }
+    }
+    if (!has_bad_c0 && is_valid_utf8_xml(value)) {
+        ensure_attr(node, attr_name).set_value(value.data(), value.size());
+    } else {
+        const std::string clean = sanitize_xml_utf8(value);
+        ensure_attr(node, attr_name).set_value(clean.c_str());
+    }
+}
+
 std::string sanitize_bookmark_name(std::string_view name) {
+    std::string utf8_storage;
+    if (!is_valid_utf8_xml(name)) {
+        utf8_storage = sanitize_utf8_xml(name);
+        name = utf8_storage;
+    }
+    // Закладки Word не допускают управляющих символов C0 (\x01–\x1F)
+    bool has_c0 = false;
+    for (char c : name) {
+        if (is_invalid_xml_char(c)) {
+            has_c0 = true;
+            break;
+        }
+    }
+    if (has_c0) {
+        std::string filtered;
+        filtered.reserve(name.size());
+        for (char c : name) {
+            if (!is_invalid_xml_char(c)) filtered.push_back(c);
+        }
+        utf8_storage = std::move(filtered);
+        name = utf8_storage;
+    }
     while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) {
         name.remove_prefix(1);
     }
@@ -645,6 +872,11 @@ std::string sanitize_media_extension(std::string_view ext) {
 }
 
 std::string sanitize_css_font_family(std::string_view font) {
+    std::string utf8_storage;
+    if (!is_valid_utf8_xml(font)) {
+        utf8_storage = sanitize_utf8_xml(font);
+        font = utf8_storage;
+    }
     std::string res;
     res.reserve(font.size());
     for (char c : font) {
@@ -706,12 +938,54 @@ bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor) {
     return true;
 }
 
+bool validate_table_dimensions(std::size_t rows,
+                               std::size_t cols,
+                               const DocumentAnchor& anchor,
+                               const SecurityLimits* limits,
+                               std::string_view container_label) {
+    auto fail = [&](std::string msg) -> bool {
+        if (Document* doc = anchor.owner()) {
+            doc->report_error(ErrorCode::InvalidArgument, msg);
+        }
+        return false;
+    };
+
+    if (rows == 0 || cols == 0) {
+        if (container_label.empty()) {
+            return fail("Таблица должна иметь минимум 1 строку и 1 колонку");
+        }
+        return fail(std::format("{} должна иметь минимум 1 строку и 1 колонку", container_label));
+    }
+    if (cols > kMaxTableColumns) {
+        return fail(std::format("Число колонок таблицы ({}) превышает допустимый максимум ({})", cols, kMaxTableColumns));
+    }
+    if (rows > kMaxTableRows) {
+        return fail(std::format("Число строк таблицы ({}) превышает допустимый максимум ({})", rows, kMaxTableRows));
+    }
+    if (rows > kMaxTableCells / cols) {
+        return fail(std::format("Размер таблицы ({}x{}) превышает допустимый предел в {} ячеек", rows, cols, kMaxTableCells));
+    }
+    const SecurityLimits effective_limits = limits ? *limits : SecurityLimits{};
+    // Минимальный объём компактного XML одной строки: <w:tr> + cols * <w:tc><w:tcPr><w:tcW .../></w:tcPr><w:p/></w:tc> + </w:tr>
+    const std::size_t min_row_xml_bytes = 11 + 66 * cols;
+    if (rows > effective_limits.max_single_part_bytes / min_row_xml_bytes) {
+        return fail(std::format("Размер таблицы ({}x{}) превышает лимит безопасности max_single_part_bytes ({} байт)",
+                                rows, cols, effective_limits.max_single_part_bytes));
+    }
+    return true;
+}
+
 std::string_view local_name(std::string_view qname) noexcept {
     const std::size_t colon = qname.find(':');
     return (colon == std::string_view::npos) ? qname : qname.substr(colon + 1);
 }
 
 std::string escape_xml(std::string_view s) {
+    std::string utf8_storage;
+    if (!is_valid_utf8_xml(s)) {
+        utf8_storage = sanitize_utf8_xml(s);
+        s = utf8_storage;
+    }
     std::string res;
     res.reserve(s.size() + 8);
     for (char c : s) {
@@ -1110,6 +1384,12 @@ std::string serialize_xml_doc(const pugi::xml_document& doc,
         doc.save(writer, "  ", flags);
     } else {
         doc.save(writer, "", flags);
+    }
+    // Страховка на уровне сериализации всего пакета: pugixml не проверяет UTF-8 при разборе
+    // входных файлов, поэтому битые многобайтовые последовательности (суррогаты, усечённые байты,
+    // U+FFFE/U+FFFF) могли бы попасть в выходной XML из нетронутых атрибутов или загруженных узлов
+    if (!is_valid_utf8_xml(writer.xml)) {
+        return sanitize_utf8_xml(writer.xml);
     }
     return std::move(writer.xml);
 }

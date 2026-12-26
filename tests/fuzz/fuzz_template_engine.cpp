@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -85,8 +86,14 @@ int main(int argc, char** argv) {
         (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
         return g_violations == 0 ? 0 : 1;
     }
-    const char sample[] = "{{{{nested}}}} {{#items}} {{key}} {{/items}}";
-    (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(sample), sizeof(sample) - 1);
+    const char* samples[] = {
+        "{{{{nested}}}} {{#items}} {{key}} {{/items}}",
+        "surrogate\xED\xA0\x80\xE2\x82 {{key}} {{#items}}",
+        "ctrl\x01\x1F {{#items}} {{key}} {{/items}}",
+    };
+    for (const char* s : samples) {
+        (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(s), std::strlen(s));
+    }
     return g_violations == 0 ? 0 : 1;
 }
 #endif

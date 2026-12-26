@@ -1,12 +1,15 @@
 #include "docxlite/table.hpp"
 #include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
+#include "detail/table_cache.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <mutex>
+#include <shared_mutex>
 #include <vector>
 
 namespace docxlite {
@@ -20,13 +23,6 @@ struct LogicalCellInfo {
     size_t start_col = 0;
     size_t span = 0;
 };
-
-// gridSpan ячейки по сырому узлу <w:tc> (1, если w:gridSpan отсутствует или повреждён) — та же логика,
-// что у TableCell::grid_span(), но без создания обёртки (каждая обёртка атомарно захватывает якорь)
-[[nodiscard]] size_t grid_span_of(pugi::xml_node tc) noexcept {
-    pugi::xml_node gs = tc.child("w:tcPr").child("w:gridSpan");
-    return gs ? static_cast<size_t>(std::clamp(gs.attribute("w:val").as_int(1), 1, 1024)) : 1;
-}
 
 // <w:vMerge/> ячейки по сырому узлу: true, если ячейка входит в вертикальное слияние
 [[nodiscard]] bool has_vmerge(pugi::xml_node tc) noexcept {
@@ -69,6 +65,57 @@ struct LogicalCellInfo {
         logical_col += grid_span_of(tc);
     }
     return logical_col;
+}
+
+// Кэш структуры таблиц владельца якоря (nullptr — обёртка без Document, перемещённый или
+// переоткрытый документ: методы Table работают напрямую по DOM)
+[[nodiscard]] TableStructureCache* table_cache_of(const DocumentAnchor& anchor) noexcept {
+    return table_structure_cache(anchor.owner());
+}
+
+// Нужен ли кэш структуры таблиц для строки index: кэш окупается только на больших таблицах, поэтому
+// для индекса ниже порога таблица без кэша обходится по DOM без блокировок; кэшированная таблица
+// (подсказка may_contain) обслуживается по кэшу при любом индексе — иначе кэш разошёлся бы с DOM
+[[nodiscard]] bool table_cache_needed(const TableStructureCache* cache,
+                                      pugi::xml_node table,
+                                      size_t index) noexcept {
+    return cache && (index >= kUncachedRowIndexLimit || cache->may_contain(table));
+}
+
+// Узел <w:tr> с индексом index по DOM без кэша; пустой узел, если index >= числа строк таблицы
+[[nodiscard]] pugi::xml_node row_node_at(pugi::xml_node tbl, size_t index) noexcept {
+    size_t cur = 0;
+    for (pugi::xml_node tr : tbl.children("w:tr")) {
+        if (cur == index) return tr;
+        ++cur;
+    }
+    return pugi::xml_node{};
+}
+
+// То же, что find_logical_cell_info, но по индексу ячеек строки в кэше (двоичный поиск вместо
+// линейного скана строки; индекс строится один раз на серию обращений). Вызывающий держит
+// unique-блокировку кэша
+[[nodiscard]] LogicalCellInfo find_cached_logical_cell_info(TableStructureCache& cache,
+                                                            CachedTable& table,
+                                                            size_t row_idx,
+                                                            size_t target_col,
+                                                            const DocumentAnchor& anchor) {
+    const std::vector<CachedCell>* cells = cache.ensure_row_index(table, row_idx);
+    if (!cells) return LogicalCellInfo{};
+    const CachedRow& row = table.rows[row_idx];
+    const CachedCell* idx = TableStructureCache::find_cell(row, target_col);
+    if (!idx) return LogicalCellInfo{};
+    return LogicalCellInfo{TableCell(to_handle(idx->tc), anchor), idx->start_col,
+                           TableStructureCache::cell_span(*cells, *idx, row.total_cols)};
+}
+
+// Регистрирует ошибку выхода координаты за пределы таблицы (тексты — как в обходе без кэша)
+void report_table_coordinates_error(const DocumentAnchor& anchor, bool row_out_of_range) {
+    if (Document* doc = anchor.owner()) {
+        doc->report_error(ErrorCode::InvalidTableCoordinates,
+                          row_out_of_range ? "Индекс строки выходит за пределы таблицы"
+                                           : "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
+    }
 }
 
 // После удаления строки below_tr становится соседней с above_tr (строкой над удалённой).
@@ -198,10 +245,11 @@ std::vector<Table> TableCell::tables() const {
 
 Table TableCell::add_table(size_t rows, size_t cols) {
     if (!is_valid()) return Table{};
-    if (rows == 0 || cols == 0) {
-        if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "Вложенная таблица должна иметь минимум 1 строку и 1 колонку");
-        }
+    const SecurityLimits* limits = nullptr;
+    if (Document* doc = document()) {
+        limits = &doc->security_limits();
+    }
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Вложенная таблица")) {
         return Table{};
     }
 
@@ -231,6 +279,8 @@ void TableCell::set_grid_span(int span) {
         ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(std::clamp(span, 1, 1024));
     }
     sort_tcPr(tcPr);
+    // Ширина ячейки в колонках изменилась: индексы ячеек кэша перестраиваются лениво
+    note_table_cells_changed(m_doc_anchor);
 }
 
 int TableCell::grid_span() const noexcept {
@@ -471,6 +521,8 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
             ++grid_cols;
         }
     }
+    // В строке появилась ячейка: индексы ячеек кэша перестраиваются лениво
+    note_table_cells_changed(m_doc_anchor);
 
     return TableCell(to_handle(tc), m_doc_anchor);
 }
@@ -553,18 +605,43 @@ TableRow Table::insert_row(size_t index) {
     if (!is_valid()) return TableRow{};
     pugi::xml_node node = to_node(m_handle);
 
-    std::vector<pugi::xml_node> tr_nodes;
-    for (pugi::xml_node tr : node.children("w:tr")) {
-        tr_nodes.push_back(tr);
-    }
-
+    // Список строк берётся из кэша структуры таблиц (O(1)) вместо повторного сбора всех <w:tr>
+    // по DOM (O(n) на вызов). Блокировка кэша держится до конца мутации DOM и обновления кэша:
+    // читатель (Table::cell) не должен увидеть кэш, расходящийся с DOM
+    TableStructureCache* cache = table_cache_of(m_doc_anchor);
+    std::unique_lock<std::shared_mutex> cache_lock;
+    CachedTable* cached = nullptr;
     pugi::xml_node new_tr;
-    if (index >= tr_nodes.size()) {
-        new_tr = node.append_child("w:tr");
-        index = tr_nodes.size();
-    } else {
-        new_tr = node.insert_child_before("w:tr", tr_nodes[index]);
+
+    if (table_cache_needed(cache, node, index)) {
+        cache_lock = std::unique_lock<std::shared_mutex>(cache->mutex);
+        cached = cache->ensure(node);
     }
+    if (cached) {
+        if (index >= cached->rows.size()) {
+            index = cached->rows.size();
+            new_tr = node.append_child("w:tr");
+        } else {
+            new_tr = node.insert_child_before("w:tr", cached->rows[index].tr);
+        }
+        if (new_tr) {
+            try {
+                cached->rows.insert(cached->rows.begin() + static_cast<std::ptrdiff_t>(index),
+                                    CachedRow{.tr = new_tr});
+            } catch (...) {
+                // DOM уже изменён, а кэш привести в соответствие не удалось — отбрасываем кэш
+                cache->clear();
+                cached = nullptr;
+            }
+        }
+    } else {
+        // Без кэша: у обёртки нет владельца (Table(handle) без Document) либо таблица ниже порога.
+        // В первом случае кэш документа не узнает об изменении — объявляем о нём глобально
+        if (!cache) note_untracked_table_mutation();
+        const pugi::xml_node before = row_node_at(node, index);
+        new_tr = before ? node.insert_child_before("w:tr", before) : node.append_child("w:tr");
+    }
+    if (!new_tr) return TableRow{};
 
     std::vector<long long> col_twips;
     if (pugi::xml_node grid = node.child("w:tblGrid")) {
@@ -583,7 +660,9 @@ TableRow Table::insert_row(size_t index) {
         }
     }
 
-    pugi::xml_node below_tr = (index > 0 && index < tr_nodes.size()) ? tr_nodes[index] : pugi::xml_node{};
+    // Строка ниже вставленной: новая <w:tr> стоит непосредственно перед бывшей строкой index
+    // (при вставке в конец следующей строки нет). При index == 0 моста выше нет — как и раньше
+    pugi::xml_node below_tr = (index > 0) ? new_tr.next_sibling("w:tr") : pugi::xml_node{};
 
     for (size_t c = 0; c < col_twips.size();) {
         size_t span = 1;
@@ -592,7 +671,10 @@ TableRow Table::insert_row(size_t index) {
         // Если строка вставляется внутрь активного вертикального или прямоугольного объединения
         // (<w:vMerge/> + <w:gridSpan>), наследуем и vMerge, и gridSpan, чтобы сохранить геометрию сетки.
         if (below_tr) {
-            LogicalCellInfo below_info = find_logical_cell_info(below_tr, c, m_doc_anchor);
+            // ниже вставленной строки на index + 1: строка index теперь — новая
+            LogicalCellInfo below_info = cached
+                ? find_cached_logical_cell_info(*cache, *cached, index + 1, c, m_doc_anchor)
+                : find_logical_cell_info(below_tr, c, m_doc_anchor);
             if (below_info.cell && below_info.cell.vertical_merge() == VerticalMergeType::Continue) {
                 is_vmerge_continue = true;
                 if (below_info.start_col == c && below_info.span > 1) {
@@ -631,26 +713,54 @@ bool Table::remove_row(size_t index) {
     if (!is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
 
-    std::vector<pugi::xml_node> tr_nodes;
-    for (pugi::xml_node tr : node.children("w:tr")) {
-        tr_nodes.push_back(tr);
-    }
-    if (index >= tr_nodes.size()) {
-        if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidTableCoordinates, "Индекс удаляемой строки выходит за пределы таблицы");
+    pugi::xml_node victim;
+    pugi::xml_node above_tr;
+    pugi::xml_node below_tr;
+
+    TableStructureCache* cache = table_cache_of(m_doc_anchor);
+    if (table_cache_needed(cache, node, index)) {
+        // DOM и кэш меняются под одной unique-блокировкой (см. insert_row)
+        std::unique_lock<std::shared_mutex> cache_lock(cache->mutex);
+        if (CachedTable* cached = cache->ensure(node)) {
+            if (index >= cached->rows.size()) {
+                if (Document* doc = document()) {
+                    doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                      "Индекс удаляемой строки выходит за пределы таблицы");
+                }
+                return false;
+            }
+            victim = cached->rows[index].tr;
+            above_tr = index > 0 ? cached->rows[index - 1].tr : pugi::xml_node{};
+            below_tr = index + 1 < cached->rows.size() ? cached->rows[index + 1].tr : pugi::xml_node{};
+            if (below_tr) {
+                repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
+            }
+            node.remove_child(victim);
+            cached->rows.erase(cached->rows.begin() + static_cast<std::ptrdiff_t>(index));
         }
-        return false;
     }
-
-    if (index + 1 < tr_nodes.size()) {
-        repair_vmerge_below(index > 0 ? tr_nodes[index - 1] : pugi::xml_node{},
-                            tr_nodes[index + 1], m_doc_anchor);
+    if (!victim) {
+        // Без кэша (обёртка без Document или таблица ниже порога) — соседи удаляемой строки по DOM
+        victim = row_node_at(node, index);
+        if (!victim) {
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Индекс удаляемой строки выходит за пределы таблицы");
+            }
+            return false;
+        }
+        // Обёртка без владельца: кэш документа не узнает об удалении — объявляем о нём глобально
+        if (!cache) note_untracked_table_mutation();
+        above_tr = victim.previous_sibling("w:tr");
+        below_tr = victim.next_sibling("w:tr");
+        if (below_tr) {
+            repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
+        }
+        node.remove_child(victim);
     }
-
-    node.remove_child(tr_nodes[index]);
 
     // Удаление единственной строки заменяет её пустой: по CT_Tbl таблица обязана содержать
-    // хотя бы одну <w:tr>
+    // хотя бы одну <w:tr>. insert_row берёт блокировку кэша сам — вызывается уже без неё
     if (!node.child("w:tr")) {
         insert_row(0);
     }
@@ -677,7 +787,16 @@ void Table::set_style_id(std::string_view id) {
 size_t Table::row_count() const noexcept {
     if (!is_valid()) return 0;
     pugi::xml_node node = to_node(m_handle);
-    return static_cast<size_t>(std::distance(node.children("w:tr").begin(), node.children("w:tr").end()));
+    // Готовый кэш структуры таблиц даёт число строк за O(1); иначе (таблица не кэширована или
+    // блокировка занята писателем) — обход DOM
+    if (TableStructureCache* cache = table_cache_of(m_doc_anchor);
+        cache && cache->may_contain(node)) {
+        if (size_t cached_count = 0; cache->try_row_count(node, cached_count)) {
+            return cached_count;
+        }
+    }
+    const auto rows = node.children("w:tr");
+    return static_cast<size_t>(std::distance(rows.begin(), rows.end()));
 }
 
 size_t Table::column_count() const noexcept {
@@ -698,22 +817,38 @@ size_t Table::column_count() const noexcept {
 TableCell Table::cell(size_t r, size_t c) const {
     if (!is_valid()) return TableCell{};
     pugi::xml_node node = to_node(m_handle);
+
+    // Кэш структуры таблиц: строка — по индексу, ячейка — двоичным поиском по префиксным суммам
+    // w:gridSpan строки (индекс ячеек строится один раз на серию обращений). Без кэша (обёртка без
+    // Document, маленькая таблица, не хватило памяти) — линейный обход DOM, как раньше
+    if (TableStructureCache* cache = table_cache_of(m_doc_anchor);
+        table_cache_needed(cache, node, r)) {
+        pugi::xml_node tc;
+        switch (cache->lookup_cell(node, r, c, tc)) {
+            case CacheCellLookup::Found:
+                return TableCell(to_handle(tc), m_doc_anchor);
+            case CacheCellLookup::RowOutOfRange:
+                report_table_coordinates_error(m_doc_anchor, /*row_out_of_range=*/true);
+                return TableCell{};
+            case CacheCellLookup::ColOutOfRange:
+                report_table_coordinates_error(m_doc_anchor, /*row_out_of_range=*/false);
+                return TableCell{};
+            case CacheCellLookup::Unavailable:
+                break;
+        }
+    }
+
     size_t cur_r = 0;
     for (pugi::xml_node tr : node.children("w:tr")) {
         if (cur_r == r) {
             TableCell found = find_cell_at_logical_col(tr, c, m_doc_anchor);
             if (found) return found;
-            if (Document* doc = document()) {
-                doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
-            }
+            report_table_coordinates_error(m_doc_anchor, /*row_out_of_range=*/false);
             return TableCell{};
         }
         ++cur_r;
     }
-    if (Document* doc = document()) {
-        doc->report_error(ErrorCode::InvalidTableCoordinates, "Индекс строки выходит за пределы таблицы");
-    }
+    report_table_coordinates_error(m_doc_anchor, /*row_out_of_range=*/true);
     return TableCell{};
 }
 
@@ -1028,6 +1163,8 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                     for (const auto& rem : to_remove) {
                         tr.remove_child(rem.tc);
                     }
+                    // Состав ячеек строки изменился: индекс ячеек кэша перестраивается лениво
+                    note_table_cells_changed(m_doc_anchor);
                     return true;
                 }
             }

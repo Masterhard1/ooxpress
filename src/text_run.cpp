@@ -59,10 +59,18 @@ void TextRun::set_text(std::string_view new_text) {
 
     if (new_text.empty()) return;
 
-    // Разбиваем входной текст на сегменты по '\n' и '\t', отбрасывая '\r' (нормализация CRLF)
-    // и управляющие символы, недопустимые в XML 1.0 (иначе файл не откроется в Word).
+    // Разбиваем входной текст на сегменты по '\n' и '\t', отбрасывая '\r' (нормализация CRLF),
+    // управляющие символы, недопустимые в XML 1.0, и заменяя битые UTF-8 последовательности на U+FFFD
+    // (иначе Word/MSXML отказываются открывать файл).
+    std::string utf8_storage;
+    std::string_view clean_text = new_text;
+    if (!is_valid_utf8_xml(new_text)) {
+        utf8_storage = sanitize_utf8_xml(new_text);
+        clean_text = utf8_storage;
+    }
+
     std::string buf;
-    buf.reserve(new_text.size());
+    buf.reserve(clean_text.size());
 
     auto flush_buf = [&]() {
         if (buf.empty()) return;
@@ -74,7 +82,7 @@ void TextRun::set_text(std::string_view new_text) {
         buf.clear();
     };
 
-    for (char c : new_text) {
+    for (char c : clean_text) {
         if (c == '\r' || is_invalid_xml_char(c)) {
             continue;
         }
@@ -157,8 +165,7 @@ void TextRun::set_style(const TextStyle& s) {
     }
 
     if (!s.style_id.empty()) {
-        ensure_attr(ensure_child(rPr, "w:rStyle"), "w:val")
-            .set_value(s.style_id.data(), s.style_id.size());
+        set_attr_utf8(ensure_child(rPr, "w:rStyle"), "w:val", s.style_id);
     } else {
         rPr.remove_child("w:rStyle");
     }
@@ -217,14 +224,12 @@ void TextRun::set_style(const TextStyle& s) {
         }
         ensure_attr(col, "w:themeColor") = theme_color_to_string(s.theme_color);
         if (!s.theme_shade.empty()) {
-            auto sh = clean_hex(s.theme_shade);
-            ensure_attr(col, "w:themeShade").set_value(sh.data(), sh.size());
+            set_attr_utf8(col, "w:themeShade", clean_hex(s.theme_shade));
         } else {
             col.remove_attribute("w:themeShade");
         }
         if (!s.theme_tint.empty()) {
-            auto ti = clean_hex(s.theme_tint);
-            ensure_attr(col, "w:themeTint").set_value(ti.data(), ti.size());
+            set_attr_utf8(col, "w:themeTint", clean_hex(s.theme_tint));
         } else {
             col.remove_attribute("w:themeTint");
         }
@@ -241,10 +246,10 @@ void TextRun::set_style(const TextStyle& s) {
 
     if (!s.font_family.empty()) {
         pugi::xml_node f = ensure_child(rPr, "w:rFonts");
-        ensure_attr(f, "w:ascii").set_value(s.font_family.data(), s.font_family.size());
-        ensure_attr(f, "w:hAnsi").set_value(s.font_family.data(), s.font_family.size());
-        ensure_attr(f, "w:eastAsia").set_value(s.font_family.data(), s.font_family.size());
-        ensure_attr(f, "w:cs").set_value(s.font_family.data(), s.font_family.size());
+        set_attr_utf8(f, "w:ascii", s.font_family);
+        set_attr_utf8(f, "w:hAnsi", s.font_family);
+        set_attr_utf8(f, "w:eastAsia", s.font_family);
+        set_attr_utf8(f, "w:cs", s.font_family);
     } else {
         rPr.remove_child("w:rFonts");
     }
@@ -286,7 +291,7 @@ void TextRun::set_style_id(std::string_view id) {
     if (id.empty()) {
         rPr.remove_child("w:rStyle");
     } else {
-        ensure_attr(ensure_child(rPr, "w:rStyle"), "w:val").set_value(id.data(), id.size());
+        set_attr_utf8(ensure_child(rPr, "w:rStyle"), "w:val", id);
     }
     sort_rPr(rPr);
 }
@@ -420,10 +425,10 @@ void TextRun::set_font_family(std::string_view font_name) {
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node rPr = ensure_rPr(node);
     pugi::xml_node f = ensure_child(rPr, "w:rFonts");
-    ensure_attr(f, "w:ascii").set_value(font_name.data(), font_name.size());
-    ensure_attr(f, "w:hAnsi").set_value(font_name.data(), font_name.size());
-    ensure_attr(f, "w:eastAsia").set_value(font_name.data(), font_name.size());
-    ensure_attr(f, "w:cs").set_value(font_name.data(), font_name.size());
+    set_attr_utf8(f, "w:ascii", font_name);
+    set_attr_utf8(f, "w:hAnsi", font_name);
+    set_attr_utf8(f, "w:eastAsia", font_name);
+    set_attr_utf8(f, "w:cs", font_name);
     sort_rPr(rPr);
 }
 
@@ -473,14 +478,12 @@ void TextRun::set_theme_color(ThemeColor color, std::string_view shade, std::str
     ensure_attr(col, "w:val") = "auto";
     ensure_attr(col, "w:themeColor") = theme_color_to_string(color);
     if (!shade.empty()) {
-        auto s = clean_hex(shade);
-        ensure_attr(col, "w:themeShade").set_value(s.data(), s.size());
+        set_attr_utf8(col, "w:themeShade", clean_hex(shade));
     } else {
         col.remove_attribute("w:themeShade");
     }
     if (!tint.empty()) {
-        auto t = clean_hex(tint);
-        ensure_attr(col, "w:themeTint").set_value(t.data(), t.size());
+        set_attr_utf8(col, "w:themeTint", clean_hex(tint));
     } else {
         col.remove_attribute("w:themeTint");
     }
@@ -535,7 +538,7 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
     pugi::xml_node node = to_node(m_handle);
     while (pugi::xml_node t = node.child("w:t")) node.remove_child(t);
     pugi::xml_node s = ensure_child(node, "w:sym");
-    ensure_attr(s, "w:font").set_value(font_name.data(), font_name.size());
+    set_attr_utf8(s, "w:font", font_name);
     // w:char — ST_ShortHexNumber (1..4 шестнадцатеричных цифры): нешестнадцатеричные символы
     // входа отбрасываются, длина ограничивается четырьмя, регистр нормализуется в верхний
     std::string ch;

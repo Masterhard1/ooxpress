@@ -38,9 +38,10 @@ public:
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
     // Заменяет содержимое прогона: '\n' -> <w:br/>, '\t' -> <w:tab/>, '\r' отбрасывается (нормализация CRLF).
-    // Управляющие символы, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F), удаляются — иначе
-    // Word и LibreOffice отказываются открывать файл. Текст со встроенным '\0' не записывается:
-    // прогон не изменяется, а document()->last_error_code() получает ErrorCode::InvalidArgument
+    // Управляющие символы, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F), удаляются;
+    // невалидные UTF-8 последовательности (суррогаты, усечённые байты, U+FFFE/U+FFFF) заменяются
+    // на U+FFFD — иначе Word и LibreOffice отказываются открывать файл. Текст со встроенным '\0'
+    // не записывается: прогон не изменяется, а document()->last_error_code() получает ErrorCode::InvalidArgument
     void set_text(std::string_view new_text);
 
     [[nodiscard]] TextStyle style() const;

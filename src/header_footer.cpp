@@ -1,6 +1,7 @@
 #include "docxlite/header_footer.hpp"
 #include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
+#include "detail/table_cache.hpp"
 
 namespace docxlite {
 
@@ -23,6 +24,8 @@ void HeaderFooter::clear() {
     while (pugi::xml_node c = node.first_child()) {
         node.remove_child(c);
     }
+    // Вместе с содержимым уничтожаются таблицы колонтитула (HeaderFooter::tables())
+    detail::invalidate_table_structure_cache(document());
 }
 
 std::vector<Paragraph> HeaderFooter::paragraphs() const {
@@ -62,10 +65,11 @@ std::vector<Table> HeaderFooter::tables() const {
 
 Table HeaderFooter::add_table(size_t rows, size_t cols) {
     if (!is_valid()) return Table{};
-    if (rows == 0 || cols == 0) {
-        if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "Таблица в колонтитуле должна иметь минимум 1 строку и 1 колонку");
-        }
+    const SecurityLimits* limits = nullptr;
+    if (Document* doc = document()) {
+        limits = &doc->security_limits();
+    }
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Таблица в колонтитуле")) {
         return Table{};
     }
     pugi::xml_node node = to_node(m_handle);

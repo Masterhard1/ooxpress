@@ -106,6 +106,19 @@ inline double twip_to_pt(long long twip) noexcept {
     return static_cast<double>(twip) / 20.0;
 }
 
+// Диапазон геометрии страницы при записи в w:pgSz / w:pgMar (пункты). Сторона страницы — не меньше
+// 1 pt, поля и отступы колонтитулов могут быть нулевыми; верхняя граница общая. Схема допускает
+// знаковые twips, но Word считает повреждением файл с отрицательными или запредельными значениями
+inline constexpr double kMinPageSizePt = 1.0;
+inline constexpr double kMinPageMarginPt = 0.0;
+inline constexpr double kMaxPageGeometryPt = 100000.0;
+
+// Клампинг длины в пунктах перед записью в w:pgSz / w:pgMar. NaN даёт нижнюю границу диапазона
+// (std::clamp оставил бы NaN, и в атрибут ушёл бы 0)
+[[nodiscard]] inline double clamp_page_measure_pt(double pt, double min_pt) noexcept {
+    return std::isnan(pt) ? min_pt : std::clamp(pt, min_pt, kMaxPageGeometryPt);
+}
+
 template <Arithmetic T>
 inline long long px_to_emu(T px) noexcept {
     return safe_scale_round(static_cast<double>(px), 9525.0, 0LL, 27'273'042'316'900LL);
@@ -239,6 +252,38 @@ void ensure_min_bookmark_id(int min_id) noexcept;
     const auto uc = static_cast<unsigned char>(c);
     return uc < 0x20 && uc != '\t' && uc != '\n' && uc != '\r';
 }
+
+// Проверяет корректность UTF-8 по RFC 3629 и допустимость кодовых точек в XML 1.0 (Char):
+// отвергает переполненные (overlong) последовательности, UTF-16-суррогаты (U+D800..U+DFFF),
+// значения > U+10FFFF, усечённые/висячие байты и запрещённые в XML 1.0 не-символы U+FFFE/U+FFFF
+[[nodiscard]] bool is_valid_utf8_xml(std::string_view s) noexcept;
+
+// Заменяет невалидные UTF-8 последовательности (суррогаты, усечённые, overlong, > U+10FFFF,
+// висячие байты продолжения) и не-символы U+FFFE/U+FFFF на U+FFFD ("\xEF\xBF\xBD")
+[[nodiscard]] std::string sanitize_utf8_xml(std::string_view s);
+
+// Дополнительно удаляет управляющие символы C0, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F)
+[[nodiscard]] std::string sanitize_xml_utf8(std::string_view s);
+
+// Записывает строковый атрибут XML с гарантией валидного UTF-8 и без C0-символов
+// (без лишних аллокаций на валидном входе)
+void set_attr_utf8(pugi::xml_node node, const char* attr_name, std::string_view value);
+
+// Верхние границы размерности таблицы при генерации через add_table():
+// 63 колонки — жёсткий предел спецификации Microsoft Word;
+// 100 000 строк / 1 000 000 ячеек — защита от OOM при произвольных аргументах (SIZE_MAX и т.п.)
+inline constexpr std::size_t kMaxTableColumns = 63;
+inline constexpr std::size_t kMaxTableRows = 100'000;
+inline constexpr std::size_t kMaxTableCells = 1'000'000;
+
+// Проверяет корректность размеров создаваемой таблицы (1 <= cols <= 63, 1 <= rows <= 100 000,
+// rows * cols <= 1 000 000 и совместимость минимального XML-скелета с max_single_part_bytes).
+// При нарушении регистрирует ErrorCode::InvalidArgument во владельце документа и возвращает false
+[[nodiscard]] bool validate_table_dimensions(std::size_t rows,
+                                             std::size_t cols,
+                                             const DocumentAnchor& anchor,
+                                             const SecurityLimits* limits = nullptr,
+                                             std::string_view container_label = {});
 
 // Проверяет текст на встроенный NUL. Узлы DOM хранят C-строки, и запись такого текста молча
 // обрезалась бы до первого '\0', поэтому вызывающий метод обязан отклонить вызов, ничего не меняя.

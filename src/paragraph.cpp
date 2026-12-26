@@ -643,7 +643,7 @@ void Paragraph::set_style_id(std::string_view id) {
     if (id.empty()) {
         pPr.remove_child("w:pStyle");
     } else {
-        ensure_attr(ensure_child(pPr, "w:pStyle"), "w:val").set_value(id.data(), id.size());
+        set_attr_utf8(ensure_child(pPr, "w:pStyle"), "w:val", id);
     }
     sort_pPr(pPr);
 }
@@ -730,7 +730,7 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     Document* doc = document();
     const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(docpr_id));
+    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(docpr_id));
     ensure_attr(docPr, "name") = "Vector Shape";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -807,7 +807,7 @@ TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
     Document* doc = document();
     const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(docpr_id));
+    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(docpr_id));
     ensure_attr(docPr, "name") = "Text Box";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -1141,7 +1141,7 @@ TextRun Paragraph::add_internal_hyperlink(std::string_view anchor,
     pugi::xml_node hl_node = node.append_child("w:hyperlink");
     ensure_attr(hl_node, "w:anchor").set_value(clean_anchor.c_str());
     if (!tooltip.empty()) {
-        ensure_attr(hl_node, "w:tooltip").set_value(tooltip.data(), tooltip.size());
+        set_attr_utf8(hl_node, "w:tooltip", tooltip);
     }
     ensure_attr(hl_node, "w:history") = "1";
 
@@ -1165,9 +1165,9 @@ TextRun Paragraph::add_external_hyperlink_with_rel(std::string_view rel_id,
     pugi::xml_node node = to_node(m_handle);
 
     pugi::xml_node hl_node = node.append_child("w:hyperlink");
-    ensure_attr(hl_node, "r:id").set_value(rel_id.data(), rel_id.size());
+    set_attr_utf8(hl_node, "r:id", rel_id);
     if (!tooltip.empty()) {
-        ensure_attr(hl_node, "w:tooltip").set_value(tooltip.data(), tooltip.size());
+        set_attr_utf8(hl_node, "w:tooltip", tooltip);
     }
     ensure_attr(hl_node, "w:history") = "1";
 

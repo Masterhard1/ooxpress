@@ -24,6 +24,14 @@ using TemplateRowData = std::unordered_map<std::string, std::string>;
 
 class Document;
 
+namespace detail {
+// Внутренний мост к кэшу структуры таблиц в Document::Impl (объявление для friend-доступа;
+// не часть публичного API)
+struct TableStructureCache;
+TableStructureCache* table_structure_cache(Document* doc) noexcept;
+void invalidate_table_structure_cache(Document* doc) noexcept;
+} // namespace detail
+
 DOCXLITE_SUPPRESS_C4251_PUSH
 
 // Полноценный раздел документа (ECMA-376 §17.6 / §17.10), инкапсулирующий <w:sectPr>
@@ -52,10 +60,16 @@ public:
     [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
     [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
 
+    // Размер страницы (<w:pgSz>). Стороны клампятся в [1 .. 100000] pt: отрицательные, NaN и
+    // запредельные значения не попадают в XML (Word считает такой файл повреждённым); page_size()
+    // возвращает записанные значения. Для PageSizePreset::Custom размер не меняется
     void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
     void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
     [[nodiscard]] PageSize page_size() const;
 
+    // Поля страницы (<w:pgMar>): верхнее, нижнее, левое, правое, отступы колонтитулов и переплёт
+    // (gutter). Значения клампятся в [0 .. 100000] pt (нулевые поля допустимы); page_margins()
+    // возвращает записанные значения. Для PageMarginPreset::Custom поля не меняются
     void set_page_margins(PageMarginPreset preset);
     void set_page_margins(const PageMargins& margins);
     void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
@@ -85,6 +99,10 @@ public:
 // Главный класс документа .docx, реализующий идиому PIMPL для полной изоляции pugixml и miniz
 class DOCXLITE_API Document {
     friend class Section;
+    // Доступ к кэшу структуры таблиц (см. src/detail/table_cache.hpp): Table::cell/insert_row/remove_row
+    // и сброс кэша при мутациях DOM вне этих методов
+    friend detail::TableStructureCache* detail::table_structure_cache(Document*) noexcept;
+    friend void detail::invalidate_table_structure_cache(Document*) noexcept;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
@@ -94,10 +112,11 @@ public:
 
     Document(Document&&) noexcept;
     Document& operator=(Document&&) noexcept;
-    // Перемещённый (moved-from) Document непригоден для использования: любой метод, кроме
-    // деструктора и повторного присваивания, приводит к неопределённому поведению
-    // (m_impl обнуляется и не восстанавливается). Перемещайте только с немедленным
-    // переинициализацией через move-присваивание нового объекта
+    // Перемещённый (moved-from) Document находится в безопасном пустом состоянии (m_impl == nullptr):
+    // все публичные методы проверяют наличие реализации и не приводят к крашу/UB — геттеры возвращают
+    // пустые значения или значения по умолчанию, модифицирующие операции и open*/save* возвращают
+    // false / невалидный дескриптор / -1, а last_error_code() возвращает ErrorCode::InvalidArgument.
+    // Перемещённый объект можно безопасно разрушать или переинициализировать через move-присваивание
 
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
@@ -252,12 +271,14 @@ public:
     [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
     [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
 
-    // Управление размером страницы (холста)
+    // Управление размером страницы (холста) последнего раздела. Стороны клампятся в [1 .. 100000] pt
+    // (отрицательные, NaN и запредельные значения не попадают в XML) — см. Section::set_page_size
     void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
     void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
     [[nodiscard]] PageSize page_size() const;
 
-    // Управление полями страницы (Margins)
+    // Управление полями страницы (Margins) последнего раздела. Значения клампятся в [0 .. 100000] pt
+    // (нулевые поля допустимы) — см. Section::set_page_margins
     void set_page_margins(PageMarginPreset preset);
     void set_page_margins(const PageMargins& margins);
     void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
@@ -352,7 +373,9 @@ public:
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
-    // Работа с таблицами (при rows == 0 или cols == 0 возвращает невалидную таблицу и фиксирует InvalidArgument)
+    // Работа с таблицами (допустимы 1 <= cols <= 63, 1 <= rows <= 100 000, rows * cols <= 1 000 000
+    // и совместимость минимального XML-скелета с SecurityLimits::max_single_part_bytes;
+    // при нарушении возвращает невалидную таблицу и фиксирует InvalidArgument)
     [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
@@ -360,6 +383,8 @@ public:
 
     // Работа с изображениями (поддерживаются PNG, JPEG, BMP, GIF и др.)
     bool add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px);
+    // Вставляет изображение в новый абзац. При ошибке чтения/пустом файле (ErrorCode::MediaReadFailed и др.)
+    // созданный абзац удаляется из документа и возвращается невалидный Paragraph; код ошибки доступен через last_error_code()
     Paragraph add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align = Alignment::Center);
 
     // Вставка картинки из памяти

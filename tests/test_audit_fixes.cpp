@@ -1262,7 +1262,9 @@ int main() {
         TEST_CHECK(infos.size() == 1);
         TEST_CHECK(infos[0].title == "Квартальные показатели");
         TEST_CHECK(infos[0].type == docxlite::ChartType::Line);
-        TEST_CHECK(infos[0].archive_path == "word/charts/chart101.xml");
+        TEST_CHECK(infos[0].archive_path.starts_with("word/charts/chart"));
+        TEST_CHECK(infos[0].archive_path.ends_with(".xml"));
+        const std::string expected_chart_path = infos[0].archive_path;
 
         const docxlite::ChartData cd = doc.extract_chart_data(infos[0].relationship_id);
         TEST_CHECK(cd.title == "Квартальные показатели");
@@ -1282,7 +1284,7 @@ int main() {
         TEST_CHECK(rinfo.size() == 1);
         TEST_CHECK(rinfo[0].title == "Квартальные показатели");
         TEST_CHECK(rinfo[0].type == docxlite::ChartType::Line);
-        TEST_CHECK(rinfo[0].archive_path == "word/charts/chart101.xml");
+        TEST_CHECK(rinfo[0].archive_path == expected_chart_path);
         const docxlite::ChartData rcd = reopened.extract_chart_data(rinfo[0].relationship_id);
         TEST_CHECK(rcd.categories.size() == 4);
         TEST_CHECK(rcd.series.size() == 2);
@@ -1291,7 +1293,7 @@ int main() {
         TEST_CHECK(std::abs(rcd.series[1].values[3] - 15.0) < 1e-9);
         TEST_CHECK(std::abs(rcd.height_px - 360.0) < 1e-9);
         // Поиск по archive_path и target тоже работает
-        TEST_CHECK(reopened.extract_chart_data("word/charts/chart101.xml").title == "Квартальные показатели");
+        TEST_CHECK(reopened.extract_chart_data(expected_chart_path).title == "Квартальные показатели");
         TEST_CHECK(reopened.extract_chart_data("нет такой диаграммы").title.empty());
     }
 
@@ -1327,7 +1329,7 @@ int main() {
     // санитизация w:char у <w:sym>, ширина колонок при cols >= 26
     // =========================================================================
     {
-        // w:id = INT_MAX не переполняет счётчики закладок (UB при +1) и не ломает генерацию ID
+        // w:id = INT_MAX не переполняет счётчики закладок (UB при +1) и не вызывает застревания/дубликатов
         const std::vector<std::uint8_t> archive = build_docx({
             {"[Content_Types].xml", content_types_xml()},
             {"_rels/.rels", minimal_root_rels()},
@@ -1338,10 +1340,14 @@ int main() {
         });
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
-        TEST_CHECK(doc.next_bookmark_id() == std::numeric_limits<int>::max());
-        // повторные вызовы не оборачиваются в отрицательные значения
-        TEST_CHECK(doc.next_bookmark_id() == std::numeric_limits<int>::max());
-        TEST_CHECK(doc.add_bookmark(doc.paragraphs().front(), "после насыщения") >= 0);
+        const int bm1 = doc.next_bookmark_id();
+        const int bm2 = doc.next_bookmark_id();
+        // повторные вызовы возвращают уникальные положительные ID и не дублируют INT_MAX
+        TEST_CHECK(bm1 > 0 && bm2 > 0);
+        TEST_CHECK(bm1 != std::numeric_limits<int>::max());
+        TEST_CHECK(bm2 != std::numeric_limits<int>::max());
+        TEST_CHECK(bm1 != bm2);
+        TEST_CHECK(doc.add_bookmark(doc.paragraphs().front(), "после насыщения") > 0);
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         docxlite::Document reopened;

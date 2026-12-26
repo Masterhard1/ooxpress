@@ -88,10 +88,11 @@ std::vector<Table> TextBox::tables() const {
 
 Table TextBox::add_table(size_t rows, size_t cols) {
     if (!is_valid()) return Table{};
-    if (rows == 0 || cols == 0) {
-        if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "Таблица внутри TextBox должна иметь минимум 1 строку и 1 колонку");
-        }
+    const SecurityLimits* limits = nullptr;
+    if (Document* doc = document()) {
+        limits = &doc->security_limits();
+    }
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Таблица внутри TextBox")) {
         return Table{};
     }
 

@@ -76,6 +76,14 @@ int main(int argc, char** argv) {
     }
     const std::uint8_t dummy[] = {'P', 'K', 0x03, 0x04, 0x00, 0x00};
     (void)LLVMFuzzerTestOneInput(dummy, sizeof(dummy));
+
+    // Smoke-проверка реального roundtrip и враждебного содержимого (битый UTF-8, INT_MAX/SIZE_MAX ID)
+    docxlite::Document sample_doc;
+    sample_doc.add_paragraph(std::string("smoke\xED\xA0\x80\xE2\x82"));
+    std::vector<std::uint8_t> sample_zip;
+    if (sample_doc.save_to_memory(sample_zip)) {
+        (void)LLVMFuzzerTestOneInput(sample_zip.data(), sample_zip.size());
+    }
     return g_violations == 0 ? 0 : 1;
 }
 #endif

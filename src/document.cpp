@@ -1,5 +1,6 @@
 #include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
+#include "detail/table_cache.hpp"
 #include "detail/zip_archive.hpp"
 
 #include <algorithm>
@@ -133,15 +134,30 @@ const char* kDefaultStylesXml =
     return key;
 }
 
-// Следующее значение int-счётчика ID без знакового переполнения (UB) на враждебном входе вида
-// w:id="2147483647": при достижении INT_MAX счётчик насыщается
+// Следующее значение int-счётчика ID без знакового переполнения (UB) на враждебном входе
 [[nodiscard]] constexpr int next_id_saturating(int current) noexcept {
     return (current < std::numeric_limits<int>::max()) ? current + 1 : current;
 }
 
-// То же для беззнаковых счётчиков (wp:docPr/@id, числовые суффиксы rId): SIZE_MAX + 1 не оборачивается в 0
-[[nodiscard]] constexpr std::size_t next_id_saturating(std::size_t current) noexcept {
-    return (current < std::numeric_limits<std::size_t>::max()) ? current + 1 : current;
+// Разумные максимумы для принимаемых из файла ID (2^31 - 2):
+// - знаковые счётчики (закладки, сноски, концевые сноски, комментарии) не загоняются в насыщение
+//   враждебным w:id="2147483647", а при исчерпании диапазона ищут свободный ID по DOM;
+// - счётчик docPr/rId (ST_DrawingElementId = xsd:unsignedInt <= UINT32_MAX) не загоняется
+//   враждебным id="18446744073709551615" и не выходит за пределы unsignedInt
+constexpr int kMaxAcceptedIntId = std::numeric_limits<int>::max() - 1;
+constexpr std::size_t kMaxAcceptedDocPrId = static_cast<std::size_t>(kMaxAcceptedIntId);
+constexpr std::size_t kMaxDocPrId = static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
+
+constexpr void advance_int_id_counter(int& counter, int observed) noexcept {
+    if (observed > 0 && observed < kMaxAcceptedIntId && observed >= counter) {
+        counter = observed + 1;
+    }
+}
+
+constexpr void advance_docpr_id_counter(std::size_t& counter, std::size_t observed) noexcept {
+    if (observed > 0 && observed <= kMaxAcceptedDocPrId && observed >= counter) {
+        counter = observed + 1;
+    }
 }
 
 // Первый элементный ребёнок root с одним из двух имён (пустой узел, если такого нет)
@@ -650,6 +666,11 @@ struct Document::Impl {
     // перезагрузке DOM и в любых мутациях списка прямых детей body.
     pugi::xml_node m_sect_pr;
     bool m_sect_pr_cached = false;
+    // Кэш структуры таблиц (список <w:tr> + индекс ячеек) для Table::cell/insert_row/remove_row.
+    // Содержит указатели на узлы DOM: сбрасывается вместе с кэшем sectPr при перезагрузке DOM
+    // и в любых мутациях, удаляющих или перемещающих узлы вне Table::insert_row/remove_row
+    // (инварианты — в detail/table_cache.hpp)
+    detail::TableStructureCache m_table_cache;
     std::filesystem::path m_source_path;
     std::vector<std::byte> m_source_memory_archive;
     SecurityLimits m_security_limits{};
@@ -759,7 +780,119 @@ struct Document::Impl {
     int m_next_footnote_id = 1;
     int m_next_endnote_id = 1;
     int m_next_comment_id = 1;
+    // Подсказки для линейного поиска свободного ID при насыщении счётчика
+    mutable std::size_t m_sat_docpr_hint = 100;
+    mutable int m_sat_bookmark_hint = 1;
+    mutable int m_sat_footnote_hint = 1;
+    mutable int m_sat_endnote_hint = 1;
+    mutable int m_sat_comment_hint = 1;
     bool m_different_odd_even = false;
+
+    // Итеративный сбор всех занятых положительных int-ID по элементу/атрибуту во всех частях документа
+    void collect_used_int_ids(const char* element_name,
+                              const char* attr_name,
+                              std::unordered_set<int>& out) const {
+        auto scan_root = [&](pugi::xml_node root) {
+            if (!root) return;
+            for_each_descendant(root, [&](pugi::xml_node cur) {
+                if (std::strcmp(cur.name(), element_name) == 0) {
+                    const int id = cur.attribute(attr_name).as_int(0);
+                    if (id > 0) out.insert(id);
+                }
+            });
+        };
+        scan_root(m_body);
+        for (const auto& hf : m_header_footers) {
+            if (hf.xml_doc) scan_root(*hf.xml_doc);
+        }
+        if (m_has_footnotes_doc) scan_root(m_footnotes_doc);
+        if (m_has_endnotes_doc) scan_root(m_endnotes_doc);
+        if (m_has_comments_doc) scan_root(m_comments_doc);
+    }
+
+    // Возвращает наименьший свободный положительный int-ID (< INT_MAX) без исключений (для noexcept API)
+    [[nodiscard]] int allocate_free_int_id(int& sat_hint,
+                                           const char* element_name,
+                                           const char* attr_name) const noexcept {
+        try {
+            std::unordered_set<int> used;
+            collect_used_int_ids(element_name, attr_name, used);
+            constexpr int kMaxInt = std::numeric_limits<int>::max();
+            const int start = std::clamp(sat_hint, 1, kMaxInt - 1);
+            for (int cand = start; cand < kMaxInt; ++cand) {
+                if (!used.contains(cand)) {
+                    sat_hint = (cand < kMaxInt - 1) ? cand + 1 : 1;
+                    return cand;
+                }
+            }
+            for (int cand = 1; cand < start; ++cand) {
+                if (!used.contains(cand)) {
+                    sat_hint = cand + 1;
+                    return cand;
+                }
+            }
+            return 1;
+        } catch (...) {
+            return 1;
+        }
+    }
+
+    // Возвращает наименьший свободный docPr/rId ID в диапазоне [100, UINT32_MAX] без исключений
+    [[nodiscard]] std::size_t allocate_free_docpr_id() const noexcept {
+        try {
+            std::unordered_set<std::size_t> used;
+            auto scan_drawing_root = [&](pugi::xml_node root) {
+                if (!root) return;
+                for_each_descendant(root, [&](pugi::xml_node cur) {
+                    const std::string_view name = cur.name();
+                    if (name == "wp:docPr" || name == "pic:cNvPr") {
+                        const std::size_t id = cur.attribute("id").as_ullong(0);
+                        if (id > 0) used.insert(id);
+                    }
+                });
+            };
+            scan_drawing_root(m_body);
+            for (const auto& hf : m_header_footers) {
+                if (hf.xml_doc) scan_drawing_root(*hf.xml_doc);
+            }
+            if (m_has_footnotes_doc) scan_drawing_root(m_footnotes_doc);
+            if (m_has_endnotes_doc) scan_drawing_root(m_endnotes_doc);
+            if (m_has_comments_doc) scan_drawing_root(m_comments_doc);
+
+            for (const auto& m : m_media) {
+                used.insert(extract_max_numeric_id(m.rel_id));
+                used.insert(extract_max_numeric_id(m.filename));
+            }
+            for (const auto& c : m_charts) {
+                used.insert(extract_max_numeric_id(c.rel_id));
+                used.insert(extract_max_numeric_id(c.archive_path));
+            }
+            for (const auto& hl : m_hyperlinks) {
+                used.insert(extract_max_numeric_id(hl.rel_id));
+            }
+            for (const auto& hf : m_header_footers) {
+                used.insert(extract_max_numeric_id(hf.rel_id));
+                used.insert(extract_max_numeric_id(hf.filename));
+            }
+
+            const std::size_t start = std::clamp<std::size_t>(m_sat_docpr_hint, 100, kMaxDocPrId);
+            for (std::size_t cand = start; cand <= kMaxDocPrId; ++cand) {
+                if (!used.contains(cand)) {
+                    m_sat_docpr_hint = (cand < kMaxDocPrId) ? cand + 1 : 100;
+                    return cand;
+                }
+            }
+            for (std::size_t cand = 100; cand < start; ++cand) {
+                if (!used.contains(cand)) {
+                    m_sat_docpr_hint = cand + 1;
+                    return cand;
+                }
+            }
+            return 100;
+        } catch (...) {
+            return 100;
+        }
+    }
 
     pugi::xml_document m_numbering_doc;
     bool m_has_numbering_doc = false;
@@ -817,6 +950,14 @@ struct Document::Impl {
     void invalidate_sect_pr_cache() noexcept {
         m_sect_pr = pugi::xml_node{};
         m_sect_pr_cached = false;
+    }
+
+    // Обязателен после любого удаления/перемещения/перезагрузки узлов DOM вне
+    // Table::insert_row/remove_row (тело документа, колонтитулы, Mail Merge): кэш структуры
+    // таблиц хранит указатели на узлы <w:tbl>/<w:tr>/<w:tc>
+    void invalidate_dom_caches() noexcept {
+        invalidate_sect_pr_cache();
+        m_table_cache.clear();
     }
 
     void reset_state();
@@ -891,6 +1032,9 @@ void Section::set_page_size(PageSizePreset preset, PageOrientation orientation) 
 
 void Section::set_page_size(double width_pt, double height_pt, PageOrientation orientation) {
     if (!is_valid()) return;
+    // Отрицательные, NaN и запредельные значения клампятся в диапазон геометрии страницы
+    width_pt = clamp_page_measure_pt(width_pt, kMinPageSizePt);
+    height_pt = clamp_page_measure_pt(height_pt, kMinPageSizePt);
     pugi::xml_node sect = to_node(m_sect_handle);
     pugi::xml_node sz = ensure_child(sect, "w:pgSz");
     if (orientation == PageOrientation::Landscape) {
@@ -941,13 +1085,17 @@ void Section::set_page_margins(const PageMargins& margins) {
     if (!is_valid()) return;
     pugi::xml_node sect = to_node(m_sect_handle);
     pugi::xml_node mar = ensure_child(sect, "w:pgMar");
-    ensure_attr(mar, "w:top").set_value(pt_to_twip(margins.top_pt));
-    ensure_attr(mar, "w:bottom").set_value(pt_to_twip(margins.bottom_pt));
-    ensure_attr(mar, "w:left").set_value(pt_to_twip(margins.left_pt));
-    ensure_attr(mar, "w:right").set_value(pt_to_twip(margins.right_pt));
-    ensure_attr(mar, "w:header").set_value(pt_to_twip(margins.header_pt));
-    ensure_attr(mar, "w:footer").set_value(pt_to_twip(margins.footer_pt));
-    ensure_attr(mar, "w:gutter").set_value(pt_to_twip(margins.gutter_pt));
+    // Отрицательные, NaN и запредельные значения клампятся: поля — в [0 .. kMaxPageGeometryPt] pt
+    const auto margin_twips = [](double pt) noexcept {
+        return pt_to_twip(clamp_page_measure_pt(pt, kMinPageMarginPt));
+    };
+    ensure_attr(mar, "w:top").set_value(margin_twips(margins.top_pt));
+    ensure_attr(mar, "w:bottom").set_value(margin_twips(margins.bottom_pt));
+    ensure_attr(mar, "w:left").set_value(margin_twips(margins.left_pt));
+    ensure_attr(mar, "w:right").set_value(margin_twips(margins.right_pt));
+    ensure_attr(mar, "w:header").set_value(margin_twips(margins.header_pt));
+    ensure_attr(mar, "w:footer").set_value(margin_twips(margins.footer_pt));
+    ensure_attr(mar, "w:gutter").set_value(margin_twips(margins.gutter_pt));
     sort_sect_pr(sect);
 }
 
@@ -1104,6 +1252,8 @@ bool Section::different_first_page() const noexcept {
 // Однопроходный итеративный сборщик неиспользуемых ресурсов OPC (без XPath и O(N^2))
 void Document::Impl::purge_unused_resources() {
     if (!m_body) return;
+    // Неиспользуемые части колонтитулов уничтожаются вместе со своими таблицами
+    m_table_cache.clear();
 
     StringSet referenced_hf_rids;
     StringSet active_scoped_embeds;
@@ -1709,65 +1859,96 @@ detail::DocumentAnchor Document::self_anchor() const noexcept {
     return m_impl ? m_impl->m_active_anchor : detail::DocumentAnchor{};
 }
 
+// Мост между Table (table.cpp) и Document::Impl: PIMPL определён только в этом файле
+detail::TableStructureCache* detail::table_structure_cache(Document* doc) noexcept {
+    // moved-from Document (m_impl == nullptr) и документы без Impl кэша не имеют
+    return (doc && doc->m_impl) ? &doc->m_impl->m_table_cache : nullptr;
+}
+
+void detail::invalidate_table_structure_cache(Document* doc) noexcept {
+    if (doc && doc->m_impl) doc->m_impl->m_table_cache.clear();
+}
+
 std::size_t Document::next_docpr_id() noexcept {
-    // Насыщение вместо переполнения: враждебный вход с id = SIZE_MAX не оборачивает счётчик в 0
-    m_impl->m_next_docpr_id = next_id_saturating(m_impl->m_next_docpr_id);
-    const std::size_t id = m_impl->m_next_docpr_id;
-    ensure_min_drawing_id(next_id_saturating(id));
+    if (!m_impl) return 0;
+    if (m_impl->m_next_docpr_id <= kMaxDocPrId) {
+        const std::size_t id = m_impl->m_next_docpr_id++;
+        ensure_min_drawing_id(id);
+        return id;
+    }
+    const std::size_t id = m_impl->allocate_free_docpr_id();
+    ensure_min_drawing_id(id);
     return id;
 }
 
 int Document::next_bookmark_id() noexcept {
-    m_impl->m_next_bookmark_id = next_id_saturating(m_impl->m_next_bookmark_id);
-    const int id = m_impl->m_next_bookmark_id;
-    ensure_min_bookmark_id(next_id_saturating(id));
+    if (!m_impl) return -1;
+    if (m_impl->m_next_bookmark_id < std::numeric_limits<int>::max()) {
+        const int id = m_impl->m_next_bookmark_id++;
+        ensure_min_bookmark_id(id);
+        return id;
+    }
+    const int id = m_impl->allocate_free_int_id(m_impl->m_sat_bookmark_hint, "w:bookmarkStart", "w:id");
+    ensure_min_bookmark_id(id);
     return id;
 }
 
 int Document::next_footnote_id() noexcept {
-    const int id = m_impl->m_next_footnote_id;
-    m_impl->m_next_footnote_id = next_id_saturating(id);
-    return id;
+    if (!m_impl) return -1;
+    if (m_impl->m_next_footnote_id < std::numeric_limits<int>::max()) {
+        return m_impl->m_next_footnote_id++;
+    }
+    return m_impl->allocate_free_int_id(m_impl->m_sat_footnote_hint, "w:footnote", "w:id");
 }
 
 int Document::next_endnote_id() noexcept {
-    const int id = m_impl->m_next_endnote_id;
-    m_impl->m_next_endnote_id = next_id_saturating(id);
-    return id;
+    if (!m_impl) return -1;
+    if (m_impl->m_next_endnote_id < std::numeric_limits<int>::max()) {
+        return m_impl->m_next_endnote_id++;
+    }
+    return m_impl->allocate_free_int_id(m_impl->m_sat_endnote_hint, "w:endnote", "w:id");
 }
 
 int Document::next_comment_id() noexcept {
-    const int id = m_impl->m_next_comment_id;
-    m_impl->m_next_comment_id = next_id_saturating(id);
-    return id;
+    if (!m_impl) return -1;
+    if (m_impl->m_next_comment_id < std::numeric_limits<int>::max()) {
+        return m_impl->m_next_comment_id++;
+    }
+    return m_impl->allocate_free_int_id(m_impl->m_sat_comment_hint, "w:comment", "w:id");
 }
 
 void Document::set_security_limits(const SecurityLimits& limits) noexcept {
+    if (!m_impl) return;
     m_impl->m_security_limits = limits;
 }
 
 const SecurityLimits& Document::security_limits() const noexcept {
-    return m_impl->m_security_limits;
+    static const SecurityLimits kEmptyLimits{};
+    return m_impl ? m_impl->m_security_limits : kEmptyLimits;
 }
 
 void Document::set_pretty_print_xml(bool enable) noexcept {
+    if (!m_impl) return;
     m_impl->m_pretty_print_xml = enable;
 }
 
 bool Document::pretty_print_xml() const noexcept {
-    return m_impl->m_pretty_print_xml;
+    return m_impl && m_impl->m_pretty_print_xml;
 }
 
 void Document::report_error(ErrorCode code, std::string_view msg) const {
+    if (!m_impl) return;
     m_impl->set_error(code, msg);
 }
 
 std::string Document::last_error() const {
+    if (!m_impl) return "Документ перемещён (moved-from)";
     std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info.message;
 }
 
 ErrorCode Document::last_error_code() const noexcept {
+    if (!m_impl) return ErrorCode::InvalidArgument;
     // noexcept-метод: mutex::lock() мог бы бросить std::system_error и завершить процесс.
     // Берём мьютекс через try_lock; если он занят потоком, который в этот момент пишет новую
     // ошибку, читаем значение напрямую — гонка даёт лишь устаревший код диагностического геттера
@@ -1781,24 +1962,29 @@ ErrorCode Document::last_error_code() const noexcept {
 }
 
 ErrorInfo Document::last_error_info() const {
+    if (!m_impl) {
+        return ErrorInfo{.code = ErrorCode::InvalidArgument, .message = "Документ перемещён (moved-from)"};
+    }
     std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info;
 }
 
 void Document::set_update_fields_on_open(bool enable) noexcept {
+    if (!m_impl) return;
     m_impl->m_update_fields_on_open = enable;
 }
 
 bool Document::update_fields_on_open() const noexcept {
-    return m_impl->m_update_fields_on_open;
+    return m_impl && m_impl->m_update_fields_on_open;
 }
 
 int Document::ensure_list_definition(ListType type) {
+    if (!m_impl) return 0;
     return m_impl->ensure_builtin_list_numid(type == ListType::Numbered);
 }
 
 bool Document::list_numid_is_numbered(int num_id) const {
-    if (num_id <= 0) return false;
+    if (!m_impl || num_id <= 0) return false;
     if (m_impl->m_has_numbering_doc) {
         if (pugi::xml_node numbering_root = find_child_by_local_name(m_impl->m_numbering_doc, "numbering")) {
             for (pugi::xml_node num : numbering_root.children("w:num")) {
@@ -1821,11 +2007,38 @@ bool Document::list_numid_is_numbered(int num_id) const {
 }
 
 void Document::set_properties(const DocProperties& props) {
+    if (!m_impl) return;
+    auto clean_xml_field = [](std::string& field) {
+        bool has_c0 = false;
+        for (char c : field) {
+            if (is_invalid_xml_char(c)) {
+                has_c0 = true;
+                break;
+            }
+        }
+        if (has_c0 || !is_valid_utf8_xml(field)) {
+            field = sanitize_xml_utf8(field);
+        }
+    };
     m_impl->m_properties = props;
+    auto& p = m_impl->m_properties;
+    clean_xml_field(p.title);
+    clean_xml_field(p.subject);
+    clean_xml_field(p.author);
+    clean_xml_field(p.keywords);
+    clean_xml_field(p.description);
+    clean_xml_field(p.last_modified_by);
+    clean_xml_field(p.category);
+    clean_xml_field(p.company);
+    clean_xml_field(p.application);
+    clean_xml_field(p.app_version);
+    clean_xml_field(p.created_iso8601);
+    clean_xml_field(p.modified_iso8601);
 }
 
 const DocProperties& Document::properties() const noexcept {
-    return m_impl->m_properties;
+    static const DocProperties kEmptyProperties{};
+    return m_impl ? m_impl->m_properties : kEmptyProperties;
 }
 
 void Document::Impl::ensure_namespaces() {
@@ -1857,7 +2070,7 @@ void Document::Impl::reset_state() {
     set_error(ErrorCode::Success, "");
     m_doc.reset();
     m_body = pugi::xml_node{};
-    invalidate_sect_pr_cache();
+    invalidate_dom_caches();
     m_header_footers.clear();
     m_footnotes_rels.clear();
     m_endnotes_rels.clear();
@@ -1897,6 +2110,11 @@ void Document::Impl::reset_state() {
     m_next_footnote_id = 1;
     m_next_endnote_id = 1;
     m_next_comment_id = 1;
+    m_sat_docpr_hint = 100;
+    m_sat_bookmark_hint = 1;
+    m_sat_footnote_hint = 1;
+    m_sat_endnote_hint = 1;
+    m_sat_comment_hint = 1;
     m_different_odd_even = false;
 }
 
@@ -1942,7 +2160,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
 
     pugi::xml_node doc_root = find_child_by_local_name(m_doc, "document");
     m_body = doc_root ? find_child_by_local_name(doc_root, "body") : pugi::xml_node{};
-    invalidate_sect_pr_cache();
+    invalidate_dom_caches();
     if (!m_body) {
         set_error(ErrorCode::InvalidDocumentStructure, "Тег w:document/w:body отсутствует", source_label);
         return false;
@@ -1997,7 +2215,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 }
             }
             const std::size_t rid_num = extract_max_numeric_id(rid);
-            if (rid_num >= m_next_docpr_id) m_next_docpr_id = next_id_saturating(rid_num);
+            advance_docpr_id_counter(m_next_docpr_id, rid_num);
 
             m_known_rels[make_scoped_rel_key(owner_part, rid)] = rtarget;
             if (!m_known_rels.contains(rid)) {
@@ -2078,58 +2296,64 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     StringMap<HeaderFooterType> hf_type_by_rid;
     StringMap<std::pair<double, double>> chart_size_by_rid;
 
-    for_each_descendant(m_body, [&](pugi::xml_node cur) {
-        std::string_view name = cur.name();
-        if (name == "w:bookmarkStart") {
-            const int bm_id = cur.attribute("w:id").as_int(0);
-            if (bm_id >= m_next_bookmark_id) m_next_bookmark_id = next_id_saturating(bm_id);
-        } else if (name == "wp:docPr") {
-            const std::size_t did = cur.attribute("id").as_ullong(0);
-            if (did >= m_next_docpr_id) m_next_docpr_id = next_id_saturating(did);
-        } else if (name == "w:headerReference" || name == "w:footerReference") {
-            std::string_view rid = cur.attribute("r:id").as_string();
-            if (!rid.empty()) {
-                std::string_view t = cur.attribute("w:type").as_string();
-                HeaderFooterType hft = HeaderFooterType::Default;
-                if (t == "first") hft = HeaderFooterType::FirstPage;
-                else if (t == "even") hft = HeaderFooterType::EvenPages;
-                hf_type_by_rid[std::string(rid)] = hft;
-            }
-        } else if (name == "c:chart") {
-            std::string_view rid = cur.attribute("r:id").as_string();
-            if (!rid.empty() && !chart_size_by_rid.contains(rid)) {
-                pugi::xml_node parent_run = cur.parent();
-                while (parent_run && std::strcmp(parent_run.name(), "w:r") != 0) {
-                    parent_run = parent_run.parent();
+    auto scan_ids_in_subtree = [&](pugi::xml_node root) {
+        for_each_descendant(root, [&](pugi::xml_node cur) {
+            std::string_view name = cur.name();
+            if (name == "w:bookmarkStart") {
+                const int bm_id = cur.attribute("w:id").as_int(0);
+                advance_int_id_counter(m_next_bookmark_id, bm_id);
+            } else if (name == "wp:docPr" || name == "pic:cNvPr") {
+                const std::size_t did = cur.attribute("id").as_ullong(0);
+                advance_docpr_id_counter(m_next_docpr_id, did);
+            } else if (name == "w:headerReference" || name == "w:footerReference") {
+                std::string_view rid = cur.attribute("r:id").as_string();
+                if (!rid.empty()) {
+                    std::string_view t = cur.attribute("w:type").as_string();
+                    HeaderFooterType hft = HeaderFooterType::Default;
+                    if (t == "first") hft = HeaderFooterType::FirstPage;
+                    else if (t == "even") hft = HeaderFooterType::EvenPages;
+                    hf_type_by_rid[std::string(rid)] = hft;
                 }
-                if (parent_run) {
-                    TextRun tr(to_handle(parent_run), m_self->self_anchor());
-                    ChartInfo ci = tr.chart_info();
-                    if (ci.width_px > 0.0 && ci.height_px > 0.0) {
-                        chart_size_by_rid[std::string(rid)] = {ci.width_px, ci.height_px};
+            } else if (name == "c:chart") {
+                std::string_view rid = cur.attribute("r:id").as_string();
+                if (!rid.empty() && !chart_size_by_rid.contains(rid)) {
+                    pugi::xml_node parent_run = cur.parent();
+                    while (parent_run && std::strcmp(parent_run.name(), "w:r") != 0) {
+                        parent_run = parent_run.parent();
+                    }
+                    if (parent_run) {
+                        TextRun tr(to_handle(parent_run), m_self->self_anchor());
+                        ChartInfo ci = tr.chart_info();
+                        if (ci.width_px > 0.0 && ci.height_px > 0.0) {
+                            chart_size_by_rid[std::string(rid)] = {ci.width_px, ci.height_px};
+                        }
                     }
                 }
             }
-        }
-    });
+        });
+    };
+    scan_ids_in_subtree(m_body);
 
     if (m_has_footnotes_doc) {
         for (pugi::xml_node fn : m_footnotes_doc.child("w:footnotes").children("w:footnote")) {
             const int id = fn.attribute("w:id").as_int(0);
-            if (id >= m_next_footnote_id) m_next_footnote_id = next_id_saturating(id);
+            advance_int_id_counter(m_next_footnote_id, id);
         }
+        scan_ids_in_subtree(m_footnotes_doc);
     }
     if (m_has_endnotes_doc) {
         for (pugi::xml_node en : m_endnotes_doc.child("w:endnotes").children("w:endnote")) {
             const int id = en.attribute("w:id").as_int(0);
-            if (id >= m_next_endnote_id) m_next_endnote_id = next_id_saturating(id);
+            advance_int_id_counter(m_next_endnote_id, id);
         }
+        scan_ids_in_subtree(m_endnotes_doc);
     }
     if (m_has_comments_doc) {
         for (pugi::xml_node cm : m_comments_doc.child("w:comments").children("w:comment")) {
             const int id = cm.attribute("w:id").as_int(0);
-            if (id >= m_next_comment_id) m_next_comment_id = next_id_saturating(id);
+            advance_int_id_counter(m_next_comment_id, id);
         }
+        scan_ids_in_subtree(m_comments_doc);
     }
 
     if (!try_load_optional_xml("word/_rels/document.xml.rels", m_rels_doc, m_has_rels_doc)) return false;
@@ -2155,9 +2379,9 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             m_known_rels[make_scoped_rel_key(kMainDocPart, id)] = target;
             m_known_rels[id] = target;
             const std::size_t id_num = extract_max_numeric_id(id);
-            if (id_num >= m_next_docpr_id) m_next_docpr_id = next_id_saturating(id_num);
+            advance_docpr_id_counter(m_next_docpr_id, id_num);
             const std::size_t tgt_num = extract_max_numeric_id(target);
-            if (tgt_num >= m_next_docpr_id) m_next_docpr_id = next_id_saturating(tgt_num);
+            advance_docpr_id_counter(m_next_docpr_id, tgt_num);
 
             if (mode == "External" && type.ends_with("/hyperlink")) {
                 m_hyperlinks.push_back({std::string(kMainDocPart), id, target, false});
@@ -2212,6 +2436,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                         if (!try_load_secondary_rels(hf_rels_path.c_str(), hf.archive_path, hf.rels_doc)) {
                             return false;
                         }
+                        scan_ids_in_subtree(*hf.xml_doc);
                         m_header_footers.push_back(std::move(hf));
                     }
                 }
@@ -2231,7 +2456,12 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                         set_error(err, err_msg, source_label);
                         return false;
                     }
-                    ch.xml_content.assign(static_cast<const char*>(ch_buf.get()), ch_sz);
+                    std::string_view raw_chart_xml(static_cast<const char*>(ch_buf.get()), ch_sz);
+                    if (is_valid_utf8_xml(raw_chart_xml)) {
+                        ch.xml_content.assign(raw_chart_xml);
+                    } else {
+                        ch.xml_content = sanitize_utf8_xml(raw_chart_xml);
+                    }
                     if (auto it = chart_size_by_rid.find(id); it != chart_size_by_rid.end()) {
                         ch.width_px = it->second.first;
                         ch.height_px = it->second.second;
@@ -2253,6 +2483,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
 }
 
 bool Document::open(const std::filesystem::path& file_path) {
+    if (!m_impl) return false;
     m_impl->reset_state();
     m_impl->m_source_path = file_path;
     m_impl->m_source_memory_archive.clear();
@@ -2297,6 +2528,7 @@ bool Document::open(const std::filesystem::path& file_path) {
 }
 
 bool Document::open_from_memory(std::span<const std::byte> buffer) {
+    if (!m_impl) return false;
     m_impl->reset_state();
     m_impl->m_source_path.clear();
     m_impl->m_source_memory_archive.assign(buffer.begin(), buffer.end());
@@ -2321,6 +2553,7 @@ bool Document::open_from_memory(std::span<const std::uint8_t> buffer) {
 }
 
 bool Document::open_from_memory(std::vector<std::byte>&& buffer) {
+    if (!m_impl) return false;
     m_impl->reset_state();
     m_impl->m_source_path.clear();
     m_impl->m_source_memory_archive = std::move(buffer);
@@ -2341,6 +2574,7 @@ bool Document::open_from_memory(std::vector<std::byte>&& buffer) {
 }
 
 void Document::create_empty() {
+    if (!m_impl) return;
     m_impl->reset_state();
     m_impl->m_source_path.clear();
     m_impl->m_source_memory_archive.clear();
@@ -2373,7 +2607,7 @@ void Document::create_empty() {
 
 std::vector<Section> Document::sections() {
     std::vector<Section> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
         if (pugi::xml_node sect = p.child("w:pPr").child("w:sectPr")) {
             res.emplace_back(to_handle(sect), self_anchor());
@@ -2387,7 +2621,7 @@ std::vector<Section> Document::sections() {
 
 std::vector<Section> Document::sections() const {
     std::vector<Section> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
         if (pugi::xml_node sect = p.child("w:pPr").child("w:sectPr")) {
             res.emplace_back(to_handle(sect), self_anchor());
@@ -2419,6 +2653,7 @@ Section Document::section(std::size_t index) {
 }
 
 Section Document::last_section() {
+    if (!m_impl) return Section{};
     m_impl->ensure_body_initialized();
     return Section(to_handle(m_impl->ensure_sect_pr()), self_anchor());
 }
@@ -2429,13 +2664,15 @@ Section Document::last_section() const {
 }
 
 void Document::clear() {
-    if (!m_impl->m_body) return;
+    if (!m_impl || !m_impl->m_body) return;
     pugi::xml_node sect = m_impl->sect_pr();
     for (pugi::xml_node c = m_impl->m_body.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
         if (c != sect) m_impl->m_body.remove_child(c);
         c = next;
     }
+    // Удалены все таблицы тела документа (sectPr сохранён — кэш sectPr не трогаем)
+    m_impl->m_table_cache.clear();
 }
 
 void Document::add_page_break() {
@@ -2454,6 +2691,7 @@ void Document::add_empty_page() {
 }
 
 void Document::add_section_break(SectionBreakType type) {
+    if (!m_impl) return;
     m_impl->ensure_body_initialized();
     pugi::xml_node body_sect = m_impl->ensure_sect_pr();
 
@@ -2480,11 +2718,13 @@ void Document::add_section_break(SectionBreakType type) {
 }
 
 void Document::add_section_break(PageOrientation new_orientation, SectionBreakType type) {
+    if (!m_impl) return;
     add_section_break(type);
     set_page_orientation(new_orientation);
 }
 
 void Document::add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type) {
+    if (!m_impl) return;
     add_section_break(type);
     set_page_size(new_preset, new_orientation);
 }
@@ -2582,18 +2822,19 @@ bool Document::different_first_page() const noexcept {
 }
 
 void Document::set_different_odd_even_pages(bool different) {
+    if (!m_impl) return;
     // evenAndOddHeaders живёт в word/settings.xml (см. write_to_zip_writer) — в w:sectPr ему нечего
     // делать, поэтому правка секций здесь не требуется: флаг применяется при сохранении
     m_impl->m_different_odd_even = different;
 }
 
 bool Document::different_odd_even_pages() const noexcept {
-    return m_impl->m_different_odd_even;
+    return m_impl && m_impl->m_different_odd_even;
 }
 
 std::vector<Paragraph> Document::paragraphs() {
     std::vector<Paragraph> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
         res.emplace_back(to_handle(p), self_anchor());
     }
@@ -2602,7 +2843,7 @@ std::vector<Paragraph> Document::paragraphs() {
 
 std::vector<Paragraph> Document::paragraphs() const {
     std::vector<Paragraph> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node p : m_impl->m_body.children("w:p")) {
         res.emplace_back(to_handle(p), self_anchor());
     }
@@ -2610,6 +2851,7 @@ std::vector<Paragraph> Document::paragraphs() const {
 }
 
 Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style) {
+    if (!m_impl) return Paragraph{};
     // Текст со встроенным NUL — некорректный аргумент: вызов отклоняется целиком (невалидный
     // Paragraph + ErrorCode::InvalidArgument), абзац не создаётся — как и add_table(0, 0)
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return Paragraph{};
@@ -2624,6 +2866,7 @@ Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style)
 }
 
 Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string_view text, const TextStyle& style) {
+    if (!m_impl) return Paragraph{};
     if (!m_impl->m_body || !target) return add_paragraph(text, style);
     // target обязан быть прямым потомком body текущего документа: для абзаца из таблицы,
     // колонтитула или TextBox вставка невозможна (pugixml молча вернул бы пустой узел).
@@ -2639,6 +2882,7 @@ Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string
 }
 
 Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_view text, const TextStyle& style) {
+    if (!m_impl) return Paragraph{};
     if (!m_impl->m_body || !target) return add_paragraph(text, style);
     // См. insert_paragraph_before: target обязан быть прямым потомком body.
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
@@ -2653,16 +2897,16 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 }
 
 bool Document::remove_paragraph(const Paragraph& target) {
-    if (!m_impl->m_body || !target) return false;
+    if (!m_impl || !m_impl->m_body || !target) return false;
     const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
-    // Дескриптор мог указывать на любой прямой потомок body (в т.ч. sectPr) — сбрасываем кэш
-    m_impl->invalidate_sect_pr_cache();
+    // Дескриптор мог указывать на любой прямой потомок body (в т.ч. sectPr или таблицу) — сбрасываем кэши
+    m_impl->invalidate_dom_caches();
     return ok;
 }
 
 std::vector<Table> Document::tables() {
     std::vector<Table> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node tbl : m_impl->m_body.children("w:tbl")) {
         res.emplace_back(to_handle(tbl), self_anchor());
     }
@@ -2671,7 +2915,7 @@ std::vector<Table> Document::tables() {
 
 std::vector<Table> Document::tables() const {
     std::vector<Table> res;
-    if (!m_impl->m_body) return res;
+    if (!m_impl || !m_impl->m_body) return res;
     for (pugi::xml_node tbl : m_impl->m_body.children("w:tbl")) {
         res.emplace_back(to_handle(tbl), self_anchor());
     }
@@ -2679,8 +2923,8 @@ std::vector<Table> Document::tables() const {
 }
 
 Table Document::add_table(size_t rows, size_t cols) {
-    if (rows == 0 || cols == 0) {
-        report_error(ErrorCode::InvalidArgument, "Таблица должна иметь минимум 1 строку и 1 колонку");
+    if (!m_impl) return Table{};
+    if (!validate_table_dimensions(rows, cols, self_anchor(), &m_impl->m_security_limits)) {
         return Table{};
     }
     m_impl->ensure_body_initialized();
@@ -2693,14 +2937,15 @@ Table Document::add_table(size_t rows, size_t cols) {
 }
 
 bool Document::remove_table(const Table& target) {
-    if (!m_impl->m_body || !target) return false;
+    if (!m_impl || !m_impl->m_body || !target) return false;
     const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
     // См. remove_paragraph: дескриптор мог указывать на любой прямой потомок body
-    m_impl->invalidate_sect_pr_cache();
+    m_impl->invalidate_dom_caches();
     return ok;
 }
 
 void Document::add_cover_page(const CoverPageData& data) {
+    if (!m_impl) return;
     set_different_first_page(true);
     Header h = header(HeaderFooterType::FirstPage);
     h.clear();
@@ -2843,6 +3088,7 @@ void Document::add_cover_page(const CoverPageData& data) {
 }
 
 void Document::add_table_of_contents(std::string_view title, int max_level, const TextStyle& title_style) {
+    if (!m_impl) return;
     m_impl->ensure_body_initialized();
     const int clamped_level = std::clamp(max_level, 1, 9);
 
@@ -2895,6 +3141,7 @@ void Document::add_table_of_contents(std::string_view title, int max_level, cons
 }
 
 void Document::refresh_table_of_contents() {
+    if (!m_impl) return;
     m_impl->refresh_tables_of_contents();
 }
 
@@ -3270,6 +3517,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
 }
 
 void Document::set_default_font(std::string_view font_family, double font_size_pt, std::string_view color_hex) {
+    if (!m_impl) return;
     m_impl->ensure_styles_initialized();
     pugi::xml_node styles = ensure_root_element(m_impl->m_styles_doc, "w:styles", "styles");
     pugi::xml_node docDefaults = styles.child("w:docDefaults");
@@ -3279,10 +3527,10 @@ void Document::set_default_font(std::string_view font_family, double font_size_p
 
     if (!font_family.empty()) {
         pugi::xml_node rFonts = ensure_child(rPr, "w:rFonts");
-        ensure_attr(rFonts, "w:ascii").set_value(font_family.data(), font_family.size());
-        ensure_attr(rFonts, "w:hAnsi").set_value(font_family.data(), font_family.size());
-        ensure_attr(rFonts, "w:eastAsia").set_value(font_family.data(), font_family.size());
-        ensure_attr(rFonts, "w:cs").set_value(font_family.data(), font_family.size());
+        set_attr_utf8(rFonts, "w:ascii", font_family);
+        set_attr_utf8(rFonts, "w:hAnsi", font_family);
+        set_attr_utf8(rFonts, "w:eastAsia", font_family);
+        set_attr_utf8(rFonts, "w:cs", font_family);
     }
     if (font_size_pt > 0.0) {
         const long long half_pts = safe_scale_round(font_size_pt, 2.0, 1LL, 3276LL);
@@ -3298,6 +3546,7 @@ void Document::set_default_font(std::string_view font_family, double font_size_p
 
 TextStyle Document::default_font() const {
     TextStyle ts;
+    if (!m_impl) return ts;
     if (!m_impl->m_has_styles_doc) {
         ts.font_family = "Calibri";
         ts.font_size_pt = 11.0;
@@ -3322,7 +3571,7 @@ TextStyle Document::default_font() const {
 }
 
 void Document::add_style(const StyleDefinition& style_def) {
-    if (style_def.style_id.empty()) return;
+    if (!m_impl || style_def.style_id.empty()) return;
     m_impl->ensure_styles_initialized();
     pugi::xml_node styles = ensure_root_element(m_impl->m_styles_doc, "w:styles", "styles");
 
@@ -3338,7 +3587,7 @@ void Document::add_style(const StyleDefinition& style_def) {
     }
 
     ensure_attr(st_node, "w:type") = style_def.is_character_style ? "character" : "paragraph";
-    ensure_attr(st_node, "w:styleId") = style_def.style_id.c_str();
+    set_attr_utf8(st_node, "w:styleId", style_def.style_id);
     ensure_attr(st_node, "w:customStyle") = "1";
 
     // Полная пересборка содержимого: при обновлении существующего стиля старые дети
@@ -3347,14 +3596,14 @@ void Document::add_style(const StyleDefinition& style_def) {
     st_node.remove_children();
 
     const std::string display_name = style_def.name.empty() ? style_def.style_id : style_def.name;
-    ensure_attr(st_node.append_child("w:name"), "w:val") = display_name.c_str();
+    set_attr_utf8(st_node.append_child("w:name"), "w:val", display_name);
 
     // ECMA-376 §17.7.4.3: символьный стиль может основываться только на другом символьном
     // стиле, поэтому basedOn="Normal" (абзацевый стиль) для него не записывается.
     const bool based_on_valid = !style_def.based_on.empty() &&
                                 !(style_def.is_character_style && ascii_iequals(style_def.based_on, "Normal"));
     if (based_on_valid) {
-        ensure_attr(st_node.append_child("w:basedOn"), "w:val") = style_def.based_on.c_str();
+        set_attr_utf8(st_node.append_child("w:basedOn"), "w:val", style_def.based_on);
     }
     st_node.append_child("w:qFormat");
 
@@ -3379,6 +3628,7 @@ void Document::add_style(const StyleDefinition& style_def) {
 }
 
 bool Document::has_style(std::string_view style_id) const {
+    if (!m_impl) return false;
     if (!m_impl->m_has_styles_doc) {
         return style_id == "Normal" ||
                (style_id.starts_with("Heading") && style_id.size() == 8 && style_id[7] >= '1' && style_id[7] <= '6');
@@ -3453,7 +3703,7 @@ void Document::Impl::ensure_comments_initialized() {
 }
 
 int Document::add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
-    if (!target_paragraph) return -1;
+    if (!m_impl || !target_paragraph) return -1;
     m_impl->ensure_footnotes_initialized();
     const int id = next_footnote_id();
 
@@ -3478,7 +3728,7 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
 }
 
 int Document::add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
-    if (!target_paragraph) return -1;
+    if (!m_impl || !target_paragraph) return -1;
     m_impl->ensure_endnotes_initialized();
     const int id = next_endnote_id();
 
@@ -3504,7 +3754,7 @@ int Document::add_endnote(Paragraph target_paragraph, std::string_view text, con
 
 std::vector<NoteInfo> Document::footnotes() const {
     std::vector<NoteInfo> res;
-    if (!m_impl->m_has_footnotes_doc) return res;
+    if (!m_impl || !m_impl->m_has_footnotes_doc) return res;
     for (pugi::xml_node fn : m_impl->m_footnotes_doc.child("w:footnotes").children("w:footnote")) {
         const int id = fn.attribute("w:id").as_int(-1);
         if (id <= 0) continue;
@@ -3520,7 +3770,7 @@ std::vector<NoteInfo> Document::footnotes() const {
 
 std::vector<NoteInfo> Document::endnotes() const {
     std::vector<NoteInfo> res;
-    if (!m_impl->m_has_endnotes_doc) return res;
+    if (!m_impl || !m_impl->m_has_endnotes_doc) return res;
     for (pugi::xml_node en : m_impl->m_endnotes_doc.child("w:endnotes").children("w:endnote")) {
         const int id = en.attribute("w:id").as_int(-1);
         if (id <= 0) continue;
@@ -3539,7 +3789,7 @@ int Document::add_comment(Paragraph target_paragraph,
                           std::string_view author,
                           std::string_view initials,
                           std::string_view date_iso8601) {
-    if (!target_paragraph) return -1;
+    if (!m_impl || !target_paragraph) return -1;
     m_impl->ensure_comments_initialized();
     const int id = next_comment_id();
 
@@ -3558,10 +3808,10 @@ int Document::add_comment(Paragraph target_paragraph,
 
     pugi::xml_node cm = m_impl->m_comments_doc.child("w:comments").append_child("w:comment");
     ensure_attr(cm, "w:id").set_value(id);
-    ensure_attr(cm, "w:author").set_value(author.data(), author.size());
-    ensure_attr(cm, "w:initials").set_value(initials.data(), initials.size());
+    set_attr_utf8(cm, "w:author", author);
+    set_attr_utf8(cm, "w:initials", initials);
     const std::string iso_date = date_iso8601.empty() ? current_iso8601_utc() : std::string(date_iso8601);
-    ensure_attr(cm, "w:date").set_value(iso_date.c_str());
+    set_attr_utf8(cm, "w:date", iso_date);
 
     Paragraph cm_para(to_handle(cm.append_child("w:p")), self_anchor());
     cm_para.add_run(text);
@@ -3570,7 +3820,7 @@ int Document::add_comment(Paragraph target_paragraph,
 
 std::vector<CommentInfo> Document::comments() const {
     std::vector<CommentInfo> res;
-    if (!m_impl->m_has_comments_doc) return res;
+    if (!m_impl || !m_impl->m_has_comments_doc) return res;
     for (pugi::xml_node cm : m_impl->m_comments_doc.child("w:comments").children("w:comment")) {
         CommentInfo info;
         info.id = cm.attribute("w:id").as_int(0);
@@ -3587,6 +3837,10 @@ std::vector<CommentInfo> Document::comments() const {
 }
 
 void Document::accept_all_revisions_and_strip_comments() {
+    if (!m_impl) return;
+    // sanitize удаляет и перемещает узлы во всех частях (тело, колонтитулы, сноски) — в том числе
+    // строки и сами таблицы, на которые мог ссылаться кэш структуры таблиц
+    m_impl->invalidate_dom_caches();
     if (m_impl->m_body) {
         sanitize_revisions_and_comments_in_node(m_impl->m_body);
         // Принятие правок меняет список прямых детей body (распаковка w:ins/w:moveTo)
@@ -3636,6 +3890,7 @@ void Document::accept_all_revisions_and_strip_comments() {
 }
 
 void Document::set_page_color(std::string_view hex_color) {
+    if (!m_impl) return;
     m_impl->ensure_body_initialized();
     pugi::xml_node root = find_child_by_local_name(m_impl->m_doc, "document");
     if (!root) return;
@@ -3653,12 +3908,14 @@ std::string Document::page_color() const {
 }
 
 void Document::clear_page_color() {
+    if (!m_impl) return;
     if (pugi::xml_node root = find_child_by_local_name(m_impl->m_doc, "document")) {
         root.remove_child("w:background");
     }
 }
 
 void Document::clear_watermark() {
+    if (!m_impl) return;
     for (auto& entry : m_impl->m_header_footers) {
         if (entry.is_header && entry.xml_doc) {
             pugi::xml_node hdr_root = find_child_by_local_name(*entry.xml_doc, "hdr");
@@ -3697,6 +3954,7 @@ void Document::clear_watermark() {
 }
 
 bool Document::has_watermark() const {
+    if (!m_impl) return false;
     for (const auto& entry : m_impl->m_header_footers) {
         if (entry.is_header && entry.xml_doc) {
             bool found = false;
@@ -3717,6 +3975,7 @@ bool Document::has_watermark() const {
 }
 
 void Document::set_watermark(std::string_view text, std::string_view color_hex, WatermarkLayout layout) {
+    if (!m_impl) return;
     WatermarkOptions opt;
     opt.text = text;
     opt.color_hex = color_hex;
@@ -3725,6 +3984,7 @@ void Document::set_watermark(std::string_view text, std::string_view color_hex, 
 }
 
 void Document::set_watermark(const WatermarkOptions& opt) {
+    if (!m_impl) return;
     clear_watermark();
 
     const std::string safe_font = sanitize_css_font_family(opt.font_family);
@@ -3846,13 +4106,13 @@ void Document::set_watermark(const WatermarkOptions& opt) {
 
 std::string Document::get_text() const {
     std::string text;
-    if (!m_impl->m_body) return text;
+    if (!m_impl || !m_impl->m_body) return text;
     collect_block_container_text(m_impl->m_body, self_anchor(), text);
     return text;
 }
 
 std::size_t Document::replace_text(std::string_view placeholder, std::string_view replacement) {
-    if (placeholder.empty()) return 0;
+    if (!m_impl || placeholder.empty()) return 0;
     std::unordered_map<std::string, std::string> single_map{
         {std::string(placeholder), std::string(replacement)}
     };
@@ -3860,7 +4120,7 @@ std::size_t Document::replace_text(std::string_view placeholder, std::string_vie
 }
 
 std::size_t Document::replace_all(const std::unordered_map<std::string, std::string>& replacements) {
-    if (replacements.empty()) return 0;
+    if (!m_impl || replacements.empty()) return 0;
 
     std::size_t total_replaced = 0;
     std::vector<std::pair<std::string_view, std::string_view>> pairs;
@@ -3901,7 +4161,9 @@ std::size_t Document::replace_all(const std::unordered_map<std::string, std::str
 
 std::size_t Document::merge_table_rows(std::string_view block_name,
                                        std::span<const TemplateRowData> rows_data) {
-    if (block_name.empty()) return 0;
+    if (!m_impl || block_name.empty()) return 0;
+    // Табличный Merge клонирует и удаляет <w:tr> напрямую в DOM — кэш структуры таблиц устаревает
+    m_impl->m_table_cache.clear();
 
     std::string clean_name(block_name);
     if (clean_name.starts_with("{{#") && clean_name.ends_with("}}")) {
@@ -3932,6 +4194,9 @@ std::size_t Document::merge_table_rows(std::string_view block_name,
 std::size_t Document::render_template(
     const std::unordered_map<std::string, std::string>& global_replacements,
     const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks) {
+    if (!m_impl) return 0;
+    // Табличные блоки клонируют и удаляют <w:tr> напрямую в DOM — кэш структуры таблиц устаревает
+    m_impl->m_table_cache.clear();
     std::size_t total_ops = 0;
     std::unordered_set<const void*> cloned_rows;
 
@@ -4000,7 +4265,7 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
                                 std::string_view url,
                                 const TextStyle& style,
                                 std::string_view tooltip) {
-    if (!target_paragraph) return TextRun{};
+    if (!m_impl || !target_paragraph) return TextRun{};
     if (!url.empty() && url.front() == '#') {
         return add_internal_hyperlink(target_paragraph, text, url.substr(1), style, tooltip);
     }
@@ -4008,7 +4273,7 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedHyperlink hl;
     hl.rel_id = std::format("rIdHl{}", uid);
-    hl.url = std::string(url);
+    hl.url = sanitize_xml_utf8(url);
 
     pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
     hl.in_secondary_part = m_impl->register_relationship_for_node(
@@ -4030,6 +4295,7 @@ Paragraph Document::add_hyperlink(std::string_view text,
                                   const TextStyle& style,
                                   Alignment align,
                                   std::string_view tooltip) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     add_hyperlink(p, text, url, style, tooltip);
@@ -4041,6 +4307,7 @@ TextRun Document::add_internal_hyperlink(Paragraph target_paragraph,
                                          std::string_view anchor,
                                          const TextStyle& style,
                                          std::string_view tooltip) {
+    if (!m_impl || !target_paragraph) return TextRun{};
     return target_paragraph.add_internal_hyperlink(anchor, text, style, tooltip);
 }
 
@@ -4049,6 +4316,7 @@ Paragraph Document::add_internal_hyperlink(std::string_view text,
                                            const TextStyle& style,
                                            Alignment align,
                                            std::string_view tooltip) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     p.add_internal_hyperlink(anchor, text, style, tooltip);
@@ -4056,13 +4324,14 @@ Paragraph Document::add_internal_hyperlink(std::string_view text,
 }
 
 int Document::add_bookmark(Paragraph target_paragraph, std::string_view bookmark_name) {
+    if (!m_impl || !target_paragraph) return -1;
     const int id = next_bookmark_id();
     return target_paragraph.add_bookmark(bookmark_name, id);
 }
 
 std::vector<BookmarkInfo> Document::bookmarks() const {
     std::vector<BookmarkInfo> all;
-    if (!m_impl->m_body) return all;
+    if (!m_impl || !m_impl->m_body) return all;
     for_each_descendant(m_impl->m_body, [&](pugi::xml_node bm) {
         if (std::strcmp(bm.name(), "w:bookmarkStart") == 0) {
             BookmarkInfo info;
@@ -4078,7 +4347,7 @@ std::vector<BookmarkInfo> Document::bookmarks() const {
 
 std::vector<HyperlinkInfo> Document::hyperlinks() const {
     std::vector<HyperlinkInfo> all;
-    if (!m_impl->m_body) return all;
+    if (!m_impl || !m_impl->m_body) return all;
     for (pugi::xml_node p_node : collect_descendant_paragraphs(m_impl->m_body)) {
         bool in_toc_sdt = false;
         for (pugi::xml_node anc = p_node.parent(); anc && anc != m_impl->m_body; anc = anc.parent()) {
@@ -4116,6 +4385,7 @@ std::vector<HyperlinkInfo> Document::hyperlinks() const {
 }
 
 bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px) {
+    if (!m_impl) return false;
     const std::string path_u8 = path_to_utf8(image_path);
     std::ifstream f(image_path, std::ios::binary | std::ios::ate);
     if (!f) {
@@ -4138,9 +4408,14 @@ bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path
 }
 
 Paragraph Document::add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
+    if (!p) return Paragraph{};
     p.set_alignment(align);
-    add_image(p, image_path, width_px, height_px);
+    if (!add_image(p, image_path, width_px, height_px)) {
+        remove_paragraph(p);
+        return Paragraph{};
+    }
     return p;
 }
 
@@ -4150,7 +4425,11 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
                                      std::string_view extension,
                                      double width_px,
                                      double height_px) {
-    if (!data || size_bytes == 0 || !target_paragraph) return false;
+    if (!m_impl) return false;
+    if (!data || size_bytes == 0 || !target_paragraph) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "Некорректные данные или целевой абзац для вставки изображения");
+        return false;
+    }
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedMedia m;
     m.rel_id = std::format("rIdImg{}", uid);
@@ -4195,7 +4474,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     ensure_attr(eff_ext, "b") = "0";
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(uid));
+    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(docPr, "name") = m.filename.c_str();
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -4213,7 +4492,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
 
     pugi::xml_node nvPicPr = pic.append_child("pic:nvPicPr");
     pugi::xml_node cNvPr = nvPicPr.append_child("pic:cNvPr");
-    ensure_attr(cNvPr, "id").set_value(static_cast<long long>(uid));
+    ensure_attr(cNvPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(cNvPr, "name") = m.filename.c_str();
     nvPicPr.append_child("pic:cNvPicPr");
 
@@ -4236,10 +4515,12 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     prstGeom.append_child("a:avLst");
 
     m_impl->m_media.push_back(std::move(m));
+    m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
 
 std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_or_archive_path) const {
+    if (!m_impl) return {};
     std::string resolved_archive_path;
 
     // rel_id уникален только внутри своей части OPC (document.xml, footnotes.xml, ...):
@@ -4310,7 +4591,7 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
 }
 
 bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
-    if (!target_paragraph) return false;
+    if (!m_impl || !target_paragraph) return false;
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedChart c;
     c.rel_id = std::format("rIdChart{}", uid);
@@ -4399,7 +4680,11 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
         "  </c:chart>\n"
         "</c:chartSpace>\n";
 
-    c.xml_content = std::move(xml);
+    if (is_valid_utf8_xml(xml)) {
+        c.xml_content = std::move(xml);
+    } else {
+        c.xml_content = sanitize_utf8_xml(xml);
+    }
     c.parsed = parse_chart_xml(c.xml_content);
     c.parsed.width_px = c.width_px;
     c.parsed.height_px = c.height_px;
@@ -4435,7 +4720,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     ensure_attr(eff_ext, "b") = "0";
 
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<long long>(uid));
+    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(docPr, "name") = "Chart";
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
@@ -4454,10 +4739,12 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     ensure_attr(chartNode, "r:id") = c.rel_id.c_str();
 
     m_impl->m_charts.push_back(std::move(c));
+    m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
 
 Paragraph Document::add_chart(const ChartData& chart, Alignment align) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     add_chart(p, chart);
@@ -4466,7 +4753,7 @@ Paragraph Document::add_chart(const ChartData& chart, Alignment align) {
 
 std::vector<ChartInfo> Document::charts() const {
     std::vector<ChartInfo> all;
-    if (!m_impl->m_body) return all;
+    if (!m_impl || !m_impl->m_body) return all;
 
     for (pugi::xml_node p_node : collect_descendant_paragraphs(m_impl->m_body)) {
         auto cs = Paragraph(to_handle(p_node), self_anchor()).charts();
@@ -4488,6 +4775,7 @@ std::vector<ChartInfo> Document::charts() const {
 }
 
 ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) const {
+    if (!m_impl) return ChartData{};
     // Данные парсились один раз при создании записи (load_from_zip_reader / add_chart) —
     // здесь только поиск записи и копирование готового результата
     if (const Impl::EmbeddedChart* c = m_impl->find_chart(rel_id_or_archive_path)) {
@@ -4500,18 +4788,21 @@ ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) 
 }
 
 TextBox Document::add_text_box(const TextBoxOptions& options, Alignment align) {
+    if (!m_impl) return TextBox{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     return p.add_text_box(options);
 }
 
 Equation Document::add_equation(Alignment align) {
+    if (!m_impl) return Equation{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     return p.add_equation();
 }
 
 Paragraph Document::add_symbol(Symbol sym, const TextStyle& style, Alignment align) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     p.add_symbol(sym, style);
@@ -4519,6 +4810,7 @@ Paragraph Document::add_symbol(Symbol sym, const TextStyle& style, Alignment ali
 }
 
 Paragraph Document::add_shape(const ShapeInfo& shape, Alignment align) {
+    if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
     p.add_shape(shape);
@@ -5224,6 +5516,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 }
 
 bool Document::save(const std::filesystem::path& file_path) {
+    if (!m_impl) return false;
     std::filesystem::path target = file_path.empty() ? m_impl->m_source_path : file_path;
     if (target.empty()) {
         m_impl->set_error(ErrorCode::FileNotFound, "Целевой путь для сохранения не указан");
@@ -5302,6 +5595,7 @@ bool Document::save(const std::filesystem::path& file_path) {
 }
 
 bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
+    if (!m_impl) return false;
     ZipWriterGuard writer;
     if (!writer.open_vector(out_buffer, 32768)) {
         m_impl->set_error(ErrorCode::ZipCompressionFailed, "Не удалось инициализировать потоковый буфер памяти для записи ZIP", "<memory>");
@@ -5329,6 +5623,7 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
 }
 
 bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
+    if (!m_impl) return false;
     ZipWriterGuard writer;
     if (!writer.open_vector(out_buffer, 32768)) {
         m_impl->set_error(ErrorCode::ZipCompressionFailed, "Не удалось инициализировать потоковый буфер памяти для записи ZIP", "<memory>");
