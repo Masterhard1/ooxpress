@@ -29,8 +29,9 @@ It requires zero external system dependencies, no COM automation, and no install
    - [8. Office Math ML (OMML) Equations](#8-office-math-ml-omml-equations)
    - [9. Images, Vector Shapes, TextBoxes & Native Charts](#9-images-vector-shapes-textboxes--native-charts)
 5. [Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling](#-security-hardening-zip-bomb--path-traversal-protection--error-handling)
-6. [Internal Architecture & Reliability Guarantees](#-internal-architecture--reliability-guarantees)
-7. [Repository Layout](#-repository-layout)
+6. [Performance Benchmarks](#-performance-benchmarks)
+7. [Internal Architecture & Reliability Guarantees](#-internal-architecture--reliability-guarantees)
+8. [Repository Layout](#-repository-layout)
 
 ---
 
@@ -77,6 +78,19 @@ cmake --build build --parallel
 # Run the modular unit and round-trip test suite
 ctest --test-dir build --output-on-failure
 ```
+
+### Building & Running Benchmarks
+Benchmarks (`benchmarks/benchmark_docxlite.cpp`) are built with the `DOCXLITE_BUILD_BENCHMARKS` option (enabled by default) and are not part of `ctest` — a standalone target for manual performance measurements:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON
+cmake --build build --target benchmark_docxlite --parallel
+
+# The argument is the number of runs per scenario (default 3, the best result is reported)
+./build/benchmark_docxlite 5
+```
+
+Measurements only make sense in a Release build: in Debug the table structure cache additionally verifies itself against the DOM (a debug consistency check), so operation timings are not representative.
 
 ### Installing & Linking in CMake (`find_package` or `add_subdirectory`)
 ```bash
@@ -360,6 +374,34 @@ doc.add_chart(chart);
 
 ---
 
+## Performance Benchmarks
+
+Results of the `benchmark_docxlite` target (best of 5 runs per scenario):
+
+| Hardware | OS | Compiler | Configuration |
+| :--- | :--- | :--- | :--- |
+| Intel Core i7-11700KF @ 3.60 GHz (8 cores / 16 threads), 64 GB RAM | Windows 11 Pro (build 26300) | GCC 16.2.0 (MSYS2 UCRT64), C++20 | Release (`-O3`), static library, Ninja |
+
+| Scenario | Time |
+| :--- | ---: |
+| Filling a 4000×40 table row-by-row (`cell(r,c).set_text`, 160 000 cells) | 112 ms |
+| Filling the same table column-by-column | 149 ms |
+| Draining a table one row at a time, `remove_row(0)` ×8000 | 3.0 ms |
+| Same with `remove_row(last)` ×8000 | 5.4 ms |
+| Appending rows, `add_row()` ×8000 | 7.6 ms |
+| Inserting rows at the front, `insert_row(0)` ×8000 | 6.5 ms |
+| Inserting rows in the middle, `insert_row(count/2)` ×8000 | 58 ms |
+| Random mix of indexed inserts/removes, 4000 operations | 12 ms |
+| 100 000 random `cell()` lookups on an 800×63 table | 26 ms |
+| Nested tables: outer 300×5 + 2×2 table in every cell | 5.6 ms |
+| Document: 500 paragraphs + 300×8 table + `save_to_memory` | 6.7 ms |
+| Reopening the saved archive (`open_from_memory`) | 1.3 ms |
+| Table Mail Merge over 400 data rows + save | 6.0 ms |
+
+The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them. To reproduce: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_docxlite && ./build/benchmark_docxlite 5`.
+
+---
+
 ## Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling
 
 When opening untrusted `.docx` files, `DocxLite` monitors streaming decompression in real time (defending against spoofed ZIP header sizes) and rejects malicious OPC relationship targets (`../`, drive letters, or null bytes):
@@ -406,6 +448,8 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
    During `save()`, `Document` thread-safely purges unreferenced relationships and orphaned media entries (`purge_unused_resources`), ensures non-empty `<w:hdr>` / `<w:ftr>` and `<w:txbxContent>` containers, and sorts all property bags to match ECMA-376 schemas. Orphaned footnotes and comments are removed before the media pass, so the images and relationships that belonged to them leave the package as well.
 4. **Atomic Save Without Data Loss**  
    `save()` writes to a temporary file and replaces the target only after the ZIP is finalized and OS buffers are flushed (`fflush`/`fclose`). On any write error the truncated archive is never renamed over the target, and the temporary file is deleted.
+5. **Table Structure Cache (Row List & Cell Index)**  
+   Sequential `insert_row` / `remove_row` / `add_row` and coordinate-based `cell(r, c)` access rely on a table structure cache kept inside the document implementation (PIMPL): two LRU slots (an outer table and its nested table do not evict each other) guarded by a `std::shared_mutex` — const reads never write to the cache, and DOM mutations plus cache updates run under a single lock. The cache is dropped on any DOM mutation outside the table methods (Mail Merge, `clear`, table/paragraph removal, revision sanitization, reopening), while row mutations through wrappers that are not bound to a document are tracked by a global counter. Tables with fewer than 8 rows never enter the cache and are resolved by direct DOM traversal.
 
 ---
 
@@ -415,6 +459,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 DocxLite/
 ├── AGENT.md                    # Project overview and agent working rules
 ├── CORRECTIONS.md              # Review fix checklist (all items completed)
+├── benchmarks/                 # Performance benchmarks (benchmark_docxlite, not part of ctest)
 ├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
 ├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
 ├── include/docxlite/           # Modular C++20 Public API Headers

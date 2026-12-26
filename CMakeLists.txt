@@ -42,6 +42,8 @@ option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ON)
 
 option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ON)
 
+option(DOCXLITE_BUILD_BENCHMARKS "Build performance benchmarks (benchmark_docxlite)" ON)
+
 option(DOCXLITE_STRICT_WARNINGS "Treat compiler warnings as errors (-Werror / /WX)" OFF)
 
 option(DOCXLITE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -655,5 +657,31 @@ if(DOCXLITE_BUILD_EXAMPLES)
         endif()
 
     endforeach()
+
+endif()
+# ============================================================================
+# Performance Benchmarks (benchmarks/) - manual performance measurements, not part of ctest
+# ============================================================================
+if(DOCXLITE_BUILD_BENCHMARKS)
+
+    add_executable(benchmark_docxlite benchmarks/benchmark_docxlite.cpp)
+
+    target_link_libraries(benchmark_docxlite PRIVATE DocxLite)
+
+    target_include_directories(benchmark_docxlite PRIVATE
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+
+    )
+
+    if(MSVC)
+
+        target_compile_options(benchmark_docxlite PRIVATE /W4 /utf-8)
+
+    else()
+
+        target_compile_options(benchmark_docxlite PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+
+    endif()
 
 endif()
