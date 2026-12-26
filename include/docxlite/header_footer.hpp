@@ -40,9 +40,13 @@ public:
     void clear();
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    // Добавляет абзац в конец колонтитула. Текст со встроенным '\0' — некорректный аргумент:
+    // абзац не создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Table> tables() const;
+    // Добавляет таблицу в конец колонтитула; за ней добавляется замыкающий пустой <w:p>,
+    // как того требует Word для истории, оканчивающейся таблицей
     Table add_table(size_t rows, size_t cols);
 
     // Добавление абзаца с динамической нумерацией (например, "Страница " / " из ")

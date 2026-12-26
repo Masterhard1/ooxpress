@@ -44,13 +44,16 @@ public:
     // Возвращает список всех форматированных фрагментов внутри абзаца
     [[nodiscard]] std::vector<TextRun> runs() const;
 
-    // Добавляет новый фрагмент текста в конец абзаца
+    // Добавляет новый фрагмент текста в конец абзаца. Текст со встроенным '\0' не записывается:
+    // прогон не создаётся, возвращается невалидный TextRun и document()->last_error_code()
+    // получает ErrorCode::InvalidArgument (правила для '\n', '\t', '\r' и управляющих символов —
+    // см. TextRun::set_text)
     TextRun add_run(std::string_view text = "", const TextStyle& style = {});
 
     // Удаляет указанный фрагмент из абзаца
     bool remove_run(const TextRun& run);
 
-    // Полностью очищает содержимое абзаца и записывает новый текст
+    // Полностью очищает содержимое абзаца и записывает новый текст (правила записи — см. add_run)
     void set_text(std::string_view text, const TextStyle& style = {});
 
     // Очищает шумовые маркеры Word (<w:proofErr>, пустые раны) и склеивает соседние <w:r> с идентичным <w:rPr>
@@ -60,7 +63,10 @@ public:
     // с поддержкой переводов строк '\n' -> <w:br/> и сохранением <w:rPr> первого рана)
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
 
-    // Пакетная замена набора плейсхолдеров за один проход нормализации DOM и сборки буфера
+    // Пакетная замена набора плейсхолдеров за один проход нормализации DOM и сборки буфера.
+    // Пары со значением замены, содержащим встроенный '\0', пропускаются (плейсхолдер остаётся на месте),
+    // а document()->last_error_code() получает ErrorCode::InvalidArgument — иначе замена молча
+    // обрезалась бы до первого '\0'
     std::size_t replace_all(std::span<const std::pair<std::string_view, std::string_view>> replacements);
 
     // Выравнивание абзаца (Left, Center, Right, Justify)

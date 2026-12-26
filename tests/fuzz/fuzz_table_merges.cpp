@@ -1,7 +1,48 @@
+// Фаззер табличных мутаций с инвариантами (CORRECTIONS.md, блок D):
+//  - после произвольной последовательности merge/insert/remove не остаётся осиротевших
+//    <w:vMerge/> (инварианты A3/B2: у каждого Continue есть начало выше);
+//  - документ сериализуется (save_to_memory) и переоткрывается с сохранением числа строк.
+// main() принимает путь к корпусному файлу в argv[1].
 #include <docxlite/docxlite.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_violations = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "[fuzz-table] инвариант нарушен: %s\n", what);
+        ++g_violations;
+    }
+}
+
+// Осиротевшее продолжение вертикального слияния: <w:vMerge/> (Continue), над которым в той же
+// стартовой логической колонке ячейка не входит в вертикальное слияние
+void check_no_orphan_vmerge(docxlite::Table& tbl) {
+    const std::size_t rows = tbl.row_count();
+    const std::size_t cols = tbl.column_count();
+    for (std::size_t r = 1; r < rows; ++r) {
+        for (std::size_t c = 0; c < cols; ++c) {
+            const docxlite::TableCell cur = tbl.cell(r, c);
+            if (!cur || cur.vertical_merge() != docxlite::VerticalMergeType::Continue) continue;
+            std::size_t start = c;
+            while (start > 0 && tbl.cell(r, start - 1).raw_handle() == cur.raw_handle()) --start;
+            const docxlite::TableCell above = tbl.cell(r - 1, start);
+            check(above && above.vertical_merge() != docxlite::VerticalMergeType::None,
+                  "vMerge Continue без начала выше");
+        }
+    }
+}
+
+} // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     if (size < 6) return 0;
@@ -41,12 +82,40 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             c.set_text("Fuzz");
         }
     }
+
+    // Инварианты слияний после произвольных мутаций
+    check_no_orphan_vmerge(tbl);
+
+    // Сериализация после мутаций + roundtrip с сохранением геометрии
+    std::vector<std::uint8_t> out;
+    check(doc.save_to_memory(out), "save_to_memory после мутаций");
+    if (!out.empty()) {
+        docxlite::Document reopened;
+        check(reopened.open_from_memory(out), "reopen после мутаций");
+        check(reopened.tables().size() == 1, "таблица сохранена");
+        if (reopened.tables().size() == 1) {
+            check(reopened.tables()[0].row_count() == tbl.row_count(), "row_count пережил roundtrip");
+            check_no_orphan_vmerge(reopened.tables()[0]);
+        }
+    }
     return 0;
 }
 
 #ifndef DOCXLITE_LIBFUZZER_BUILD
-int main() {
+int main(int argc, char** argv) {
+    // Без аргументов — зашитый образец (smoke-тест ctest); с argv[1] — чтение корпусного файла
+    if (argc > 1) {
+        std::ifstream in(argv[1], std::ios::binary);
+        if (!in) {
+            std::fprintf(stderr, "не удалось открыть входной файл: %s\n", argv[1]);
+            return 2;
+        }
+        const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+        return g_violations == 0 ? 0 : 1;
+    }
     const std::uint8_t sample[] = {4, 4, 0, 0, 1, 2, 2, 2, 1, 1, 2, 2, 3, 1, 0, 0, 0, 4, 0, 0, 0, 0};
-    return LLVMFuzzerTestOneInput(sample, sizeof(sample));
+    (void)LLVMFuzzerTestOneInput(sample, sizeof(sample));
+    return g_violations == 0 ? 0 : 1;
 }
 #endif

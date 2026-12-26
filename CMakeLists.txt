@@ -444,6 +444,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_concurrency
 
+            test_windows_header
+
     )
 
 
@@ -503,6 +505,8 @@ if(DOCXLITE_BUILD_TESTS)
             test_opc_isolation
 
             test_corrections
+
+            test_audit_fixes
 
     )
 

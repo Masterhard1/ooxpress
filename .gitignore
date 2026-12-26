@@ -18,3 +18,17 @@ cmake-build-release/
 Thumbs.db
 *.swp
 *.log
+
+# Аудит: отчёт, стресс-тесты, сборки аудита и временные артефакты
+ОТЧЕТ.md
+audit_stress/
+build-audit-*/
+scratch_audit/
+tmp_audit/
+*.docx
+*.tmp
+.tmp_*
+_fake.png
+_rich_roundtrip.docx
+asan_check*
+ubsan_check*

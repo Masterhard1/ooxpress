@@ -38,9 +38,14 @@ public:
 
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
+    // Заменяет содержимое ячейки новым абзацем с текстом (правила записи — см. TextRun::set_text).
+    // Текст со встроенным '\0' отклоняется: ячейка не меняется, а document()->last_error_code()
+    // получает ErrorCode::InvalidArgument
     void set_text(std::string_view text, const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    // Добавляет абзац в ячейку. Текст со встроенным '\0' — некорректный аргумент: абзац не
+    // создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
     // Вложенные таблицы внутри ячейки (<w:tbl> с сохранением обязательного замыкающего <w:p>)
@@ -150,7 +155,10 @@ public:
     [[nodiscard]] std::vector<TableRow> rows() const;
     TableRow add_row();
 
-    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge> и <w:gridSpan>
+    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge> и <w:gridSpan>.
+    // insert_row() при отсутствии <w:tblGrid> создаёт его по числу логических колонок таблицы (как add_cell()).
+    // remove_row() для единственной строки таблицы заменяет её пустой: по CT_Tbl таблица обязана
+    // содержать хотя бы одну <w:tr>, поэтому row_count() никогда не становится нулём
     TableRow insert_row(size_t index);
     bool remove_row(size_t index);
 
@@ -198,7 +206,10 @@ public:
     // merge_cells_vertical() объединяет только ячейки, которые во всех строках начинаются с одной
     // логической колонки и имеют одинаковый gridSpan; merge_range() дополнительно требует, чтобы
     // обе границы диапазона совпадали с границами ячеек в каждой строке. При нарушении возвращается
-    // false и устанавливается ErrorCode::InvalidTableCoordinates, таблица не изменяется
+    // false и устанавливается ErrorCode::InvalidTableCoordinates, таблица не изменяется; исключения
+    // не бросаются и при выходе диапазона за пределы таблицы (например, count = SIZE_MAX).
+    // При горизонтальном слиянии ячейки, входившей в вертикальное слияние, первая ячейка строкей
+    // ниже в тех же колонках переводится из Continue в Restart — осиротевших <w:vMerge/> не остаётся
     bool merge_cells_horizontal(size_t row, size_t start_col, size_t span);
     bool merge_cells_vertical(size_t col, size_t start_row, size_t count);
     bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);

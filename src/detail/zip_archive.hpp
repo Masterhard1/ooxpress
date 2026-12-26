@@ -93,7 +93,9 @@ class ZipReaderGuard {
         std::size_t max_allowed_part = 0;
         std::size_t max_allowed_remaining_total = 0;
         std::uint64_t compressed_size = 1;
-        double max_ratio = 200.0;
+        // Дефолт берётся из SecurityLimits::max_compression_ratio; см. комментарий там:
+        // жёсткие границы памяти — max_single_part_bytes / max_total_xml_bytes, ratio — эвристика
+        double max_ratio = 1050.0;
         bool limit_exceeded = false;
         bool alloc_failed = false;
     };
@@ -155,6 +157,7 @@ public:
 
     bool open_file(const std::filesystem::path& path) noexcept {
         close();
+        errno = 0; // не оставлять вызывающему коду чужой errno при отказе до fopen (file_size)
         std::error_code ec;
         const auto fsz = std::filesystem::file_size(path, ec);
         if (ec || fsz == 0) return false;
@@ -392,23 +395,25 @@ public:
         return m_finalized;
     }
 
-    // Закрывает архив. Для файлового режима возвращает true только если буфер
-    // успешно сброшен на диск и файл закрыт без ошибок (ENOSPC и т.п. дают false).
+    // Закрывает архив. Возвращает true, только если архив был финализирован (центральный каталог
+    // записан), а для файлового режима — также успешно сброшен на диск и закрыт без ошибок
+    // (ENOSPC и т.п.). Закрытие без finalize() даёт усечённый архив и сообщает об ошибке
     bool close() noexcept {
-        bool flush_ok = true;
+        bool ok = true;
         if (m_initialized) {
+            if (!m_finalized) ok = false;
             mz_zip_writer_end(&m_zip);
             m_initialized = false;
         }
         if (m_file) {
             FILE* f = m_file;
             m_file = nullptr;
-            if (std::fflush(f) != 0) flush_ok = false;
-            if (std::ferror(f) != 0) flush_ok = false;
-            if (std::fclose(f) != 0) flush_ok = false;
+            if (std::fflush(f) != 0) ok = false;
+            if (std::ferror(f) != 0) ok = false;
+            if (std::fclose(f) != 0) ok = false;
         }
         m_finalized = false;
-        return flush_ok;
+        return ok;
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_initialized; }

@@ -231,6 +231,24 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 [[nodiscard]] std::string current_iso8601_utc();
 [[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
 [[nodiscard]] std::string_view local_name(std::string_view qname) noexcept;
+
+// Символ недопустим в XML 1.0 (production Char): управляющие C0, кроме \t, \n, \r.
+// Такие символы запрещено записывать ни сырыми байтами, ни ссылками &#N; — Word и LibreOffice
+// отказываются открывать файл
+[[nodiscard]] constexpr bool is_invalid_xml_char(char c) noexcept {
+    const auto uc = static_cast<unsigned char>(c);
+    return uc < 0x20 && uc != '\t' && uc != '\n' && uc != '\r';
+}
+
+// Проверяет текст на встроенный NUL. Узлы DOM хранят C-строки, и запись такого текста молча
+// обрезалась бы до первого '\0', поэтому вызывающий метод обязан отклонить вызов, ничего не меняя.
+// При наличии NUL регистрирует ErrorCode::InvalidArgument во владельце документа (если якорь
+// привязан) и возвращает true; вызывается ДО любых мутаций DOM
+bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor);
+
+// Экранирует &, <, >, ", ' для вставки в текст элемента или значение атрибута.
+// Управляющие символы, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F), удаляются —
+// так же ведут себя основные генераторы DOCX; \t, \n, \r допустимы и сохраняются
 [[nodiscard]] std::string escape_xml(std::string_view s);
 [[nodiscard]] bool needs_xml_space_preserve(std::string_view s) noexcept;
 

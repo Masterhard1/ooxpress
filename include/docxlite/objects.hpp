@@ -44,6 +44,8 @@ public:
     [[nodiscard]] std::string text() const;
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    // Добавляет абзац в текстовое поле. Текст со встроенным '\0' — некорректный аргумент:
+    // абзац не создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Table> tables() const;

@@ -1,11 +1,31 @@
+// Фаззер шаблонизатора с сериализацией (CORRECTIONS.md, блок D): после render_template
+// документ обязан сохраняться и переоткрываться (roundtrip-инвариант правок 1-го раунда
+// по табличному Mail Merge и текущего раунда по нормализации текста).
+// main() принимает путь к корпусному файлу в argv[1].
 #include <docxlite/docxlite.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace {
+
+int g_violations = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "[fuzz-template] инвариант нарушен: %s\n", what);
+        ++g_violations;
+    }
+}
+
+} // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     if (size == 0) return 0;
@@ -39,12 +59,34 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     };
 
     (void)doc.render_template(globals, {{"items", rows}});
+
+    // Сериализация после мутаций + roundtrip
+    std::vector<std::uint8_t> out;
+    check(doc.save_to_memory(out), "save_to_memory после render_template");
+    if (!out.empty()) {
+        docxlite::Document reopened;
+        check(reopened.open_from_memory(out), "reopen после render_template");
+        check(reopened.paragraphs().size() == doc.paragraphs().size(), "абзацы пережили roundtrip");
+        check(reopened.tables().size() == 1, "таблица пережила roundtrip");
+    }
     return 0;
 }
 
 #ifndef DOCXLITE_LIBFUZZER_BUILD
-int main() {
+int main(int argc, char** argv) {
+    // Без аргументов — зашитый образец (smoke-тест ctest); с argv[1] — чтение корпусного файла
+    if (argc > 1) {
+        std::ifstream in(argv[1], std::ios::binary);
+        if (!in) {
+            std::fprintf(stderr, "не удалось открыть входной файл: %s\n", argv[1]);
+            return 2;
+        }
+        const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+        return g_violations == 0 ? 0 : 1;
+    }
     const char sample[] = "{{{{nested}}}} {{#items}} {{key}} {{/items}}";
-    return LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(sample), sizeof(sample) - 1);
+    (void)LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(sample), sizeof(sample) - 1);
+    return g_violations == 0 ? 0 : 1;
 }
 #endif

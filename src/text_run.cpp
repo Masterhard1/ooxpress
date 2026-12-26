@@ -2,6 +2,7 @@
 #include "docxlite/document.hpp"
 #include "detail/xml_utils.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -36,6 +37,10 @@ std::string TextRun::text() const {
 
 void TextRun::set_text(std::string_view new_text) {
     if (!is_valid()) return;
+    // Встроенный NUL легален для std::string, но узлы pugixml хранят C-строки: запись молча
+    // обрезала бы текст до первого '\0'. Такая строка — ошибка вызывающего кода (бинарные данные
+    // вместо текста), поэтому вызов отклоняется, а прежнее содержимое прогона не трогается
+    if (report_embedded_nul(new_text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
 
     for (pugi::xml_node c = node.first_child(); c;) {
@@ -55,6 +60,7 @@ void TextRun::set_text(std::string_view new_text) {
     if (new_text.empty()) return;
 
     // Разбиваем входной текст на сегменты по '\n' и '\t', отбрасывая '\r' (нормализация CRLF)
+    // и управляющие символы, недопустимые в XML 1.0 (иначе файл не откроется в Word).
     std::string buf;
     buf.reserve(new_text.size());
 
@@ -69,7 +75,7 @@ void TextRun::set_text(std::string_view new_text) {
     };
 
     for (char c : new_text) {
-        if (c == '\r') {
+        if (c == '\r' || is_invalid_xml_char(c)) {
             continue;
         }
         if (c == '\n') {
@@ -137,6 +143,7 @@ void TextRun::set_style(const TextStyle& s) {
     const bool is_empty_style = !s.bold && !s.italic && !s.underline && !s.strikethrough &&
                                 s.vert_align == VerticalAlign::Baseline && s.font_size_pt <= 0.0 &&
                                 s.color_hex.empty() && s.theme_color == ThemeColor::None &&
+                                s.theme_shade.empty() && s.theme_tint.empty() &&
                                 s.font_family.empty() && s.highlight_color.empty() &&
                                 s.background_hex.empty() && s.style_id.empty();
 
@@ -529,8 +536,18 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
     while (pugi::xml_node t = node.child("w:t")) node.remove_child(t);
     pugi::xml_node s = ensure_child(node, "w:sym");
     ensure_attr(s, "w:font").set_value(font_name.data(), font_name.size());
-    auto ch = clean_hex(char_hex);
-    ensure_attr(s, "w:char").set_value(ch.data(), ch.size());
+    // w:char — ST_ShortHexNumber (1..4 шестнадцатеричных цифры): нешестнадцатеричные символы
+    // входа отбрасываются, длина ограничивается четырьмя, регистр нормализуется в верхний
+    std::string ch;
+    ch.reserve(4);
+    for (const char c : clean_hex(char_hex)) {
+        if (ch.size() >= 4) break;
+        const auto uc = static_cast<unsigned char>(c);
+        if (!std::isxdigit(uc)) continue;
+        ch.push_back(static_cast<char>(std::toupper(uc)));
+    }
+    if (ch.empty()) ch = "0020"; // w:char обязателен по схеме; пустой вход даёт пробел
+    ensure_attr(s, "w:char").set_value(ch.c_str());
 }
 
 bool TextRun::has_image() const noexcept {

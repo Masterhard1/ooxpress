@@ -213,25 +213,33 @@ void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
         merge_t_nodes_in_run(curr);
         pugi::xml_node next = curr.next_sibling();
 
+        // Аккумулятор: текст склеиваемых прогонов накапливается в std::string и записывается
+        // в <w:t> один раз в конце, а не копируется целиком на каждой итерации (иначе O(L·N))
+        std::string combined;
+        bool merged_any = false;
         while (next && is_pure_text_run(next)) {
-            if (xml_nodes_equal_ignoring_lang(curr.child("w:rPr"), next.child("w:rPr"))) {
-                merge_t_nodes_in_run(next);
-                std::string combined = curr.child("w:t").child_value();
-                combined += next.child("w:t").child_value();
-
-                pugi::xml_node t = curr.child("w:t");
-                t.text().set(combined.c_str());
-                if (needs_xml_space_preserve(combined)) {
-                    ensure_attr(t, "xml:space") = "preserve";
-                } else {
-                    t.remove_attribute("xml:space");
-                }
-
-                pugi::xml_node to_delete = next;
-                next = next.next_sibling();
-                container.remove_child(to_delete);
-            } else {
+            if (!xml_nodes_equal_ignoring_lang(curr.child("w:rPr"), next.child("w:rPr"))) {
                 break;
+            }
+            if (!merged_any) {
+                combined = curr.child("w:t").child_value();
+                merged_any = true;
+            }
+            for (pugi::xml_node t : next.children("w:t")) {
+                combined += t.child_value();
+            }
+
+            pugi::xml_node to_delete = next;
+            next = next.next_sibling();
+            container.remove_child(to_delete);
+        }
+        if (merged_any) {
+            pugi::xml_node t = curr.child("w:t");
+            t.text().set(combined.c_str());
+            if (needs_xml_space_preserve(combined)) {
+                ensure_attr(t, "xml:space") = "preserve";
+            } else {
+                t.remove_attribute("xml:space");
             }
         }
         curr = next;
@@ -360,6 +368,9 @@ std::vector<TextRun> Paragraph::runs() const {
 
 TextRun Paragraph::add_run(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TextRun{};
+    // Текст со встроенным NUL не записывается вовсе (см. TextRun::set_text): не оставляем
+    // в абзаце пустой прогон, а возвращаем невалидный TextRun с ErrorCode::InvalidArgument
+    if (report_embedded_nul(text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
     TextRun run(to_handle(r), m_doc_anchor);
@@ -376,6 +387,8 @@ bool Paragraph::remove_run(const TextRun& run) {
 
 void Paragraph::set_text(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return;
+    // Проверка ДО очистки содержимого: текст с NUL отклоняется, абзац не опустошается
+    if (report_embedded_nul(text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node pPr = node.child("w:pPr");
     if (pPr) {
@@ -441,14 +454,27 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     };
     std::vector<MatchEntry> all_matches;
 
+    bool invalid_replacement = false;
     for (const auto& [ph, repl] : replacements) {
         if (ph.empty()) continue;
+        // Значение замены со встроенным NUL не записывается (см. TextRun::set_text): плейсхолдер
+        // остаётся на месте, иначе замена молча обрезалась бы до первого '\0'
+        if (repl.find('\0') != std::string_view::npos) {
+            invalid_replacement = true;
+            continue;
+        }
         std::size_t search_pos = 0;
         while (search_pos <= virtual_text.size()) {
             const std::size_t pos = virtual_text.find(ph, search_pos);
             if (pos == std::string::npos) break;
             all_matches.push_back(MatchEntry{.pos = pos, .length = ph.size(), .replacement = repl});
             search_pos = pos + ph.size();
+        }
+    }
+
+    if (invalid_replacement) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidArgument, "Значение замены содержит встроенный символ NUL (\\0)");
         }
     }
 

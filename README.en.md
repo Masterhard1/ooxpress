@@ -50,12 +50,12 @@ It requires zero external system dependencies, no COM automation, and no install
 | Module | Supported Capabilities |
 | :--- | :--- |
 | **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`, with relationships added to `_rels/.rels` on save); configurable `SecurityLimits`; if the temporary file cannot be fully written (e.g. disk full), the existing target file is left untouched. |
-| **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations; section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
+| **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations (explicit `w:orient` attribute; when absent, inferred from the `w > h` aspect ratio as written by third-party generators); section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
 | **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`, rebuilt on `save()` with correct handling of `Continuous` section breaks); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`) applied to every section. |
-| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list` / `list_type` driven by the document's `word/numbering.xml`). |
+| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list` / `list_type` driven by the document's `word/numbering.xml`); safe text input: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` normalized, control characters invalid in XML 1.0 stripped at input and during package serialization, and text with an embedded `\0` rejected with `ErrorCode::InvalidArgument`. |
 | **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), and `render_template`; `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
-| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes. |
-| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table); dynamic row insertion/removal (`insert_row`, `remove_row`) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
+| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes; a footnote/endnote/comment anchor may be any paragraph of the document — including paragraphs inside table cells, text boxes, and headers/footers. |
+| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table; merges never throw even on out-of-range overflow, and after merging or row removal no orphaned `<w:vMerge/>` remains — broken chains automatically get a new restart); dynamic row insertion/removal (`insert_row` creates a missing `<w:tblGrid>`, `remove_row` always keeps at least one row) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
 | **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices. |
 | **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with data extraction. |
 
@@ -108,7 +108,9 @@ Include the single umbrella header:
 docxlite::Document doc;
 doc.create_empty();
 
-// Configure package metadata (docProps/core.xml and docProps/app.xml)
+// Configure package metadata (docProps/core.xml and docProps/app.xml).
+// The struct is named DocProperties: the old DocumentProperties name was removed due to
+// a conflict with the same-named winspool.h / windows.h macro
 doc.set_properties({
     .title = "Architecture Report",
     .subject = "ECMA-376 Specification",
@@ -309,7 +311,7 @@ tbl.merge_range(1, 1, 2, 2);
 tbl.insert_row(2);
 ```
 
-Vertical and rectangular merges validate grid alignment first: in every row the merged cells must start at the same logical column and share the same `gridSpan`. A misaligned range returns `false` with `ErrorCode::InvalidTableCoordinates` and leaves the table unchanged. `set_column_widths()` with a vector shorter than the column count only updates the listed widths and keeps the remaining `<w:gridCol>` elements.
+Vertical and rectangular merges validate grid alignment first: in every row the merged cells must start at the same logical column and share the same `gridSpan`. A misaligned range returns `false` with `ErrorCode::InvalidTableCoordinates` and leaves the table unchanged. `set_column_widths()` with a vector shorter than the column count only updates the listed widths and keeps the remaining `<w:gridCol>` elements. Merges and `remove_row()` keep vertical merges consistent: no orphaned `<w:vMerge/>` remains — a cell that loses its chain start gets its own `Restart`, while chains with a valid bridge stay intact.
 
 ---
 
@@ -366,8 +368,10 @@ When opening untrusted `.docx` files, `DocxLite` monitors streaming decompressio
 docxlite::Document doc;
 doc.set_security_limits({
     .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Max 32 MB per XML part
-    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Max 128 MB total XML in RAM
-    .max_compression_ratio = 500.0,                     // Max 500:1 compression ratio (ZIP-bomb guard)
+    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Max 128 MB total in RAM (incl. media parts)
+    .max_compression_ratio = 500.0,                     // Compression ratio guard (early-exit heuristic;
+                                                        // default 1050 — above the DEFLATE ceiling ~1032:1;
+                                                        // hard memory bounds are the byte limits)
     .max_archive_entries   = 5000                       // Max entries in ZIP container
 });
 
@@ -385,7 +389,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 | `FileNotFound` | The file does not exist at the given path |
 | `FileAccessDenied` | Access is denied, including a file locked by another program (open in Word) |
 | `InvalidZipArchive` | The file is not a ZIP container or is corrupted |
-| `InvalidArgument` | Invalid parameters, e.g. `insert_paragraph_before/after` for a paragraph outside `body` |
+| `InvalidArgument` | Invalid parameters: `insert_paragraph_before/after` for a paragraph outside `body`, a 0×0 table, text with an embedded `\0` (see `TextRun::set_text`) |
 | `InvalidTableCoordinates` | Out-of-grid table coordinates or a misaligned merge range |
 | `SecurityViolation`, `DecompressionLimitExceeded` | Path traversal in `.rels`, `SecurityLimits` exceeded, ZIP bomb |
 | `ZipFinalizationFailed`, `TempFileRenameFailed` | The archive could not be finalized or moved atomically; the existing target file stays unchanged |
@@ -427,7 +431,8 @@ DocxLite/
 ├── scripts/                    # Automated XSD & headless LibreOffice PDF validator
 ├── src/                        # Implementation translation units (*.cpp)
 │   └── detail/                 # Private Core: XSD sorters and streaming RAII ZIP guards
-├── tests/                      # Unit tests, CORRECTIONS.md regressions (test_corrections.cpp), and fuzzing targets (tests/fuzz/)
+├── tests/                      # Unit tests, CORRECTIONS.md regressions (test_corrections.cpp,
+│                               # test_audit_fixes.cpp, test_windows_header.cpp), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
 ├── conanfile.py                # Conan 2 package recipe

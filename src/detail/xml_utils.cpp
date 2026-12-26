@@ -1,4 +1,5 @@
 #include "xml_utils.hpp"
+#include "docxlite/document.hpp"
 #include "docxlite/paragraph.hpp"
 #include "docxlite/table.hpp"
 
@@ -495,7 +496,8 @@ double parse_double_invariant(std::string_view sv, double default_val) noexcept 
 
     double result = default_val;
     const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), result);
-    if (ec == std::errc{} && std::isfinite(result)) {
+    // Требуем полный разбор: частичный («12abc» -> 12) молча подставлял бы мусорные значения
+    if (ec == std::errc{} && ptr == sv.data() + sv.size() && std::isfinite(result)) {
         return result;
     }
     return default_val;
@@ -696,6 +698,14 @@ bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
     return true;
 }
 
+bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor) {
+    if (text.find('\0') == std::string_view::npos) return false;
+    if (Document* doc = anchor.owner()) {
+        doc->report_error(ErrorCode::InvalidArgument, "Текст содержит встроенный символ NUL (\\0)");
+    }
+    return true;
+}
+
 std::string_view local_name(std::string_view qname) noexcept {
     const std::size_t colon = qname.find(':');
     return (colon == std::string_view::npos) ? qname : qname.substr(colon + 1);
@@ -711,7 +721,9 @@ std::string escape_xml(std::string_view s) {
             case '>':  res.append("&gt;"); break;
             case '"':  res.append("&quot;"); break;
             case '\'': res.append("&apos;"); break;
-            default:   res.push_back(c); break;
+            default:
+                if (!is_invalid_xml_char(c)) res.push_back(c);
+                break;
         }
     }
     return res;
@@ -972,8 +984,11 @@ void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) 
 
     pugi::xml_node grid = ensure_tblGrid(t);
     while (pugi::xml_node gc = grid.first_child()) grid.remove_child(gc);
+    // Суммарная ширина по умолчанию ≈ область текста A4 (450 пт). Нижний порог колонки —
+    // 180 twips (9 пт): прежний порог 720 с подъёмом до 1440 давал при cols ≥ 26 таблицы
+    // шире страницы
     long long default_col_w = (cols > 0) ? pt_to_twip(450.0 / static_cast<double>(cols)) : 2400;
-    if (default_col_w < 720) default_col_w = 1440;
+    if (default_col_w < 180) default_col_w = 180;
     for (std::size_t c = 0; c < cols; ++c) {
         pugi::xml_node gc = grid.append_child("w:gridCol");
         ensure_attr(gc, "w:w").set_value(default_col_w);
@@ -1085,10 +1100,16 @@ std::string serialize_xml_doc(const pugi::xml_document& doc,
                               bool pretty_print) {
     StringXmlWriter writer;
     writer.xml.reserve(reserve_bytes);
+    // format_skip_control_chars — единая защита всего пакета от невалидных для XML 1.0 ссылок
+    // вида &#11;/&#31;. Узлы DOM хранят произвольные байты (атрибуты, docProps, колонтитулы,
+    // значения шаблонизатора); без флага pugixml сериализует C0-управляющие так, что Word
+    // отказывается открывать файл. \t, \n, \r допустимы и не затрагиваются
+    const unsigned int flags = pugi::format_skip_control_chars |
+                               (pretty_print ? pugi::format_default : pugi::format_raw);
     if (pretty_print) {
-        doc.save(writer, "  ", pugi::format_default);
+        doc.save(writer, "  ", flags);
     } else {
-        doc.save(writer, "", pugi::format_raw);
+        doc.save(writer, "", flags);
     }
     return std::move(writer.xml);
 }
@@ -1158,9 +1179,18 @@ bool uses_list_numbering(const pugi::xml_node& root) noexcept {
 }
 
 bool uses_dynamic_fields(const pugi::xml_node& root) noexcept {
-    return static_cast<bool>(find_descendant(root, "w:fldSimple")) ||
-           static_cast<bool>(find_descendant(root, "w:fldChar")) ||
-           static_cast<bool>(find_descendant(root, "w:instrText"));
+    // Один обход DOM: три имени полей проверяются в каждом посещённом узле
+    // (вместо трёх полных обходов через find_descendant)
+    bool found = false;
+    for_each_descendant(root, [&](pugi::xml_node cur) noexcept -> bool {
+        const std::string_view name = cur.name();
+        if (name == "w:fldSimple" || name == "w:fldChar" || name == "w:instrText") {
+            found = true;
+            return false;
+        }
+        return true;
+    });
+    return found;
 }
 
 } // namespace docxlite::detail

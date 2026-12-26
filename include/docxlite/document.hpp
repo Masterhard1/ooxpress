@@ -94,6 +94,10 @@ public:
 
     Document(Document&&) noexcept;
     Document& operator=(Document&&) noexcept;
+    // Перемещённый (moved-from) Document непригоден для использования: любой метод, кроме
+    // деструктора и повторного присваивания, приводит к неопределённому поведению
+    // (m_impl обнуляется и не восстанавливается). Перемещайте только с немедленным
+    // переинициализацией через move-присваивание нового объекта
 
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
@@ -180,7 +184,11 @@ public:
     // (вызывается автоматически при save() / save_to_memory()). Номера страниц учитывают разрывы
     // разделов по их типу (Continuous не начинает новую страницу); для гиперссылки используется
     // закладка _Toc* заголовка, а не служебная _GoBack. Если заголовков нет, устаревшие записи
-    // заменяются заглушкой, а поле TOC остается доступным для пересчета в Word
+    // заменяются заглушкой, а поле TOC остается доступным для пересчета в Word.
+    // Ограничения: заголовки распознаются только среди ПРЯМЫХ детей <w:body> (заголовки внутри
+    // таблиц, текстовых полей и SDT не участвуют); закладка _Toc* ищется среди прямых детей
+    // абзаца-заголовка; номера страниц аппроксимируются разрывами страниц/разделов — реальную
+    // разбивку знает только Word при пересчёте поля
     void refresh_table_of_contents();
 
     // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word.
@@ -190,9 +198,11 @@ public:
 
     // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip:
     // после open() отсутствующие в файле поля (title, author, company и т.д.) пусты, а не заполнены
-    // значениями по умолчанию; при сохранении связи на docProps добавляются в _rels/.rels, если их не было
-    void set_properties(const DocumentProperties& props);
-    [[nodiscard]] const DocumentProperties& properties() const noexcept;
+    // значениями по умолчанию; при сохранении связи на docProps добавляются в _rels/.rels, если их не было.
+    // Структура называется DocProperties (прежнее имя DocumentProperties удалено из-за конфликта
+    // с одноимённым макросом winspool.h / windows.h)
+    void set_properties(const DocProperties& props);
+    [[nodiscard]] const DocProperties& properties() const noexcept;
 
     // Управление таблицей стилей (word/styles.xml): глобальный шрифт по умолчанию (<w:docDefaults>) и пользовательские стили
     void set_default_font(std::string_view font_family, double font_size_pt = 11.0, std::string_view color_hex = "");
@@ -200,13 +210,19 @@ public:
     void add_style(const StyleDefinition& style_def);
     [[nodiscard]] bool has_style(std::string_view style_id) const;
 
-    // Сноски (word/footnotes.xml) и концевые сноски (word/endnotes.xml)
+    // Сноски (word/footnotes.xml) и концевые сноски (word/endnotes.xml).
+    // target_paragraph — любой абзац ЭТОГО документа, включая абзацы внутри ячеек таблиц,
+    // текстовых полей и колонтитулов: ссылка добавляется в сам абзац, а текст сноски — в
+    // word/footnotes.xml / word/endnotes.xml (части уровня документа). Возвращает id сноски,
+    // который доступен затем через footnotes()/endnotes(). Для невалидного абзаца возвращает -1
     int add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
     int add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
     [[nodiscard]] std::vector<NoteInfo> footnotes() const;
     [[nodiscard]] std::vector<NoteInfo> endnotes() const;
 
-    // Комментарии рецензирования (word/comments.xml) и санитизация документа (принятие ревизий и удаление комментариев)
+    // Комментарии рецензирования (word/comments.xml). Контракт абзаца-якоря — как у add_footnote:
+    // любой абзац этого документа, в том числе в таблицах, текстовых полях и колонтитулах.
+    // Для невалидного абзаца возвращает -1
     int add_comment(Paragraph target_paragraph,
                     std::string_view text,
                     std::string_view author = "DocxLite",
@@ -299,6 +315,9 @@ public:
     // Работа с абзацами (навигация, позиционная вставка до/после и удаление)
     [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
+    // Добавляет абзац в конец тела (перед завершающей <w:sectPr>). Текст со встроенным '\0' —
+    // некорректный аргумент: абзац не создаётся, возвращается невалидный Paragraph и
+    // ErrorCode::InvalidArgument. Правила записи текста — см. TextRun::set_text
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
     // target обязан быть прямым потомком <w:body> текущего документа. Для абзаца из таблицы,
     // колонтитула или TextBox возвращается невалидный Paragraph и устанавливается ErrorCode::InvalidArgument

@@ -29,7 +29,9 @@ std::vector<Paragraph> HeaderFooter::paragraphs() const {
     std::vector<Paragraph> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node p : node.children("w:p")) {
+    const auto range = node.children("w:p");
+    res.reserve(static_cast<std::size_t>(std::distance(range.begin(), range.end())));
+    for (pugi::xml_node p : range) {
         res.emplace_back(to_handle(p), m_doc_anchor);
     }
     return res;
@@ -37,6 +39,8 @@ std::vector<Paragraph> HeaderFooter::paragraphs() const {
 
 Paragraph HeaderFooter::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return Paragraph{};
+    // Текст со встроенным NUL отклоняется целиком: абзац не создаётся (ErrorCode::InvalidArgument)
+    if (report_embedded_nul(text, m_doc_anchor)) return Paragraph{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node p = node.append_child("w:p");
     Paragraph para(to_handle(p), m_doc_anchor);
@@ -48,7 +52,9 @@ std::vector<Table> HeaderFooter::tables() const {
     std::vector<Table> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node tbl : node.children("w:tbl")) {
+    const auto range = node.children("w:tbl");
+    res.reserve(static_cast<std::size_t>(std::distance(range.begin(), range.end())));
+    for (pugi::xml_node tbl : range) {
         res.emplace_back(to_handle(tbl), m_doc_anchor);
     }
     return res;
@@ -65,6 +71,9 @@ Table HeaderFooter::add_table(size_t rows, size_t cols) {
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tbl = node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
+    // Как и TableCell::add_table / TextBox::add_table: за таблицей добавляем замыкающий <w:p> —
+    // Word требует наличия абзаца после таблицы в конце колонтитула
+    node.append_child("w:p");
     return Table(to_handle(tbl), m_doc_anchor);
 }
 

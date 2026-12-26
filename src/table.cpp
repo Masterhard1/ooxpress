@@ -21,17 +21,34 @@ struct LogicalCellInfo {
     size_t span = 0;
 };
 
+// gridSpan ячейки по сырому узлу <w:tc> (1, если w:gridSpan отсутствует или повреждён) — та же логика,
+// что у TableCell::grid_span(), но без создания обёртки (каждая обёртка атомарно захватывает якорь)
+[[nodiscard]] size_t grid_span_of(pugi::xml_node tc) noexcept {
+    pugi::xml_node gs = tc.child("w:tcPr").child("w:gridSpan");
+    return gs ? static_cast<size_t>(std::clamp(gs.attribute("w:val").as_int(1), 1, 1024)) : 1;
+}
+
+// <w:vMerge/> ячейки по сырому узлу: true, если ячейка входит в вертикальное слияние
+[[nodiscard]] bool has_vmerge(pugi::xml_node tc) noexcept {
+    return static_cast<bool>(tc.child("w:tcPr").child("w:vMerge"));
+}
+
+[[nodiscard]] bool is_vmerge_restart(pugi::xml_node tc) noexcept {
+    return has_vmerge(tc) &&
+           tc.child("w:tcPr").child("w:vMerge").attribute("w:val").as_string() == std::string_view("restart");
+}
+
 // Находит ячейку в строке tr, покрывающую логическую колонку target_col (с учетом w:gridSpan),
-// и возвращает ее стартовую колонку и ширину в колонках
+// и возвращает ее стартовую колонку и ширину в колонках. Один проход по строке по сырым узлам:
+// обёртка TableCell создаётся только для найденной ячейки
 [[nodiscard]] LogicalCellInfo find_logical_cell_info(pugi::xml_node tr,
                                                      size_t target_col,
                                                      const detail::DocumentAnchor& anchor) noexcept {
     size_t logical_col = 0;
     for (pugi::xml_node tc : tr.children("w:tc")) {
-        TableCell c_wrap(to_handle(tc), anchor);
-        const size_t span = static_cast<size_t>(c_wrap.grid_span());
+        const size_t span = grid_span_of(tc);
         if (target_col >= logical_col && target_col < logical_col + span) {
-            return LogicalCellInfo{std::move(c_wrap), logical_col, span};
+            return LogicalCellInfo{TableCell(to_handle(tc), anchor), logical_col, span};
         }
         logical_col += span;
     }
@@ -46,13 +63,54 @@ struct LogicalCellInfo {
 }
 
 // Подсчитывает общее число логических колонок в строке с учетом w:gridSpan
-[[nodiscard]] size_t count_row_logical_cols(pugi::xml_node tr,
-                                            const detail::DocumentAnchor& anchor) noexcept {
+[[nodiscard]] size_t count_row_logical_cols(pugi::xml_node tr) noexcept {
     size_t logical_col = 0;
     for (pugi::xml_node tc : tr.children("w:tc")) {
-        logical_col += static_cast<size_t>(TableCell(to_handle(tc), anchor).grid_span());
+        logical_col += grid_span_of(tc);
     }
     return logical_col;
+}
+
+// После удаления строки below_tr становится соседней с above_tr (строкой над удалённой).
+// Ячейка-продолжение вертикального слияния в below_tr теряет мост, если покрывающая ячейка
+// above_tr в её стартовой колонке не входит в вертикальное слияние (цепочка была замкнута
+// через удалённую строку, будь то Restart или Continue), и переводится в Restart — начало
+// нового слияния. Ячейки с действующим мостом сохраняют Continue: цепочка через новую
+// соседнюю строку остаётся валидной. Один проход обеих строк с двумя курсорами —
+// вместо find_cell_at_logical_col в двойном цикле по колонкам (O(cols^2))
+void repair_vmerge_below(pugi::xml_node above_tr,
+                         pugi::xml_node below_tr,
+                         const detail::DocumentAnchor& anchor) {
+    if (!above_tr) {
+        // Удалена первая строка: моста выше нет ни у кого — каждое продолжение в новой
+        // первой строке становится началом собственного слияния
+        for (pugi::xml_node tc : below_tr.children("w:tc")) {
+            if (has_vmerge(tc) && !is_vmerge_restart(tc)) {
+                TableCell(to_handle(tc), anchor).set_vertical_merge(VerticalMergeType::Restart);
+            }
+        }
+        return;
+    }
+
+    pugi::xml_node above_tc = above_tr.child("w:tc");
+    size_t above_col = 0;
+    size_t below_col = 0;
+
+    for (pugi::xml_node tc : below_tr.children("w:tc")) {
+        const size_t span = grid_span_of(tc);
+        // Курсор верхней строки: до ячейки, пересекающей стартовую колонку нижней
+        while (above_tc && above_col + grid_span_of(above_tc) <= below_col) {
+            above_col += grid_span_of(above_tc);
+            above_tc = above_tc.next_sibling("w:tc");
+        }
+        if (has_vmerge(tc) && !is_vmerge_restart(tc)) {
+            const bool bridged = above_tc && has_vmerge(above_tc);
+            if (!bridged) {
+                TableCell(to_handle(tc), anchor).set_vertical_merge(VerticalMergeType::Restart);
+            }
+        }
+        below_col += span;
+    }
 }
 
 } // namespace
@@ -80,6 +138,8 @@ std::string TableCell::text() const {
 
 void TableCell::set_text(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return;
+    // Проверка ДО очистки содержимого: текст с NUL отклоняется, ячейка не опустошается
+    if (report_embedded_nul(text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node c = node.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
@@ -95,7 +155,9 @@ std::vector<Paragraph> TableCell::paragraphs() const {
     std::vector<Paragraph> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node p : node.children("w:p")) {
+    const auto range = node.children("w:p");
+    res.reserve(static_cast<std::size_t>(std::distance(range.begin(), range.end())));
+    for (pugi::xml_node p : range) {
         res.emplace_back(to_handle(p), m_doc_anchor);
     }
     return res;
@@ -103,6 +165,8 @@ std::vector<Paragraph> TableCell::paragraphs() const {
 
 Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return Paragraph{};
+    // Текст со встроенным NUL отклоняется целиком: абзац не создаётся (ErrorCode::InvalidArgument)
+    if (report_embedded_nul(text, m_doc_anchor)) return Paragraph{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node first_p = node.child("w:p");
     if (first_p && !first_p.next_sibling() && !node.child("w:tbl") &&
@@ -376,7 +440,9 @@ std::vector<TableCell> TableRow::cells() const {
     std::vector<TableCell> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node tc : node.children("w:tc")) {
+    const auto range = node.children("w:tc");
+    res.reserve(static_cast<std::size_t>(std::distance(range.begin(), range.end())));
+    for (pugi::xml_node tc : range) {
         res.emplace_back(to_handle(tc), m_doc_anchor);
     }
     return res;
@@ -396,7 +462,7 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
 
     // Синхронизируем <w:tblGrid> родительской таблицы, если логическое число колонок в строке выросло
     if (pugi::xml_node tbl = node.parent(); tbl && std::strcmp(tbl.name(), "w:tbl") == 0) {
-        const size_t row_cols = count_row_logical_cols(node, m_doc_anchor);
+        const size_t row_cols = count_row_logical_cols(node);
         pugi::xml_node grid = ensure_tblGrid(tbl);
         auto grid_cols_range = grid.children("w:gridCol");
         size_t grid_cols = static_cast<size_t>(std::distance(grid_cols_range.begin(), grid_cols_range.end()));
@@ -470,7 +536,9 @@ std::vector<TableRow> Table::rows() const {
     std::vector<TableRow> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node tr : node.children("w:tr")) {
+    const auto range = node.children("w:tr");
+    res.reserve(static_cast<std::size_t>(std::distance(range.begin(), range.end())));
+    for (pugi::xml_node tr : range) {
         res.emplace_back(to_handle(tr), m_doc_anchor);
     }
     return res;
@@ -505,8 +573,14 @@ TableRow Table::insert_row(size_t index) {
         }
     }
     if (col_twips.empty()) {
+        // Таблица из чужого файла может не иметь <w:tblGrid>: как и add_cell(), создаём сетку
+        // по числу логических колонок таблицы, иначе она так и останется без w:gridCol
         const size_t fallback_cols = std::max<size_t>(1, column_count());
+        pugi::xml_node grid = ensure_tblGrid(node);
         col_twips.assign(fallback_cols, 1440);
+        for (const long long tw : col_twips) {
+            ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(tw);
+        }
     }
 
     pugi::xml_node below_tr = (index > 0 && index < tr_nodes.size()) ? tr_nodes[index] : pugi::xml_node{};
@@ -569,22 +643,14 @@ bool Table::remove_row(size_t index) {
     }
 
     if (index + 1 < tr_nodes.size()) {
-        pugi::xml_node curr_tr = tr_nodes[index];
-        pugi::xml_node next_tr = tr_nodes[index + 1];
-        const size_t total_cols = column_count();
-        for (size_t c = 0; c < total_cols; ++c) {
-            TableCell curr_cell = find_cell_at_logical_col(curr_tr, c, m_doc_anchor);
-            TableCell next_cell = find_cell_at_logical_col(next_tr, c, m_doc_anchor);
-            if (curr_cell && next_cell &&
-                curr_cell.vertical_merge() == VerticalMergeType::Restart &&
-                next_cell.vertical_merge() == VerticalMergeType::Continue) {
-                next_cell.set_vertical_merge(VerticalMergeType::Restart);
-            }
-        }
+        repair_vmerge_below(index > 0 ? tr_nodes[index - 1] : pugi::xml_node{},
+                            tr_nodes[index + 1], m_doc_anchor);
     }
 
     node.remove_child(tr_nodes[index]);
 
+    // Удаление единственной строки заменяет её пустой: по CT_Tbl таблица обязана содержать
+    // хотя бы одну <w:tr>
     if (!node.child("w:tr")) {
         insert_row(0);
     }
@@ -623,7 +689,7 @@ size_t Table::column_count() const noexcept {
         max_cols = static_cast<size_t>(std::distance(children.begin(), children.end()));
     }
     for (pugi::xml_node tr : node.children("w:tr")) {
-        const size_t row_cols = count_row_logical_cols(tr, m_doc_anchor);
+        const size_t row_cols = count_row_logical_cols(tr);
         if (row_cols > max_cols) max_cols = row_cols;
     }
     return max_cols;
@@ -900,7 +966,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                 pugi::xml_node tc;
                 size_t col_start = 0;
                 size_t col_span = 1;
-                bool had_vmerge_restart = false;
+                bool in_vmerge = false; // ячейка входила в вертикальное слияние (Restart или Continue)
             };
             std::vector<RemovedCellInfo> to_remove;
 
@@ -925,7 +991,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                         .tc = tc,
                         .col_start = logical_col,
                         .col_span = cell_span,
-                        .had_vmerge_restart = (cell_wrap.vertical_merge() == VerticalMergeType::Restart)
+                        .in_vmerge = (cell_wrap.vertical_merge() != VerticalMergeType::None)
                     });
                 }
                 logical_col = cell_end_col;
@@ -937,11 +1003,14 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                     TableCell target_cell(to_handle(target_tc), m_doc_anchor);
                     const bool target_has_vmerge = (target_cell.vertical_merge() != VerticalMergeType::None);
 
-                    // Если удаляемая ячейка начинала вертикальное слияние, переводим ячейку строкой ниже
-                    // из Continue в Restart, чтобы не оставлять осиротевший <w:vMerge/> без начала.
+                    // Если удаляемая ячейка входила в вертикальное слияние, цепочка <w:vMerge/> ниже неё
+                    // остаётся без начала: осиротевший Continue Word игнорирует либо требует восстановления.
+                    // Первая ячейка строкей ниже в тех же колонках переводится из Continue в Restart.
+                    // Это нужно и когда удалён Restart, и когда удалён Continue (начало такого слияния
+                    // находится ещё выше, а после горизонтального слияния оно заканчивается строкой выше).
                     if (pugi::xml_node next_tr = tr.next_sibling("w:tr")) {
                         for (const auto& rem : to_remove) {
-                            if (rem.had_vmerge_restart && !target_has_vmerge) {
+                            if (rem.in_vmerge && !target_has_vmerge) {
                                 for (size_t c = rem.col_start; c < rem.col_start + rem.col_span; ++c) {
                                     TableCell below_cell = find_cell_at_logical_col(next_tr, c, m_doc_anchor);
                                     if (below_cell && below_cell.vertical_merge() == VerticalMergeType::Continue) {
@@ -993,6 +1062,16 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
                               "Не удалось выполнить вертикальное слияние: начальная строка выходит за пределы таблицы");
+        }
+        return false;
+    }
+
+    // Границы диапазона проверяются ДО reserve(count): иначе count = SIZE_MAX бросает
+    // std::length_error вместо предусмотренного контрактом false + ErrorCode
+    if (count > row_count()) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidTableCoordinates,
+                              "Диапазон строк вертикального слияния превышает число строк таблицы");
         }
         return false;
     }
@@ -1073,7 +1152,7 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
     }
 
     for (size_t r = top_row; r <= bottom_row; ++r) {
-        const size_t row_cols = count_row_logical_cols(tr_nodes[r], m_doc_anchor);
+        const size_t row_cols = count_row_logical_cols(tr_nodes[r]);
         const LogicalCellInfo left_info = find_logical_cell_info(tr_nodes[r], left_col, m_doc_anchor);
         const LogicalCellInfo right_info = find_logical_cell_info(tr_nodes[r], right_col, m_doc_anchor);
         // Прямоугольник обязан быть выровнен по сетке в КАЖДОЙ строке: ячейка,
