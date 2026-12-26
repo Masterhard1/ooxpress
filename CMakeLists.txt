@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(DocxLite
 
-        VERSION 1.0.0
+        VERSION 0.9.0
 
         DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
 
@@ -210,7 +210,7 @@ set_target_properties(DocxLite PROPERTIES
 
         VERSION ${PROJECT_VERSION}
 
-        SOVERSION 1
+        SOVERSION ${PROJECT_VERSION_MAJOR}
 
 )
 

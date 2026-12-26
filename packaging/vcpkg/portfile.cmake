@@ -3,8 +3,8 @@ vcpkg_from_github(
         REPO Masterhard1/DocxLite
         REF "v${VERSION}"
         # Перед публикацией порта заменить на SHA512 релизного архива:
-        # curl -LO https://github.com/Masterhard1/DocxLite/archive/refs/tags/v1.0.0.tar.gz
-        # vcpkg hash DocxLite-1.0.0.tar.gz
+        # curl -LO https://github.com/Masterhard1/DocxLite/archive/refs/tags/v0.9.0.tar.gz
+        # vcpkg hash DocxLite-0.9.0.tar.gz
         SHA512 0
         HEAD_REF main
 )

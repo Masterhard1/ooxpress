@@ -7,7 +7,7 @@ import os
 
 class DocxLiteConan(ConanFile):
     name = "docxlite"
-    version = "1.0.0"
+    version = "0.9.0"
     description = "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
     license = "MIT"
     url = "https://github.com/Masterhard1/DocxLite"
