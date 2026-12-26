@@ -76,6 +76,8 @@ public:
     bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
     bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
 
+    // Отдельный колонтитул первой страницы раздела (<w:titlePg/>). different_first_page() учитывает
+    // явное отключение w:val="0"/"false"/"off"; set_different_first_page(true) снимает такой атрибут
     void set_different_first_page(bool different = true);
     [[nodiscard]] bool different_first_page() const noexcept;
 };
@@ -106,6 +108,15 @@ public:
     [[nodiscard]] int next_footnote_id() noexcept;
     [[nodiscard]] int next_endnote_id() noexcept;
     [[nodiscard]] int next_comment_id() noexcept;
+
+    // Списки (word/numbering.xml): гарантирует существование определения списка нужного типа
+    // и возвращает numId для w:numPr. Использует уже имеющееся определение подходящего типа
+    // в открытом документе, а при его отсутствии добавляет новое в word/numbering.xml
+    // (оно сохраняется вместе с документом). Paragraph::set_list() вызывает этот метод сам.
+    [[nodiscard]] int ensure_list_definition(ListType type);
+    // Определяет по word/numbering.xml, является ли numId нумерованным списком (false — маркированный
+    // или неизвестный numId). В документе без numbering.xml действует соглашение DocxLite: 1 — bullet, 2 — decimal
+    [[nodiscard]] bool list_numid_is_numbered(int num_id) const;
 
     // Управление лимитами безопасности парсера (защита от ZIP-бомб и переполнения памяти)
     void set_security_limits(const SecurityLimits& limits) noexcept;
@@ -166,13 +177,20 @@ public:
                                const TextStyle& title_style = {.bold = true, .font_size_pt = 16.0, .color_hex = "1F4E79"});
 
     // Явная пересборка кэшированных записей оглавления по текущим заголовкам документа
+    // (вызывается автоматически при save() / save_to_memory()). Номера страниц учитывают разрывы
+    // разделов по их типу (Continuous не начинает новую страницу); для гиперссылки используется
+    // закладка _Toc* заголовка, а не служебная _GoBack. Если заголовков нет, устаревшие записи
+    // заменяются заглушкой, а поле TOC остается доступным для пересчета в Word
     void refresh_table_of_contents();
 
-    // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word
+    // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word.
+    // add_table_of_contents() включает флаг автоматически; для документа без TOC флаг по умолчанию выключен
     void set_update_fields_on_open(bool enable = true) noexcept;
     [[nodiscard]] bool update_fields_on_open() const noexcept;
 
-    // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip
+    // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip:
+    // после open() отсутствующие в файле поля (title, author, company и т.д.) пусты, а не заполнены
+    // значениями по умолчанию; при сохранении связи на docProps добавляются в _rels/.rels, если их не было
     void set_properties(const DocumentProperties& props);
     [[nodiscard]] const DocumentProperties& properties() const noexcept;
 
@@ -195,6 +213,9 @@ public:
                     std::string_view initials = "DL",
                     std::string_view date_iso8601 = "");
     [[nodiscard]] std::vector<CommentInfo> comments() const;
+    // Принимает все правки (<w:ins> сохраняется, <w:del> удаляется) и полностью удаляет комментарии
+    // (word/comments.xml, связи и ссылки на них). Обходятся тело документа, колонтитулы,
+    // сноски и концевые сноски
     void accept_all_revisions_and_strip_comments();
 
     // Управление цветом фона страницы (Page Background)
@@ -226,12 +247,14 @@ public:
     void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
     [[nodiscard]] PageMargins page_margins() const;
 
-    // Управление многоколоночным макетом (колонки)
+    // Управление многоколоночным макетом (колонки). При equal_width = false атрибут
+    // w:equalWidth снимается; columns() корректно читает ST_OnOff ("1"/"true"/"on", "0"/"false"/"off")
     void set_columns(int count, double spacing_pt = 36.0, bool separator_line = false);
     void set_columns(const ColumnsConfig& config);
     [[nodiscard]] ColumnsConfig columns() const;
 
-    // Водяной знак (подложка / Watermark)
+    // Водяной знак (подложка / Watermark). set_watermark() сначала снимает знак со всех разделов,
+    // затем ставит его в колонтитулы КАЖДОГО раздела (Default, а при наличии — FirstPage и EvenPages)
     void set_watermark(const WatermarkOptions& options);
     void set_watermark(std::string_view text, std::string_view color_hex = "D9D9D9",
                        WatermarkLayout layout = WatermarkLayout::Diagonal);
@@ -246,7 +269,8 @@ public:
     bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
     bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
 
-    // Особый колонтитул для первой страницы (титульного листа) и четных/нечетных страниц
+    // Особый колонтитул для первой страницы (титульного листа) и четных/нечетных страниц.
+    // different_first_page() учитывает явное отключение w:val="0"/"false"/"off"
     void set_different_first_page(bool different = true);
     [[nodiscard]] bool different_first_page() const noexcept;
     void set_different_odd_even_pages(bool different = true);
@@ -262,7 +286,12 @@ public:
     // Табличный Mail Merge: клонирование строк <w:tr>, содержащих блочные теги {{#block_name}} ... {{/block_name}}
     std::size_t merge_table_rows(std::string_view block_name, std::span<const TemplateRowData> rows_data);
 
-    // Комбинированный проход шаблонизатора: сначала клонирует блочные строки таблиц, затем выполняет глобальную замену
+    // Комбинированный проход шаблонизатора: сначала клонирует блочные строки таблиц, затем выполняет глобальную замену.
+    // В клонированных строках: перегенерируются wp:docPr/@id, pic:cNvPr/@id и пары w:bookmarkStart/End
+    // (Word считает дубликаты ID повреждением); подставляются данные строки и в текст абзацев,
+    // и в DrawingML/VML (a:t, v:textpath); ключи {{key}} и fallback-виды $key / %key / @key
+    // обрабатываются независимо друг от друга. Глобальная замена клонированные строки не затрагивает
+    // (защита от Second-Order Template Injection).
     std::size_t render_template(
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
@@ -271,6 +300,8 @@ public:
     [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
+    // target обязан быть прямым потомком <w:body> текущего документа. Для абзаца из таблицы,
+    // колонтитула или TextBox возвращается невалидный Paragraph и устанавливается ErrorCode::InvalidArgument
     Paragraph insert_paragraph_before(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     bool remove_paragraph(const Paragraph& target);
@@ -316,7 +347,10 @@ public:
     bool add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
                                std::string_view extension, double width_px, double height_px);
 
-    // Извлечение бинарных данных картинки из документа
+    // Извлечение бинарных данных картинки из документа по archive_path ("word/media/image1.png"),
+    // target_in_word ("media/image1.png") или rel_id ("rId5"). rel_id уникален только внутри своей
+    // части OPC: при совпадении (например, "rId1" в document.xml.rels и в footnotes.xml.rels)
+    // приоритет у связи word/document.xml. Не найдено — пустой вектор
     [[nodiscard]] std::vector<std::uint8_t> extract_image_data(std::string_view rel_id_or_archive_path) const;
 
     // Добавление отдельного абзаца с векторной фигурой

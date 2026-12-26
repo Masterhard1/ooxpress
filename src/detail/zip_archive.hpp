@@ -392,16 +392,23 @@ public:
         return m_finalized;
     }
 
-    void close() noexcept {
+    // Закрывает архив. Для файлового режима возвращает true только если буфер
+    // успешно сброшен на диск и файл закрыт без ошибок (ENOSPC и т.п. дают false).
+    bool close() noexcept {
+        bool flush_ok = true;
         if (m_initialized) {
             mz_zip_writer_end(&m_zip);
             m_initialized = false;
         }
         if (m_file) {
-            std::fclose(m_file);
+            FILE* f = m_file;
             m_file = nullptr;
+            if (std::fflush(f) != 0) flush_ok = false;
+            if (std::ferror(f) != 0) flush_ok = false;
+            if (std::fclose(f) != 0) flush_ok = false;
         }
         m_finalized = false;
+        return flush_ok;
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_initialized; }

@@ -502,6 +502,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_opc_isolation
 
+            test_corrections
+
     )
 
 

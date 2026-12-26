@@ -111,11 +111,16 @@ struct TextStyle {
     std::string style_id;                      // Именованный символьный стиль (<w:rStyle w:val="..."/>)
 };
 
-// Описание пользовательского именованного стиля абзаца или символов для word/styles.xml
+// Описание пользовательского именованного стиля абзаца или символов для word/styles.xml.
+// Повторный вызов Document::add_style() с тем же style_id полностью пересобирает содержимое <w:style>:
+// прошлые w:pPr / w:rPr заменяются новыми (пустой text_style убирает w:rPr), дети записываются
+// в порядке XSD-схемы CT_Style.
 struct StyleDefinition {
     std::string style_id;
     std::string name;
-    std::string based_on = "Normal";
+    std::string based_on = "Normal";           // Базовый стиль; для is_character_style = true значение "Normal"
+                                               // не записывается (ECMA-376 §17.7.4.3: символьный стиль может
+                                               // наследоваться только от другого символьного стиля)
     bool is_character_style = false;
     Alignment alignment = Alignment::Left;
     double space_before_pt = 0.0;
@@ -361,7 +366,10 @@ struct CoverPageData {
     CoverPageStyle style = CoverPageStyle::Modern;
 };
 
-// Метаданные пакета документа (docProps/core.xml и docProps/app.xml)
+// Метаданные пакета документа (docProps/core.xml и docProps/app.xml).
+// Значения ниже — заполнение по умолчанию для НОВОГО документа. После Document::open() поля,
+// которых не было в файле, остаются пустыми (значения по умолчанию не подставляются),
+// поэтому set_properties(properties()) не «восстанавливает» чужие метаданные.
 struct DocumentProperties {
     std::string title = "DocxLite Document";
     std::string subject;

@@ -257,6 +257,10 @@ pugi::xml_node ensure_tblPr(pugi::xml_node tbl);
 pugi::xml_node ensure_tblGrid(pugi::xml_node tbl);
 
 [[nodiscard]] bool check_openxml_toggle(pugi::xml_node node) noexcept;
+// Включение/выключение OpenXML toggle-флага (w:b, w:i, w:titlePg и т.п.).
+// enable=true: возвращает существующий узел, СНИМАЯ явный w:val="0"/"false" (из файла Word),
+// либо создаёт новый узел; enable=false: удаляет узел целиком.
+pugi::xml_node set_toggle_child(pugi::xml_node parent, const char* name, bool enable);
 void write_border_node(pugi::xml_node b, const Border& border, bool include_space = true);
 void init_table_structure(pugi::xml_node tbl, std::size_t rows, std::size_t cols);
 

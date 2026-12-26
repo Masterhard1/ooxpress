@@ -6,6 +6,6 @@ includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 Name: @PROJECT_NAME@
 Description: @PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
-URL: https://github.com/docxlite/docxlite
+URL: https://github.com/Masterhard1/DocxLite
 Libs: -L${libdir} -lDocxLite
 Cflags: -I${includedir} @DOCXLITE_PC_CFLAGS@

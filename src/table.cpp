@@ -318,8 +318,7 @@ CellMargins TableCell::margins() const noexcept {
 void TableCell::set_no_wrap(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node tcPr = ensure_tcPr(to_node(m_handle));
-    if (enable) ensure_child(tcPr, "w:noWrap");
-    else tcPr.remove_child("w:noWrap");
+    set_toggle_child(tcPr, "w:noWrap", enable);
     sort_tcPr(tcPr);
 }
 
@@ -413,8 +412,7 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
 void TableRow::set_header(bool is_header) {
     if (!is_valid()) return;
     pugi::xml_node trPr = ensure_trPr(to_node(m_handle));
-    if (is_header) ensure_child(trPr, "w:tblHeader");
-    else trPr.remove_child("w:tblHeader");
+    set_toggle_child(trPr, "w:tblHeader", is_header);
     sort_trPr(trPr);
 }
 
@@ -426,8 +424,7 @@ bool TableRow::is_header() const noexcept {
 void TableRow::set_cant_split(bool cant_split) {
     if (!is_valid()) return;
     pugi::xml_node trPr = ensure_trPr(to_node(m_handle));
-    if (cant_split) ensure_child(trPr, "w:cantSplit");
-    else trPr.remove_child("w:cantSplit");
+    set_toggle_child(trPr, "w:cantSplit", cant_split);
     sort_trPr(trPr);
 }
 
@@ -657,18 +654,37 @@ TableCell Table::cell(size_t r, size_t c) const {
 void Table::set_column_widths(const std::vector<double>& widths_pt) {
     if (!is_valid() || widths_pt.empty()) return;
     pugi::xml_node node = to_node(m_handle);
+
+    // Текущие ширины <w:tblGrid>: при векторе короче числа логических колонок хвостовые
+    // колонки сохраняют прежнюю ширину вместо удаления — <w:tblGrid> обязан соответствовать
+    // числу логических колонок таблицы, иначе сетка ячеек ломается.
+    std::vector<long long> existing_twips;
+    if (pugi::xml_node grid = node.child("w:tblGrid")) {
+        for (pugi::xml_node gc : grid.children("w:gridCol")) {
+            existing_twips.push_back(gc.attribute("w:w").as_llong(1440));
+        }
+    }
+
+    std::vector<long long> twips;
+    twips.reserve(std::max(widths_pt.size(), existing_twips.size()));
+    long long total_twips = 0;
+    for (double w : widths_pt) {
+        const long long tw = pt_to_twip(std::max(1.0, w));
+        twips.push_back(tw);
+        total_twips += tw;
+    }
+    const size_t logical_cols = column_count();
+    for (size_t i = twips.size(); i < logical_cols; ++i) {
+        const long long tw = (i < existing_twips.size() && existing_twips[i] > 0) ? existing_twips[i] : 1440;
+        twips.push_back(tw);
+        total_twips += tw;
+    }
+
     pugi::xml_node grid = ensure_tblGrid(node);
     while (pugi::xml_node gc = grid.first_child()) {
         grid.remove_child(gc);
     }
-
-    std::vector<long long> twips;
-    twips.reserve(widths_pt.size());
-    long long total_twips = 0;
-    for (double w : widths_pt) {
-        long long tw = pt_to_twip(std::max(1.0, w));
-        twips.push_back(tw);
-        total_twips += tw;
+    for (const long long tw : twips) {
         ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(tw);
     }
 
@@ -983,17 +999,37 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
 
     std::vector<TableCell> target_cells;
     target_cells.reserve(count);
+    size_t first_span = 0;
 
     while (tr && target_cells.size() < count) {
-        TableCell found_cell = find_cell_at_logical_col(tr, col, m_doc_anchor);
-        if (!found_cell) {
+        const LogicalCellInfo info = find_logical_cell_info(tr, col, m_doc_anchor);
+        if (!info.cell) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
                                   "Не удалось найти ячейку в заданной колонке при вертикальном слиянии");
             }
             return false;
         }
-        target_cells.push_back(found_cell);
+        // Согласованность геометрии сетки: под один vMerge можно объединять только ячейки,
+        // начинающиеся ровно с колонки col и имеющие одинаковый gridSpan во всех строках,
+        // иначе объединение накроет строки с колонками разной ширины.
+        if (info.start_col != col) {
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Ячейки вертикального слияния имеют разные стартовые колонки в строках");
+            }
+            return false;
+        }
+        if (first_span == 0) {
+            first_span = info.span;
+        } else if (info.span != first_span) {
+            if (Document* doc = document()) {
+                doc->report_error(ErrorCode::InvalidTableCoordinates,
+                                  "Ячейки вертикального слияния имеют разный gridSpan в строках");
+            }
+            return false;
+        }
+        target_cells.push_back(info.cell);
         tr = tr.next_sibling("w:tr");
     }
 
@@ -1038,10 +1074,20 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
 
     for (size_t r = top_row; r <= bottom_row; ++r) {
         const size_t row_cols = count_row_logical_cols(tr_nodes[r], m_doc_anchor);
-        if (right_col >= row_cols || !find_cell_at_logical_col(tr_nodes[r], left_col, m_doc_anchor)) {
+        const LogicalCellInfo left_info = find_logical_cell_info(tr_nodes[r], left_col, m_doc_anchor);
+        const LogicalCellInfo right_info = find_logical_cell_info(tr_nodes[r], right_col, m_doc_anchor);
+        // Прямоугольник обязан быть выровнен по сетке в КАЖДОЙ строке: ячейка,
+        // покрывающая left_col, начинается ровно с left_col, а ячейка, покрывающая
+        // right_col, заканчивается ровно на right_col (без выхода за границы диапазона).
+        // Иначе горизонтальное слияние даст строки с разными gridSpan и вертикальное
+        // слияние объединило бы колонки разной ширины (или сломалось посреди транзакции).
+        if (right_col >= row_cols || !left_info.cell || !right_info.cell ||
+            left_info.start_col != left_col ||
+            right_info.start_col + right_info.span - 1 != right_col) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Диапазон колонок merge_range выходит за пределы одной из строк таблицы");
+                                  "Диапазон колонок merge_range выходит за пределы одной из строк таблицы "
+                                  "(или не выровнен по сетке w:tblGrid)");
             }
             return false;
         }

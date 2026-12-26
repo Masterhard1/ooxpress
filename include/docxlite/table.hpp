@@ -162,7 +162,9 @@ public:
     [[nodiscard]] size_t column_count() const noexcept;
     [[nodiscard]] TableCell cell(size_t row_idx, size_t col_idx) const;
 
-    // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек
+    // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек.
+    // Если widths_pt короче числа логических колонок таблицы, остальные <w:gridCol> сохраняют
+    // прежнюю ширину (число колонок сетки не уменьшается)
     void set_column_widths(const std::vector<double>& widths_pt);
     [[nodiscard]] std::vector<double> column_widths() const;
     [[nodiscard]] std::vector<double> get_column_widths() const { return column_widths(); }
@@ -192,7 +194,11 @@ public:
     void set_border(BorderPosition pos, const Border& border);
     void clear_borders();
 
-    // Высокоуровневое объединение ячеек по горизонтали, вертикали и прямоугольному диапазону
+    // Высокоуровневое объединение ячеек по горизонтали, вертикали и прямоугольному диапазону.
+    // merge_cells_vertical() объединяет только ячейки, которые во всех строках начинаются с одной
+    // логической колонки и имеют одинаковый gridSpan; merge_range() дополнительно требует, чтобы
+    // обе границы диапазона совпадали с границами ячеек в каждой строке. При нарушении возвращается
+    // false и устанавливается ErrorCode::InvalidTableCoordinates, таблица не изменяется
     bool merge_cells_horizontal(size_t row, size_t start_col, size_t span);
     bool merge_cells_vertical(size_t col, size_t start_row, size_t count);
     bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);

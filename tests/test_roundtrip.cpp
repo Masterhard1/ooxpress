@@ -57,10 +57,11 @@ int main() {
             .company = "DocxLite Labs"
         });
 
-        // По умолчанию update_fields_on_open == false (включается явно через set_update_fields_on_open)
+        // По умолчанию update_fields_on_open == false, но add_table_of_contents() обязан
+        // включать <w:updateFields w:val="true"/> в settings.xml (контракт document.hpp/README)
         TEST_CHECK(!doc.update_fields_on_open());
         doc.add_table_of_contents("Содержание документа", 3);
-        TEST_CHECK(!doc.update_fields_on_open());
+        TEST_CHECK(doc.update_fields_on_open());
         doc.set_update_fields_on_open(true);
         TEST_CHECK(doc.update_fields_on_open());
 

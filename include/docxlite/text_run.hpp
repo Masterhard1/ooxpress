@@ -47,6 +47,9 @@ public:
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
+    // Логические атрибуты форматирования (toggle-флаги OpenXML). Сеттеры со значением true снимают
+    // явное отключение w:val="0"/"false"/"off", оставшееся от исходного файла Word, поэтому
+    // set_bold(true) гарантированно включает свойство и на открытых документах
     [[nodiscard]] bool is_bold() const noexcept;
     void set_bold(bool enable);
 

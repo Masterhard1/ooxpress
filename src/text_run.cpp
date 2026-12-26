@@ -157,16 +157,16 @@ void TextRun::set_style(const TextStyle& s) {
     }
 
     if (s.bold) {
-        ensure_child(rPr, "w:b");
-        ensure_child(rPr, "w:bCs");
+        set_toggle_child(rPr, "w:b", true);
+        set_toggle_child(rPr, "w:bCs", true);
     } else {
         rPr.remove_child("w:b");
         rPr.remove_child("w:bCs");
     }
 
     if (s.italic) {
-        ensure_child(rPr, "w:i");
-        ensure_child(rPr, "w:iCs");
+        set_toggle_child(rPr, "w:i", true);
+        set_toggle_child(rPr, "w:iCs", true);
     } else {
         rPr.remove_child("w:i");
         rPr.remove_child("w:iCs");
@@ -179,7 +179,7 @@ void TextRun::set_style(const TextStyle& s) {
     }
 
     if (s.strikethrough) {
-        ensure_child(rPr, "w:strike");
+        set_toggle_child(rPr, "w:strike", true);
     } else {
         rPr.remove_child("w:strike");
     }
@@ -293,13 +293,8 @@ void TextRun::set_bold(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node rPr = ensure_rPr(node);
-    if (enable) {
-        ensure_child(rPr, "w:b");
-        ensure_child(rPr, "w:bCs");
-    } else {
-        rPr.remove_child("w:b");
-        rPr.remove_child("w:bCs");
-    }
+    set_toggle_child(rPr, "w:b", enable);
+    set_toggle_child(rPr, "w:bCs", enable);
     sort_rPr(rPr);
 }
 
@@ -312,13 +307,8 @@ void TextRun::set_italic(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node rPr = ensure_rPr(node);
-    if (enable) {
-        ensure_child(rPr, "w:i");
-        ensure_child(rPr, "w:iCs");
-    } else {
-        rPr.remove_child("w:i");
-        rPr.remove_child("w:iCs");
-    }
+    set_toggle_child(rPr, "w:i", enable);
+    set_toggle_child(rPr, "w:iCs", enable);
     sort_rPr(rPr);
 }
 
@@ -345,8 +335,7 @@ void TextRun::set_strikethrough(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node rPr = ensure_rPr(node);
-    if (enable) ensure_child(rPr, "w:strike");
-    else rPr.remove_child("w:strike");
+    set_toggle_child(rPr, "w:strike", enable);
     sort_rPr(rPr);
 }
 

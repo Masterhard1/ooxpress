@@ -575,6 +575,18 @@ std::string sanitize_hex_color(std::string_view hex, std::string_view fallback) 
     return std::string(fallback);
 }
 
+namespace {
+// Длина UTF-8 последовательности, начинающейся с байта c (1 для ASCII и некорректных байтов).
+std::size_t utf8_sequence_length(char c) noexcept {
+    const auto uc = static_cast<unsigned char>(c);
+    if (uc < 0x80) return 1;
+    if ((uc & 0xE0) == 0xC0) return 2;
+    if ((uc & 0xF0) == 0xE0) return 3;
+    if ((uc & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+} // namespace
+
 std::string sanitize_bookmark_name(std::string_view name) {
     while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) {
         name.remove_prefix(1);
@@ -584,20 +596,32 @@ std::string sanitize_bookmark_name(std::string_view name) {
     }
     if (name.empty()) return {};
 
+    // Лимит в 40 байт соблюдается, но резка выполняется по границе UTF-8 кодовой точки,
+    // чтобы не получить невалидный XML с разрезанной многобайтовой последовательностью.
     std::string res;
     res.reserve(std::min<std::size_t>(name.size(), 40));
-    for (char c : name) {
-        if (res.size() >= 40) break;
-        const auto uc = static_cast<unsigned char>(c);
-        if (std::isspace(uc) || c == '"' || c == '\'' || c == '<' || c == '>' || c == '&') {
+    for (std::size_t i = 0; i < name.size(); ) {
+        const std::size_t seq = utf8_sequence_length(name[i]);
+        if (res.size() + seq > 40) break;
+        const auto uc = static_cast<unsigned char>(name[i]);
+        if (seq == 1 && (std::isspace(uc) || name[i] == '"' || name[i] == '\'' ||
+                         name[i] == '<' || name[i] == '>' || name[i] == '&')) {
             res.push_back('_');
         } else {
-            res.push_back(c);
+            res.append(name.substr(i, seq));
         }
+        i += seq;
     }
     if (!res.empty() && std::isdigit(static_cast<unsigned char>(res.front()))) {
+        if (res.size() >= 40) {
+            // Убираем последнюю кодовую точку целиком, чтобы '_' уложился в лимит.
+            std::size_t last = res.size() - 1;
+            while (last > 0 && (static_cast<unsigned char>(res[last]) & 0xC0) == 0x80) {
+                --last;
+            }
+            res.resize(last);
+        }
         res.insert(res.begin(), '_');
-        if (res.size() > 40) res.resize(40);
     }
     return res;
 }
@@ -900,6 +924,20 @@ bool check_openxml_toggle(pugi::xml_node node) noexcept {
     if (!attr) return true;
     std::string_view val = attr.as_string();
     return !(val == "0" || val == "false" || val == "off" || val == "none");
+}
+
+pugi::xml_node set_toggle_child(pugi::xml_node parent, const char* name, bool enable) {
+    if (!parent) return {};
+    if (!enable) {
+        parent.remove_child(name);
+        return {};
+    }
+    pugi::xml_node node = parent.child(name);
+    if (!node) node = parent.append_child(name);
+    // Явный w:val="0"/"false"/"off" в существующем узле (например, из файла Word) означал
+    // выключенный флаг и без удаления перебивал бы включение.
+    node.remove_attribute("w:val");
+    return node;
 }
 
 void write_border_node(pugi::xml_node b, const Border& border, bool include_space) {

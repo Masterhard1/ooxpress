@@ -10,8 +10,8 @@ class DocxLiteConan(ConanFile):
     version = "1.0.0"
     description = "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
     license = "MIT"
-    url = "https://github.com/docxlite/docxlite"
-    homepage = "https://github.com/docxlite/docxlite"
+    url = "https://github.com/Masterhard1/DocxLite"
+    homepage = "https://github.com/Masterhard1/DocxLite"
     topics = ("docx", "openxml", "ecma-376", "word", "document", "cpp20")
     package_type = "library"
 

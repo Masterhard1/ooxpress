@@ -652,6 +652,11 @@ ListType Paragraph::list_type() const noexcept {
     if (!numPr) return ListType::None;
     const int num_id = numPr.child("w:numId").attribute("w:val").as_int(0);
     if (num_id <= 0) return ListType::None;
+    // Тип списка определяется семантически по numbering.xml: numId в существующих
+    // файлах Word может ссылаться на любое определение, а не только на 1/2.
+    if (const Document* doc = document()) {
+        return doc->list_numid_is_numbered(num_id) ? ListType::Numbered : ListType::Bulleted;
+    }
     return (num_id == 2) ? ListType::Numbered : ListType::Bulleted;
 }
 
@@ -668,9 +673,16 @@ void Paragraph::set_list(ListType type, int level) {
         pPr.remove_child("w:numPr");
         return;
     }
+    // numId не зашит: берём существующее (или добавляем новое) определение списка
+    // нужного типа в word/numbering.xml, чтобы списки работали и на файлах Word,
+    // где numId 1/2 могут означать другой тип или отсутствовать вовсе.
+    int num_id = (type == ListType::Numbered) ? 2 : 1;
+    if (Document* doc = document()) {
+        num_id = doc->ensure_list_definition(type);
+    }
     pugi::xml_node numPr = ensure_child(pPr, "w:numPr");
     ensure_attr(ensure_child(numPr, "w:ilvl"), "w:val").set_value(std::clamp(level, 0, 8));
-    ensure_attr(ensure_child(numPr, "w:numId"), "w:val").set_value((type == ListType::Numbered) ? 2 : 1);
+    ensure_attr(ensure_child(numPr, "w:numId"), "w:val").set_value(num_id);
     sort_pPr(pPr);
 }
 
@@ -995,8 +1007,7 @@ bool Paragraph::has_page_break() const noexcept {
 void Paragraph::set_page_break_before(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node pPr = ensure_pPr(to_node(m_handle));
-    if (enable) ensure_child(pPr, "w:pageBreakBefore");
-    else pPr.remove_child("w:pageBreakBefore");
+    set_toggle_child(pPr, "w:pageBreakBefore", enable);
     sort_pPr(pPr);
 }
 
@@ -1008,8 +1019,7 @@ bool Paragraph::page_break_before() const noexcept {
 void Paragraph::set_keep_with_next(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node pPr = ensure_pPr(to_node(m_handle));
-    if (enable) ensure_child(pPr, "w:keepNext");
-    else pPr.remove_child("w:keepNext");
+    set_toggle_child(pPr, "w:keepNext", enable);
     sort_pPr(pPr);
 }
 
@@ -1021,8 +1031,7 @@ bool Paragraph::keep_with_next() const noexcept {
 void Paragraph::set_keep_lines_together(bool enable) {
     if (!is_valid()) return;
     pugi::xml_node pPr = ensure_pPr(to_node(m_handle));
-    if (enable) ensure_child(pPr, "w:keepLines");
-    else pPr.remove_child("w:keepLines");
+    set_toggle_child(pPr, "w:keepLines", enable);
     sort_pPr(pPr);
 }
 
@@ -1189,8 +1198,12 @@ void Paragraph::add_page_number_fields(std::string_view prefix,
                                        const TextStyle& style) {
     if (!prefix.empty()) add_run(prefix, style);
     add_page_number(style);
-    if (!infix.empty()) add_run(infix, style);
-    add_total_pages(style);
+    // NUMPAGES — поле «всего страниц»: без разделителя infix склейка PAGE+NUMPAGES
+    // дала бы «Стр. 210» вместо «Стр. 2», поэтому при пустом infix не добавляется.
+    if (!infix.empty()) {
+        add_run(infix, style);
+        add_total_pages(style);
+    }
     if (!suffix.empty()) add_run(suffix, style);
 }
 

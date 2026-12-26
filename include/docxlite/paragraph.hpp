@@ -77,7 +77,10 @@ public:
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
-    // Маркированные и нумерованные списки (level: 0..8 — уровень вложенности списка)
+    // Маркированные и нумерованные списки (level: 0..8 — уровень вложенности списка).
+    // set_list() берёт numId из word/numbering.xml открытого документа (добавляя определение
+    // нужного типа, если его нет), поэтому корректно работает и в файлах, созданных не в DocxLite;
+    // list_type() определяет тип по numFmt этого numId
     [[nodiscard]] ListType list_type() const noexcept;
     [[nodiscard]] int list_level() const noexcept;
     void set_list(ListType type, int level = 0);
@@ -164,6 +167,9 @@ public:
     // Динамическая нумерация страниц (поля OpenXML PAGE и NUMPAGES)
     TextRun add_page_number(const TextStyle& style = {});
     TextRun add_total_pages(const TextStyle& style = {});
+    // Добавляет prefix + PAGE [+ infix + NUMPAGES] + suffix. Поле NUMPAGES и разделитель infix
+    // добавляются только при непустом infix, поэтому с параметрами по умолчанию выводится
+    // только номер текущей страницы (без склейки «11» из PAGE и NUMPAGES)
     void add_page_number_fields(std::string_view prefix = "",
                                 std::string_view infix = "",
                                 std::string_view suffix = "",

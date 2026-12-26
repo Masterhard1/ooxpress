@@ -39,7 +39,8 @@ It requires zero external system dependencies, no COM automation, and no install
 * **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
 * **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)` and automatically invalidates stale handles when a document is reopened or cleared.
 * **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `DocxLite` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
-* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers.
+* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy (no "unreadable content" in Word).
+* **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
 * **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
 
 ---
@@ -48,13 +49,13 @@ It requires zero external system dependencies, no COM automation, and no install
 
 | Module | Supported Capabilities |
 | :--- | :--- |
-| **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`); configurable `SecurityLimits`. |
+| **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`, with relationships added to `_rels/.rels` on save); configurable `SecurityLimits`; if the temporary file cannot be fully written (e.g. disk full), the existing target file is left untouched. |
 | **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations; section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
-| **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`). |
-| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style`); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists. |
-| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), and `render_template`; split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
-| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`). |
-| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging; dynamic row insertion/removal (`insert_row`, `remove_row`) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
+| **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`, rebuilt on `save()` with correct handling of `Continuous` section breaks); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`) applied to every section. |
+| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list` / `list_type` driven by the document's `word/numbering.xml`). |
+| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), and `render_template`; `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
+| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes. |
+| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table); dynamic row insertion/removal (`insert_row`, `remove_row`) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
 | **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices. |
 | **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with data extraction. |
 
@@ -68,7 +69,7 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ### Standalone Build & Test Suite
 ```bash
-git clone https://github.com/docxlite/docxlite.git
+git clone https://github.com/Masterhard1/DocxLite.git
 cd docxlite
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
 cmake --build build --parallel
@@ -157,6 +158,8 @@ doc.render_template(global_fields, {{"items", item_rows}});
 doc.save("invoice_filled.docx");
 ```
 
+Inside a block, row data is substituted both into paragraph text and into DrawingML/VML text (`<a:t>`, `v:textpath/@string`). Row keys may be written as `{{key}}` or plain `key`; keys of the form `$key`, `%key`, `@key` are additionally matched as bare substrings, independently of whether any `{{...}}` placeholder fired in the same paragraph. Cloned rows receive unique `wp:docPr/@id`, `pic:cNvPr/@id`, and `w:bookmarkStart`/`w:bookmarkEnd` pairs, and global replacements skip them, so row data can never be re-evaluated as a template.
+
 ---
 
 ### 3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)
@@ -213,7 +216,7 @@ hdr.add_paragraph("DocxLite Specification", {.italic = true, .color_hex = "59595
 auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
 ftr.add_page_number(docxlite::Alignment::Center, "Page ", " of ", "");
 
-// Diagonal VML WordArt watermark
+// Diagonal VML WordArt watermark — placed into the headers of every section
 doc.set_watermark("CONFIDENTIAL", "D9D9D9", docxlite::WatermarkLayout::Diagonal);
 ```
 
@@ -234,13 +237,17 @@ doc.add_style({
     .text_style = {.italic = true, .font_size_pt = 11.5, .color_hex = "1F4E79"}
 });
 
-// Heading with an internal Bookmark
+// Calling add_style again with the same style_id fully replaces the style content.
+// For is_character_style = true, inheritance from "Normal" is not written (ECMA-376 §17.7.4.3)
+
+// Heading with an internal Bookmark; names are trimmed to 40 bytes on a UTF-8 character boundary
 auto h1 = doc.add_paragraph("1. General Provisions");
 h1.set_heading_level(1);
 h1.set_keep_with_next(true);
 doc.add_bookmark(h1, "sec_general");
 
-// Positional paragraph insertion (before/after any target paragraph)
+// Positional paragraph insertion (before/after a target paragraph). The target must be a direct
+// child of body; otherwise an invalid Paragraph is returned with ErrorCode::InvalidArgument
 auto p_intro = doc.insert_paragraph_after(h1, "Introductory callout paragraph.");
 p_intro.set_style_id("CalloutQuote");
 
@@ -253,6 +260,8 @@ doc.add_hyperlink(p_nav, "ECMA-376 Standard", "https://ecma-international.org");
 // Multilevel lists
 auto li = doc.add_paragraph("Numbered list item");
 li.set_list(docxlite::ListType::Numbered, /*level=*/0);
+// set_list() also works on files authored in Word: the numId comes from the existing
+// word/numbering.xml (or a matching list definition is added); list_type() reads that numId's numFmt
 ```
 
 ---
@@ -265,7 +274,8 @@ p.add_footnote("Bottom-of-page footnote reference.");
 p.add_endnote("End-of-document endnote reference.");
 p.add_comment("Verified against schema.", "Reviewer", "RV");
 
-// Accept all tracked insertions (<w:ins>), strip deletions (<w:del>), and remove all comments
+// Accept all tracked insertions (<w:ins>), strip deletions (<w:del>), and remove all comments.
+// Covers the document body, headers/footers, footnotes, and endnotes
 doc.accept_all_revisions_and_strip_comments();
 ```
 
@@ -298,6 +308,8 @@ tbl.merge_range(1, 1, 2, 2);
 // Dynamically insert a row while automatically extending active vertical merges (<w:vMerge>)
 tbl.insert_row(2);
 ```
+
+Vertical and rectangular merges validate grid alignment first: in every row the merged cells must start at the same logical column and share the same `gridSpan`. A misaligned range returns `false` with `ErrorCode::InvalidTableCoordinates` and leaves the table unchanged. `set_column_widths()` with a vector shorter than the column count only updates the listed widths and keeps the remaining `<w:gridCol>` elements.
 
 ---
 
@@ -366,6 +378,18 @@ if (!doc.open("untrusted.docx")) {
 }
 ```
 
+Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()`:
+
+| Code | Situation |
+| :--- | :--- |
+| `FileNotFound` | The file does not exist at the given path |
+| `FileAccessDenied` | Access is denied, including a file locked by another program (open in Word) |
+| `InvalidZipArchive` | The file is not a ZIP container or is corrupted |
+| `InvalidArgument` | Invalid parameters, e.g. `insert_paragraph_before/after` for a paragraph outside `body` |
+| `InvalidTableCoordinates` | Out-of-grid table coordinates or a misaligned merge range |
+| `SecurityViolation`, `DecompressionLimitExceeded` | Path traversal in `.rels`, `SecurityLimits` exceeded, ZIP bomb |
+| `ZipFinalizationFailed`, `TempFileRenameFailed` | The archive could not be finalized or moved atomically; the existing target file stays unchanged |
+
 ---
 
 ## Internal Architecture & Reliability Guarantees
@@ -375,7 +399,9 @@ if (!doc.open("untrusted.docx")) {
 2. **Active Anchor Rotation (`DocumentAnchorPtr`)**  
    Each `Document` manages an indirect heap anchor. Moving a `Document` updates the anchor target seamlessly, while calling `open()`, `open_from_memory()`, or `create_empty()` retires and nulls the previous anchor so stale wrapper handles immediately report `is_valid() == false`.
 3. **Deterministic XSD Sorting & OPC Garbage Collection**  
-   During `save()`, `Document` thread-safely purges unreferenced relationships and orphaned media entries (`purge_unused_resources`), ensures non-empty `<w:hdr>` / `<w:ftr>` and `<w:txbxContent>` containers, and sorts all property bags to match ECMA-376 schemas.
+   During `save()`, `Document` thread-safely purges unreferenced relationships and orphaned media entries (`purge_unused_resources`), ensures non-empty `<w:hdr>` / `<w:ftr>` and `<w:txbxContent>` containers, and sorts all property bags to match ECMA-376 schemas. Orphaned footnotes and comments are removed before the media pass, so the images and relationships that belonged to them leave the package as well.
+4. **Atomic Save Without Data Loss**  
+   `save()` writes to a temporary file and replaces the target only after the ZIP is finalized and OS buffers are flushed (`fflush`/`fclose`). On any write error the truncated archive is never renamed over the target, and the temporary file is deleted.
 
 ---
 
@@ -383,6 +409,8 @@ if (!doc.open("untrusted.docx")) {
 
 ```text
 DocxLite/
+├── AGENT.md                    # Project overview and agent working rules
+├── CORRECTIONS.md              # Review fix checklist (all items completed)
 ├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
 ├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
 ├── include/docxlite/           # Modular C++20 Public API Headers
@@ -399,7 +427,7 @@ DocxLite/
 ├── scripts/                    # Automated XSD & headless LibreOffice PDF validator
 ├── src/                        # Implementation translation units (*.cpp)
 │   └── detail/                 # Private Core: XSD sorters and streaming RAII ZIP guards
-├── tests/                      # Modular unit tests and fuzzing targets (tests/fuzz/)
+├── tests/                      # Unit tests, CORRECTIONS.md regressions (test_corrections.cpp), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
 ├── conanfile.py                # Conan 2 package recipe
