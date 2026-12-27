@@ -13,6 +13,9 @@
 #include <ctime>
 #include <format>
 #include <limits>
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,6 +27,17 @@ namespace docxlite::detail {
 struct AnchorBlock {
     std::atomic<Document*> owner{nullptr};
     std::atomic<std::size_t> ref_count{1};
+    // Эпоха DOM: увеличивается при каждом структурном удалении поддеревьев (remove_table,
+    // remove_paragraph, remove_row, clear, set_text/remove_run с удалением поддеревьев и т.п.).
+    // Обёртки захватывают значение при создании
+    std::atomic<std::uint64_t> dom_epoch{0};
+    // Tombstone-реестр удалённых узлов: указатель -> эпоха удаления. is_valid() обёртки
+    // проверяет, не был ли ЕЁ узел удалён после захвата эпохи (защита от Use-After-Free
+    // на освобождённых pugixml-узлах). Указатели из реестра могут переиспользоваться
+    // аллокатором pugixml: повторная вставка с новой эпохой перезаписывает tombstone,
+    // а запись с эпохой МЕНЬШЕ захваченной не инвалидирует обёртку, созданную после reuse
+    mutable std::shared_mutex retired_mutex;
+    std::unordered_map<const void*, std::uint64_t> retired_nodes;
 
     explicit AnchorBlock(Document* initial_owner) noexcept : owner(initial_owner) {}
 };
@@ -58,6 +72,51 @@ DocumentAnchor create_document_anchor(Document* initial_owner) noexcept {
 void anchor_set_owner(AnchorBlock* block, Document* new_owner) noexcept {
     if (block) {
         block->owner.store(new_owner, std::memory_order_release);
+    }
+}
+
+std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept {
+    return block ? block->dom_epoch.load(std::memory_order_acquire) : 0;
+}
+
+void anchor_bump_dom_epoch(AnchorBlock* block) noexcept {
+    if (block) {
+        block->dom_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
+}
+
+// Верхняя граница tombstone-реестра: при длительном churn (сотни тысяч create/remove) реестр
+// сбрасывается целиком — защита от неограниченного роста памяти ценой потери старых tombstone
+constexpr std::size_t kMaxRetiredNodes = 262144;
+
+bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept {
+    if (!block || !node_ptr) return false;
+    std::shared_lock<std::shared_mutex> lock(block->retired_mutex);
+    const auto it = block->retired_nodes.find(node_ptr);
+    return it != block->retired_nodes.end() && it->second > since_epoch;
+}
+
+void anchor_retire_subtree(AnchorBlock* block, pugi::xml_node subtree) noexcept {
+    if (!block || !subtree) return;
+    const std::uint64_t removal_epoch = block->dom_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+
+    std::vector<std::pair<const void*, std::uint64_t>> retired;
+    retired.reserve(16);
+    if (const void* root_ptr = subtree.internal_object()) {
+        retired.emplace_back(root_ptr, removal_epoch);
+    }
+    for_each_descendant(subtree, [&](pugi::xml_node cur) noexcept {
+        if (const void* ptr = cur.internal_object()) {
+            retired.emplace_back(ptr, removal_epoch);
+        }
+    });
+
+    std::unique_lock<std::shared_mutex> lock(block->retired_mutex);
+    if (block->retired_nodes.size() + retired.size() > kMaxRetiredNodes) {
+        block->retired_nodes.clear();
+    }
+    for (const auto& [ptr, epoch] : retired) {
+        block->retired_nodes[ptr] = epoch;
     }
 }
 
@@ -517,6 +576,20 @@ pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexce
     return found;
 }
 
+bool subtree_contains_table(pugi::xml_node root) noexcept {
+    if (!root) return false;
+    if (std::strcmp(root.name(), "w:tbl") == 0) return true;
+    bool found = false;
+    for_each_descendant(root, [&](pugi::xml_node cur) noexcept -> bool {
+        if (std::strcmp(cur.name(), "w:tbl") == 0) {
+            found = true;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
 std::size_t generate_unique_drawing_id() noexcept {
     constexpr std::size_t kMaxDrawingId = static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
     std::size_t cur = g_drawing_id.load(std::memory_order_relaxed);
@@ -928,6 +1001,15 @@ bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
         }
     }
     return true;
+}
+
+std::string ascii_lower_key(std::string_view s) {
+    std::string key;
+    key.reserve(s.size());
+    for (char c : s) {
+        key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return key;
 }
 
 bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor) {

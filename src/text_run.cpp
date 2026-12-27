@@ -11,7 +11,9 @@ namespace docxlite {
 using namespace detail;
 
 TextRun::TextRun(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 std::string TextRun::text() const {
     std::string res;

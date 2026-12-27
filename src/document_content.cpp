@@ -27,6 +27,12 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
                                 const TextStyle& style,
                                 std::string_view tooltip) {
     if (!m_impl || !target_paragraph) return TextRun{};
+    // Связь регистрируется в rels этого документа: чужой абзац-якорь вставил бы
+    // в чужой DOM ссылку на несуществующую здесь связь
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return TextRun{};
+    }
     if (!url.empty() && url.front() == '#') {
         return add_internal_hyperlink(target_paragraph, text, url.substr(1), style, tooltip);
     }
@@ -86,6 +92,11 @@ Paragraph Document::add_internal_hyperlink(std::string_view text,
 
 int Document::add_bookmark(Paragraph target_paragraph, std::string_view bookmark_name) {
     if (!m_impl || !target_paragraph) return -1;
+    // Закладка вставляется в DOM абзаца-якоря: чужой абзац скрыто мутировал бы чужой документ
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return -1;
+    }
     const int id = next_bookmark_id();
     return target_paragraph.add_bookmark(bookmark_name, id);
 }
@@ -191,6 +202,12 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
         m_impl->set_error(ErrorCode::InvalidArgument, "invalid image data or target paragraph for image insertion");
         return false;
     }
+    // Картинка и её связь записываются в этот документ: чужой абзац-якорь вставил бы
+    // в чужой DOM ссылку на несуществующую здесь картинку
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return false;
+    }
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedMedia m;
     m.rel_id = std::format("rIdImg{}", uid);
@@ -204,7 +221,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     const auto* pbytes = static_cast<const std::uint8_t*>(data);
     m.data.assign(pbytes, pbytes + size_bytes);
 
-    m_impl->m_removed_archive_files.erase(m.archive_path);
+    m_impl->m_removed_archive_files.erase(ascii_lower_key(m.archive_path));
 
     pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
     m.in_secondary_part = m_impl->register_relationship_for_node(

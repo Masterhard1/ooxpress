@@ -24,6 +24,12 @@ using namespace detail;
 
 bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     if (!m_impl || !target_paragraph) return false;
+    // Диаграмма и её связь живут в этом документе: чужой абзац-якорь вставил бы
+    // ссылку на несуществующую часть в DOM чужого документа
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return false;
+    }
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedChart c;
     c.rel_id = std::format("rIdChart{}", uid);
@@ -121,7 +127,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     c.parsed.width_px = c.width_px;
     c.parsed.height_px = c.height_px;
 
-    m_impl->m_removed_archive_files.erase(c.archive_path);
+    m_impl->m_removed_archive_files.erase(ascii_lower_key(c.archive_path));
 
     pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
     c.in_secondary_part = m_impl->register_relationship_for_node(

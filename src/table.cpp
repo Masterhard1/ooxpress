@@ -163,13 +163,19 @@ void repair_vmerge_below(pugi::xml_node above_tr,
 } // namespace
 
 TableCell::TableCell(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 TableRow::TableRow(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 Table::Table(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 // ============================================================================
 // TableCell Implementation (Tables Pro)
@@ -191,6 +197,13 @@ void TableCell::set_text(std::string_view text, const TextStyle& style) {
     for (pugi::xml_node c = node.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
         if (std::strcmp(c.name(), "w:tcPr") != 0) {
+            if (subtree_contains_table(c)) {
+                // В кэше структуры таблиц остаются указатели на освобождённые узлы
+                invalidate_table_structure_cache(document());
+            }
+            // Tombstone ДО remove_child: pugixml освобождает поддерево сразу при удалении.
+            // Обёртки на удалённые абзацы/прогоны/вложенные таблицы становятся невалидными
+            anchor_retire_subtree(m_doc_anchor.raw_block(), c);
             node.remove_child(c);
         }
         c = next;
@@ -735,6 +748,9 @@ bool Table::remove_row(size_t index) {
             if (below_tr) {
                 repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
             }
+            // Tombstone ДО remove_child: pugixml освобождает поддерево сразу при удалении.
+            // Обёртки на удалённую строку и её узлы становятся невалидными
+            anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
             node.remove_child(victim);
             cached->rows.erase(cached->rows.begin() + static_cast<std::ptrdiff_t>(index));
         }
@@ -756,6 +772,8 @@ bool Table::remove_row(size_t index) {
         if (below_tr) {
             repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
         }
+        // Tombstone ДО remove_child — см. ветку с кэшем
+        anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
         node.remove_child(victim);
     }
 

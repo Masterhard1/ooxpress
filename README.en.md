@@ -38,7 +38,7 @@ It requires zero external system dependencies, no COM automation, and no install
 ## Why DocxLite?
 
 * **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
-* **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)` and automatically invalidates stale handles when a document is reopened or cleared.
+* **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)`, automatically invalidates stale handles when a document is reopened, and detects structural deletions (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, subtree-removing `set_text`): a wrapper whose node was removed reports `is_valid() == false`.
 * **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `DocxLite` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
 * **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy (no "unreadable content" in Word).
 * **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
@@ -80,7 +80,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 ### Building & Running Benchmarks
-Benchmarks (`benchmarks/benchmark_docxlite.cpp`) are built with the `DOCXLITE_BUILD_BENCHMARKS` option (enabled by default) and are not part of `ctest` — a standalone target for manual performance measurements:
+Benchmarks (`benchmarks/benchmark_docxlite.cpp`) are built with the `DOCXLITE_BUILD_BENCHMARKS` option (enabled by default for root-project builds) and are not part of `ctest` — a standalone target for manual performance measurements:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON
@@ -102,7 +102,10 @@ In your `CMakeLists.txt`:
 find_package(DocxLite CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
 
-# Option 2: Vendored source tree
+# Option 2: Vendored source tree.
+# When included via add_subdirectory, tests, examples and benchmarks are not built
+# by default (DOCXLITE_BUILD_TESTS / DOCXLITE_BUILD_EXAMPLES /
+# DOCXLITE_BUILD_BENCHMARKS default to ON only in the root project)
 add_subdirectory(external/docxlite)
 target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
 ```

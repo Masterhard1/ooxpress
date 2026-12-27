@@ -152,6 +152,9 @@
 #	define PUGIXML_CHAR char
 #endif
 
+// Vendored pugixml изолируется во внешнем namespace docxlite_pugi: символы не конфликтуют
+// с pugixml приложения при статической линковке (CORRECTIONS.md, пункт 8).
+namespace docxlite_pugi {
 namespace pugi
 {
 	// Character type used for all internal storage and operations; depends on PUGIXML_WCHAR_MODE
@@ -1549,13 +1552,14 @@ namespace pugi
 	deallocation_function PUGIXML_FUNCTION get_memory_deallocation_function();
 }
 
+} // namespace docxlite_pugi — MSVC/ICC и SUNPRO workaround-блоки namespace std остаются в глобальной области
 #if !defined(PUGIXML_NO_STL) && (defined(_MSC_VER) || defined(__ICC))
 namespace std
 {
 	// Workarounds for (non-standard) iterator category detection for older versions (MSVC7/IC8 and earlier)
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const pugi::xml_node_iterator&);
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const pugi::xml_attribute_iterator&);
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const pugi::xml_named_node_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const docxlite_pugi::pugi::xml_node_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const docxlite_pugi::pugi::xml_attribute_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION _Iter_cat(const docxlite_pugi::pugi::xml_named_node_iterator&);
 }
 #endif
 
@@ -1563,10 +1567,15 @@ namespace std
 namespace std
 {
 	// Workarounds for (non-standard) iterator category detection
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const pugi::xml_node_iterator&);
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const pugi::xml_attribute_iterator&);
-	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const pugi::xml_named_node_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const docxlite_pugi::pugi::xml_node_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const docxlite_pugi::pugi::xml_attribute_iterator&);
+	std::bidirectional_iterator_tag PUGIXML_FUNCTION __iterator_category(const docxlite_pugi::pugi::xml_named_node_iterator&);
 }
+#endif
+
+
+#if defined(DOCXLITE_INTERNAL_TEST)
+namespace pugi = docxlite_pugi::pugi;
 #endif
 
 #endif

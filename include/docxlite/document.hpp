@@ -22,12 +22,23 @@ namespace docxlite {
 
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
+// Стиль заголовка оглавления по умолчанию для add_table_of_contents:
+// полужирный, 16 pt, фирменный синий Office. Отдельная функция вместо designated initializer
+// в аргументе по умолчанию — clang-cl с -Werror требует явной инициализации всех полей
+[[nodiscard]] inline TextStyle default_toc_title_style() {
+    TextStyle style;
+    style.bold = true;
+    style.font_size_pt = 16.0;
+    style.color_hex = "1F4E79";
+    return style;
+}
+
 class Document;
 
 namespace detail {
 // Внутренний мост к кэшу структуры таблиц в Document::Impl (объявление для friend-доступа;
 // не часть публичного API)
-struct TableStructureCache;
+class TableStructureCache;
 TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
 } // namespace detail
@@ -39,11 +50,12 @@ DOCXLITE_SUPPRESS_C4251_PUSH
 class DOCXLITE_API Section {
     detail::XmlNodeHandle m_sect_handle;
     detail::DocumentAnchor m_doc_anchor;
+    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
 
 public:
     Section() noexcept = default;
     explicit Section(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
-        : m_sect_handle(handle), m_doc_anchor(std::move(anchor)) {}
+        : m_sect_handle(handle), m_doc_anchor(std::move(anchor)), m_dom_epoch(m_doc_anchor.dom_epoch()) {}
     Section(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
     [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_sect_handle; }
@@ -51,7 +63,9 @@ public:
     [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
     [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
     [[nodiscard]] bool is_valid() const noexcept {
-        return m_sect_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
+        return m_sect_handle.is_valid() && m_doc_anchor.is_alive_or_unbound() &&
+               (!m_doc_anchor.has_anchor() ||
+                !detail::anchor_node_retired_since(m_doc_anchor.raw_block(), m_sect_handle.internal_ptr, m_dom_epoch));
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
@@ -197,7 +211,7 @@ public:
     // Автоматическое оглавление (TOC \o "1-N" \h \z \u; автоматически включает <w:updateFields w:val="true"/>)
     void add_table_of_contents(std::string_view title = "Оглавление",
                                int max_level = 3,
-                               const TextStyle& title_style = {.bold = true, .font_size_pt = 16.0, .color_hex = "1F4E79"});
+                               const TextStyle& title_style = default_toc_title_style());
 
     // Явная пересборка кэшированных записей оглавления по текущим заголовкам документа
     // (вызывается автоматически при save() / save_to_memory()). Номера страниц учитывают разрывы

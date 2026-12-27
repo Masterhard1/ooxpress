@@ -138,6 +138,12 @@ void Document::Impl::ensure_comments_initialized() {
 
 int Document::add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
     if (!m_impl || !target_paragraph) return -1;
+    // Ссылка вставляется в DOM абзаца-якоря: чужой абзац привёл бы к висячей ссылке
+    // на несуществующий word/footnotes.xml в чужом документе
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return -1;
+    }
     m_impl->ensure_footnotes_initialized();
     const int id = next_footnote_id();
 
@@ -163,6 +169,11 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
 
 int Document::add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
     if (!m_impl || !target_paragraph) return -1;
+    // См. add_footnote: чужой абзац-якорь портит чужой DOM висячей ссылкой
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return -1;
+    }
     m_impl->ensure_endnotes_initialized();
     const int id = next_endnote_id();
 
@@ -224,6 +235,11 @@ int Document::add_comment(Paragraph target_paragraph,
                           std::string_view initials,
                           std::string_view date_iso8601) {
     if (!m_impl || !target_paragraph) return -1;
+    // См. add_footnote: чужой абзац-якорь портит чужой DOM висячей ссылкой
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return -1;
+    }
     m_impl->ensure_comments_initialized();
     const int id = next_comment_id();
 

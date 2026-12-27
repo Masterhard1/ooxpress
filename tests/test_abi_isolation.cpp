@@ -24,10 +24,16 @@ int main() {
     // 1. Проверка стандартного layout и размера легковесных оберток
     static_assert(sizeof(detail::XmlNodeHandle) == sizeof(void*), "XmlNodeHandle must be pointer-sized");
     static_assert(sizeof(detail::DocumentAnchor) == sizeof(void*), "DocumentAnchor must be pointer-sized");
-    static_assert(sizeof(TextRun) == 2 * sizeof(void*), "TextRun must hold XmlNodeHandle + DocumentAnchor");
-    static_assert(sizeof(Paragraph) == 2 * sizeof(void*), "Paragraph must hold XmlNodeHandle + DocumentAnchor");
-    static_assert(sizeof(Table) == 2 * sizeof(void*), "Table must hold XmlNodeHandle + DocumentAnchor");
-    static_assert(sizeof(Section) == 2 * sizeof(void*), "Section must hold XmlNodeHandle + DocumentAnchor");
+    // Обёртки хранят дескриптор узла, якорь владельца и захваченную эпоху DOM (uint64) —
+    // для is_valid() после структурных удалений (см. CORRECTIONS.md, пункт 7)
+    static_assert(sizeof(TextRun) == 2 * sizeof(void*) + sizeof(std::uint64_t),
+                  "TextRun must hold XmlNodeHandle + DocumentAnchor + dom epoch");
+    static_assert(sizeof(Paragraph) == 2 * sizeof(void*) + sizeof(std::uint64_t),
+                  "Paragraph must hold XmlNodeHandle + DocumentAnchor + dom epoch");
+    static_assert(sizeof(Table) == 2 * sizeof(void*) + sizeof(std::uint64_t),
+                  "Table must hold XmlNodeHandle + DocumentAnchor + dom epoch");
+    static_assert(sizeof(Section) == 2 * sizeof(void*) + sizeof(std::uint64_t),
+                  "Section must hold XmlNodeHandle + DocumentAnchor + dom epoch");
     static_assert(std::is_nothrow_move_constructible_v<Document>, "Document must be nothrow move-constructible");
     static_assert(std::is_nothrow_move_assignable_v<Document>, "Document must be nothrow move-assignable");
     static_assert(!std::is_copy_constructible_v<Document>, "Document must not be copy-constructible");

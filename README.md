@@ -38,7 +38,7 @@
 ## Ключевые преимущества
 
 * **Современный C++20 и чистый ABI**: активное использование `std::format`, `<concepts>`, `std::span`, `std::string_view`, прозрачного гетерогенного поиска (`TransparentStringHash`) и строгой изоляции заголовков (`XmlNodeHandle` не протекает типами `pugixml` или `miniz` в пользовательский код).
-* **Защита от Use-After-Free**: обертки `Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox` и `Equation` связаны с документом через косвенный якорь `DocumentAnchorPtr`, который переживает `std::move(Document)` и автоматически инвалидирует старые дескрипторы при переоткрытии документа.
+* **Защита от Use-After-Free**: обертки `Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox` и `Equation` связаны с документом через косвенный якорь `DocumentAnchorPtr`, который переживает `std::move(Document)`, автоматически инвалидирует старые дескрипторы при переоткрытии документа и при структурных удалениях (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, `set_text` с удалением поддеревьев): обёртка удалённого узла возвращает `is_valid() == false`.
 * **Строгое соответствие XSD-схемам ECMA-376**: настольный Microsoft Word требует строгого порядка дочерних элементов (`xsd:sequence`) внутри `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>` и `docProps/app.xml`. `DocxLite` автоматически сортирует узлы по схеме и поддерживает обязательные инварианты контейнеров.
 * **Встроенный движок шаблонизации (Mail Merge)**: автоматическая нормализация и склейка плейсхолдеров `{{key}}`, разорванных Word на несколько `<w:r>` и `<w:proofErr/>`, а также клонирование строк таблиц по блочным тегам `{{#items}}...{{/items}}` с перегенерацией идентификаторов `wp:docPr`, `pic:cNvPr` и закладок в каждой копии (без «поврежденного содержимого» в Word).
 * **Корректный Round-Trip для файлов Word**: `toggle`-флаги с явным `w:val="0"/"false"` включаются сеттерами, списки используют `numId` из `word/numbering.xml` открытого документа, метаданные не затираются значениями по умолчанию, внешние (`TargetMode="External"`) ресурсы не мешают сохранению.
@@ -80,7 +80,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 ### Сборка и запуск бенчмарков
-Бенчмарки (`benchmarks/benchmark_docxlite.cpp`) собираются опцией `DOCXLITE_BUILD_BENCHMARKS` (по умолчанию включена) и не входят в `ctest` — это отдельная цель для ручных замеров:
+Бенчмарки (`benchmarks/benchmark_docxlite.cpp`) собираются опцией `DOCXLITE_BUILD_BENCHMARKS` (по умолчанию включена при сборке корневого проекта) и не входят в `ctest` — это отдельная цель для ручных замеров:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON
@@ -102,7 +102,10 @@ cmake --install build --prefix /usr/local
 find_package(DocxLite CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
 
-# Вариант 2: встраивание исходников в подкаталог проекта
+# Вариант 2: встраивание исходников в подкаталог проекта.
+# При подключении через add_subdirectory тесты, примеры и бенчмарки по умолчанию
+# не собираются (опции DOCXLITE_BUILD_TESTS / DOCXLITE_BUILD_EXAMPLES /
+# DOCXLITE_BUILD_BENCHMARKS по умолчанию включены только в корневом проекте)
 add_subdirectory(external/docxlite)
 target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
 ```
@@ -457,8 +460,6 @@ if (!doc.open("untrusted.docx")) {
 
 ```text
 DocxLite/
-├── AGENT.md                    # Описание проекта и правила работы для агентов
-├── CORRECTIONS.md              # Чеклист правок по результатам ревью (все выполнены)
 ├── benchmarks/                 # Бенчмарки производительности (benchmark_docxlite, вне ctest)
 ├── cmake/                      # Шаблоны CMake Package Config и pkg-config (.pc.in)
 ├── examples/                   # Примеры использования (отчеты, таблицы/графики, Mail Merge)
@@ -481,10 +482,11 @@ DocxLite/
 │   │                           # document_charts.cpp, document_save.cpp
 │   └── detail/                 # Приватное ядро: XSD-сортировщики, потоковые RAII-ZIP обертки
 │                               # и document_impl.hpp (PIMPL Document::Impl, только для document_*.cpp)
-├── tests/                      # Модульные тесты, регрессии из CORRECTIONS.md (test_corrections.cpp,
+├── tests/                      # Модульные и регрессионные тесты (test_corrections.cpp,
 │                               # test_audit_fixes.cpp, test_windows_header.cpp) и фаззинг-цели (tests/fuzz/)
 ├── vendor/                     # Встроенные зависимости: pugixml и miniz
 ├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
 ├── conanfile.py                # Рецепт для пакетного менеджера Conan 2
+├── LICENSE                     # Текст лицензии MIT
 └── vcpkg.json                  # Манифест пакета vcpkg
 ```

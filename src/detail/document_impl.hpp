@@ -352,6 +352,8 @@ struct Document::Impl {
     std::vector<PartRelationship> m_footnotes_rels;
     std::vector<PartRelationship> m_endnotes_rels;
     std::vector<PartRelationship> m_comments_rels;
+    // Части исходного архива, запрещённые к копированию при save. OPC-имена регистронезависимы
+    // (ECMA-376 Part 2), поэтому ключи хранятся и сверяются через ascii_lower_key(...)
     StringSet m_removed_archive_files;
     // Ключи в m_known_rels: "part_path|rId" и (для быстрого поиска из main doc) "rId"
     StringMap<std::string> m_known_rels;
@@ -534,7 +536,8 @@ struct Document::Impl {
 
     // Обязателен после любого удаления/перемещения/перезагрузки узлов DOM вне
     // Table::insert_row/remove_row (тело документа, колонтитулы, Mail Merge): кэш структуры
-    // таблиц хранит указатели на узлы <w:tbl>/<w:tr>/<w:tc>
+    // таблиц хранит указатели на узлы <w:tbl>/<w:tr>/<w:tc>. Tombstone-реестр удалённых узлов
+    // ведётся отдельно (anchor_retire_subtree) в точках структурных удалений
     void invalidate_dom_caches() noexcept {
         invalidate_sect_pr_cache();
         m_table_cache.clear();

@@ -30,7 +30,8 @@ void append_math_run(pugi::xml_node container, std::string_view text) {
 TextBox::TextBox(detail::XmlNodeHandle shape, detail::XmlNodeHandle content, Document* doc) noexcept
     : m_shape_handle(shape),
       m_content_handle(content),
-      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 std::string TextBox::text() const {
     std::string res;
@@ -117,7 +118,8 @@ Table TextBox::add_table(size_t rows, size_t cols) {
 
 Equation::Equation(detail::XmlNodeHandle handle, Document* doc) noexcept
     : m_handle(handle),
-      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 Equation& Equation::add_text(std::string_view text) {
     if (!is_valid()) return *this;

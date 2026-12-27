@@ -45,6 +45,9 @@
 #include <vector>
 
 namespace docxlite {
+
+// Vendored pugixml живет в docxlite_pugi; внутри detail имя pugi — alias (пункт 8 CORRECTIONS.md)
+namespace pugi = docxlite_pugi::pugi;
 class Document;
 } // namespace docxlite
 

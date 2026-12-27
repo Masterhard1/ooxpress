@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 // ============================================================================
 // Поддержка динамической (Shared / DLL) и статической линковки (DOCXLITE_API)
@@ -54,6 +55,11 @@ struct AnchorBlock;
 DOCXLITE_API void anchor_retain(AnchorBlock* block) noexcept;
 DOCXLITE_API void anchor_release(AnchorBlock* block) noexcept;
 DOCXLITE_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
+DOCXLITE_API std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
+DOCXLITE_API void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
+// true, если узел был удалён (tombstone) ПОСЛЕ эпохи since_epoch — обёртка с захваченной
+// эпохой, указывающая на этот узел, невалидна
+DOCXLITE_API bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept;
 
 // Легковесная RAII-ссылка на контрольный блок Document (размером ровно sizeof(void*)).
 // Переживает std::move(Document) и автоматически обнуляется при переоткрытии документа
@@ -107,6 +113,19 @@ public:
     // либо ее владелец Document все еще жив и не был переоткрыт.
     [[nodiscard]] bool is_alive_or_unbound() const noexcept {
         return !m_block || anchor_get_owner(m_block) != nullptr;
+    }
+
+    // Текущая эпоха DOM документа: увеличивается при каждом структурном удалении поддеревьев
+    // (remove_table/remove_paragraph/remove_row/clear/setText с удалением вложенных таблиц).
+    // Обёртки сравнивают её с захваченной при создании — несовпадение означает, что узел,
+    // на который указывает дескриптор, мог быть освобождён (защита от Use-After-Free)
+    [[nodiscard]] std::uint64_t dom_epoch() const noexcept {
+        return m_block ? anchor_dom_epoch(m_block) : 0;
+    }
+
+    // Инкремент эпохи DOM: вызывается владельцем после структурных удалений поддеревьев
+    void bump_dom_epoch() noexcept {
+        if (m_block) anchor_bump_dom_epoch(m_block);
     }
 
     [[nodiscard]] constexpr bool has_anchor() const noexcept { return m_block != nullptr; }

@@ -13,7 +13,9 @@ namespace docxlite {
 using namespace detail;
 
 Paragraph::Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 namespace {
 
@@ -382,7 +384,14 @@ TextRun Paragraph::add_run(std::string_view text, const TextStyle& style) {
 bool Paragraph::remove_run(const TextRun& run) {
     if (!is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
-    return node.remove_child(to_node(run.raw_handle()));
+    pugi::xml_node victim = to_node(run.raw_handle());
+    // Tombstone и сброс кэша ДО remove_child: pugixml освобождает поддерево сразу при удалении.
+    // Прогон мог содержать TextBox с таблицей ≥8 строк (закэшированной)
+    if (subtree_contains_table(victim)) {
+        invalidate_table_structure_cache(document());
+    }
+    anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
+    return node.remove_child(victim);
 }
 
 void Paragraph::set_text(std::string_view text, const TextStyle& style) {
@@ -391,15 +400,22 @@ void Paragraph::set_text(std::string_view text, const TextStyle& style) {
     if (report_embedded_nul(text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node pPr = node.child("w:pPr");
+    auto retire_child = [&](pugi::xml_node c) {
+        if (subtree_contains_table(c)) {
+            invalidate_table_structure_cache(document());
+        }
+        anchor_retire_subtree(m_doc_anchor.raw_block(), c);
+        node.remove_child(c);
+    };
     if (pPr) {
         for (pugi::xml_node c = node.first_child(); c;) {
             pugi::xml_node next = c.next_sibling();
-            if (c != pPr) node.remove_child(c);
+            if (c != pPr) retire_child(c);
             c = next;
         }
     } else {
         while (pugi::xml_node c = node.first_child()) {
-            node.remove_child(c);
+            retire_child(c);
         }
     }
     add_run(text, style);

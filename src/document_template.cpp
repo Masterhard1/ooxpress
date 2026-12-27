@@ -24,17 +24,55 @@ using namespace detail;
 
 namespace {
 
-[[nodiscard]] std::size_t replace_all_in_string(std::string& str,
-                                                std::string_view from,
-                                                std::string_view to) {
-    if (from.empty()) return 0;
+// Однопроходная замена списка плейсхолдеров в строке: все вхождения собираются по позициям
+// ИСХОДНОЙ строки (как в Paragraph::replace_all), а собранная строка формируется за один
+// проход. Подставленные значения никогда не сканируются повторно — second-order раскрытие
+// «значение {{k1}} содержит {{k2}}» невозможно независимо от порядка пар
+[[nodiscard]] std::size_t replace_all_pairs_in_string(
+    std::string& str,
+    std::span<const std::pair<std::string_view, std::string_view>> pairs) {
+    if (str.empty() || pairs.empty()) return 0;
+
+    struct MatchEntry {
+        std::size_t pos = 0;
+        std::size_t length = 0;
+        std::size_t pair_index = 0;
+    };
+    std::vector<MatchEntry> matches;
+    for (std::size_t pi = 0; pi < pairs.size(); ++pi) {
+        const auto& [ph, repl] = pairs[pi];
+        if (ph.empty()) continue;
+        // Замена со встроенным NUL не выполняется (плейсхолдер остаётся на месте) — та же
+        // семантика, что и в Paragraph::replace_all
+        if (repl.find('\0') != std::string_view::npos) continue;
+        std::size_t search_pos = 0;
+        while ((search_pos = str.find(ph, search_pos)) != std::string::npos) {
+            matches.push_back(MatchEntry{.pos = search_pos, .length = ph.size(), .pair_index = pi});
+            search_pos += ph.size();
+        }
+    }
+    if (matches.empty()) return 0;
+
+    std::sort(matches.begin(), matches.end(), [](const MatchEntry& a, const MatchEntry& b) {
+        if (a.pos != b.pos) return a.pos < b.pos;
+        return a.length > b.length;
+    });
+
+    std::string result;
+    result.reserve(str.size());
+    std::size_t current_end = 0;
+    std::size_t copy_pos = 0;
     std::size_t count = 0;
-    std::size_t pos = 0;
-    while ((pos = str.find(from, pos)) != std::string::npos) {
-        str.replace(pos, from.size(), to);
-        pos += to.size();
+    for (const auto& m : matches) {
+        if (m.pos < current_end) continue; // пересекается с уже принятым матчем
+        result.append(str, copy_pos, m.pos - copy_pos);
+        result.append(pairs[m.pair_index].second);
+        copy_pos = m.pos + m.length;
+        current_end = copy_pos;
         ++count;
     }
+    result.append(str, copy_pos, str.size() - copy_pos);
+    str = std::move(result);
     return count;
 }
 
@@ -62,29 +100,17 @@ namespace {
         std::string_view name = cur.name();
         if (name == "a:t") {
             std::string val = cur.child_value();
-            bool changed = false;
-            for (const auto& [placeholder, replacement] : pairs) {
-                const std::size_t c = replace_all_in_string(val, placeholder, replacement);
-                if (c > 0) {
-                    count += c;
-                    changed = true;
-                }
-            }
-            if (changed) {
+            const std::size_t c = replace_all_pairs_in_string(val, pairs);
+            if (c > 0) {
+                count += c;
                 cur.text().set(val.c_str());
             }
         } else if (name == "v:textpath") {
             if (pugi::xml_attribute attr = cur.attribute("string")) {
                 std::string val = attr.as_string();
-                bool changed = false;
-                for (const auto& [placeholder, replacement] : pairs) {
-                    const std::size_t c = replace_all_in_string(val, placeholder, replacement);
-                    if (c > 0) {
-                        count += c;
-                        changed = true;
-                    }
-                }
-                if (changed) {
+                const std::size_t c = replace_all_pairs_in_string(val, pairs);
+                if (c > 0) {
+                    count += c;
                     attr.set_value(val.c_str());
                 }
             }
@@ -187,28 +213,31 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     if (!open_tag.empty()) tag_cleanup_pairs.emplace_back(open_tag, "");
     if (!close_tag.empty()) tag_cleanup_pairs.emplace_back(close_tag, "");
 
+    // Основные и fallback-подстановки передаются ЕДИНЫМ списком в один вызов replace_all:
+    // матчинг идёт по позициям исходного текста (Paragraph::replace_all и
+    // replace_all_pairs_in_string), поэтому значение, подставленное для одного ключа,
+    // не сканируется повторно — second-order injection («{{email}}» = «ceo@domain.com»,
+    // «@domain» = «INJECTED» => «ceoINJECTED.com») невозможна. В абзаце могут соседствовать
+    // и {{key}}, и $key — срабатывание одного не отменяет другое, оба матчатся независимо
+    std::vector<std::pair<std::string_view, std::string_view>> substitution_pairs;
+    substitution_pairs.reserve(primary_pairs.size() + fallback_prefix_pairs.size());
+    substitution_pairs.insert(substitution_pairs.end(), primary_pairs.begin(), primary_pairs.end());
+    substitution_pairs.insert(substitution_pairs.end(), fallback_prefix_pairs.begin(), fallback_prefix_pairs.end());
+
     for (pugi::xml_node tr : rows) {
         for (pugi::xml_node p_node : collect_descendant_paragraphs(tr)) {
             Paragraph para(to_handle(p_node), anchor);
             if (!tag_cleanup_pairs.empty()) {
                 (void)para.replace_all(tag_cleanup_pairs);
             }
-            if (!primary_pairs.empty()) {
-                count += para.replace_all(primary_pairs);
-            }
-            // Фallback-ключи ($key, %key, @key) обрабатываются независимо: в абзаце могут
-            // соседствовать и {{key}}, и $key — срабатывание одного не отменяет другое.
-            if (!fallback_prefix_pairs.empty()) {
-                count += para.replace_all(fallback_prefix_pairs);
+            if (!substitution_pairs.empty()) {
+                count += para.replace_all(substitution_pairs);
             }
         }
         // Данные строки подставляются и в текст DrawingML/VML (надписи, WordArt),
         // который не является содержимым абзацев.
-        if (!primary_pairs.empty()) {
-            count += replace_in_drawing_and_vml(tr, primary_pairs);
-        }
-        if (!fallback_prefix_pairs.empty()) {
-            count += replace_in_drawing_and_vml(tr, fallback_prefix_pairs);
+        if (!substitution_pairs.empty()) {
+            count += replace_in_drawing_and_vml(tr, substitution_pairs);
         }
 
         for (pugi::xml_node tc : tr.children("w:tc")) {
@@ -294,6 +323,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
             }
 
             for (pugi::xml_node tmpl_tr : template_rows) {
+                // Tombstone удаляемых строк шаблона: обёртки на их узлы становятся невалидными
+                anchor_retire_subtree(anchor.raw_block(), tmpl_tr);
                 tbl.remove_child(tmpl_tr);
             }
 
@@ -411,6 +442,9 @@ std::size_t Document::merge_table_rows(std::string_view block_name,
                 *entry.xml_doc, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor());
         }
     }
+    // Строки шаблона удалены из DOM: сбрасываем кэш структуры таблиц и инкрементируем
+    // эпоху DOM (обёртки на удалённые строки/ячейки становятся висячими)
+    m_impl->invalidate_dom_caches();
     return total_cloned;
 }
 
@@ -449,6 +483,10 @@ std::size_t Document::render_template(
             }
         }
     }
+
+    // Строки шаблона удалены из DOM: сбрасываем кэш структуры таблиц и инкрементируем
+    // эпоху DOM (обёртки на удалённые строки/ячейки становятся висячими)
+    m_impl->invalidate_dom_caches();
 
     // 2. Выполняем глобальную замену во всех остальных узлах документа, пропуская уже заполненные клонированные строки
     if (!global_replacements.empty()) {

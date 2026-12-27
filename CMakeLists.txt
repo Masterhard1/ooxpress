@@ -34,15 +34,33 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# clang-cl при /W4 включает -Wmissing-designated-field-initializers: частичная инициализация
+# designated-initializer'ами, когда остальные поля имеют default member initializers, — валидный
+# C++20. Предупреждение подавляется по той же причине, что и -Wno-missing-field-initializers
+# в GCC/Clang-ветке ниже
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(DOCXLITE_CLANGCL_SUPPRESS_OPTIONS /clang:-Wno-missing-designated-field-initializers)
+else()
+    set(DOCXLITE_CLANGCL_SUPPRESS_OPTIONS)
+endif()
 
 
+
+# PROJECT_IS_TOP_LEVEL вычисляется командой project() начиная с CMake 3.21;
+# на CMake 3.20 считаем корневую сборку top-level (fallback для старых генераторов)
+if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
+    set(PROJECT_IS_TOP_LEVEL ON)
+endif()
+
+# Тесты, примеры и бенчмарки собираются только в корневом проекте; потребители через
+# add_subdirectory() получают чистую библиотеку без вспомогательных целей
 option(BUILD_SHARED_LIBS "Build DocxLite as a shared library (DLL / .so / .dylib)" OFF)
 
-option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ON)
+option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ${PROJECT_IS_TOP_LEVEL})
 
-option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ON)
+option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ${PROJECT_IS_TOP_LEVEL})
 
-option(DOCXLITE_BUILD_BENCHMARKS "Build performance benchmarks (benchmark_docxlite)" ON)
+option(DOCXLITE_BUILD_BENCHMARKS "Build performance benchmarks (benchmark_docxlite)" ${PROJECT_IS_TOP_LEVEL})
 
 option(DOCXLITE_STRICT_WARNINGS "Treat compiler warnings as errors (-Werror / /WX)" OFF)
 
@@ -306,6 +324,8 @@ if(MSVC)
 
             /Zc:__cplusplus
 
+            ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS}
+
             $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:/WX>
 
             $<$<CONFIG:Release>:/O2 /Ob2 /Oi /Ot>
@@ -488,7 +508,7 @@ if(DOCXLITE_BUILD_TESTS)
 
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8)
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -532,6 +552,10 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_corrections_round2
 
+            test_corrections_round3
+
+            test_corrections_round4
+
             test_audit_fixes
 
     )
@@ -566,7 +590,7 @@ if(DOCXLITE_BUILD_TESTS)
 
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8)
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -668,7 +692,7 @@ if(DOCXLITE_BUILD_EXAMPLES)
 
         if(MSVC)
 
-            target_compile_options(${example_name} PRIVATE /W4 /utf-8)
+            target_compile_options(${example_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -696,7 +720,7 @@ if(DOCXLITE_BUILD_BENCHMARKS)
 
     if(MSVC)
 
-        target_compile_options(benchmark_docxlite PRIVATE /W4 /utf-8)
+        target_compile_options(benchmark_docxlite PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
 
     else()
 

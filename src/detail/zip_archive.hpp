@@ -6,7 +6,8 @@
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-#include "miniz.h"
+// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+#include "docxlite_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif

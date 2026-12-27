@@ -191,14 +191,23 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     if (!try_load_optional_xml("docProps/core.xml", m_core_props_doc, m_has_core_props_doc)) return false;
     if (!try_load_optional_xml("docProps/app.xml", m_app_props_doc, m_has_app_props_doc)) return false;
 
-    // Загружаем .rels для сносок, концевых сносок и комментариев, чтобы сохранять их при Round-Trip
-    auto try_load_secondary_rels = [&](const char* rels_path,
-                                       std::string_view owner_part,
+    // Загружаем .rels для сносок, концевых сносок, комментариев и колонтитулов, чтобы сохранять
+    // их при Round-Trip. Путь .rels и база для относительных Target строятся из ФАКТИЧЕСКОГО
+    // каталога части (ECMA-376 Part 2): word/headers/header1.xml -> word/headers/_rels/header1.xml.rels,
+    // Target "media/image1.png" резолвится относительно word/headers
+    auto try_load_secondary_rels = [&](std::string_view owner_part,
                                        std::shared_ptr<pugi::xml_document>& out_doc) -> bool {
-        int idx = mz_zip_reader_locate_file(reader.ptr(), rels_path, nullptr, 0);
+        const std::filesystem::path part_fs_path(owner_part);
+        const std::string base_dir = part_fs_path.parent_path().empty()
+            ? std::string("word")
+            : path_to_utf8(part_fs_path.parent_path());
+        const std::string rels_path = std::format(
+            "{}/_rels/{}.rels", base_dir, path_to_utf8(part_fs_path.filename()));
+
+        int idx = mz_zip_reader_locate_file(reader.ptr(), rels_path.c_str(), nullptr, 0);
         if (idx < 0) return true;
         auto doc_ptr = std::make_shared<pugi::xml_document>();
-        if (!extract_xml_part(rels_path, *doc_ptr, /*mandatory=*/false)) {
+        if (!extract_xml_part(rels_path.c_str(), *doc_ptr, /*mandatory=*/false)) {
             return false;
         }
         pugi::xml_node rels_root = find_child_by_local_name(*doc_ptr, "Relationships");
@@ -211,7 +220,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
 
             std::string resolved;
             if (rmode != "External") {
-                if (!resolve_safe_opc_target(rtarget, "word", resolved)) {
+                if (!resolve_safe_opc_target(rtarget, base_dir, resolved)) {
                     set_error(ErrorCode::SecurityViolation,
                               std::format("unsafe target path in relationships {}: {}", rels_path, rtarget),
                               source_label);
@@ -220,6 +229,11 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             }
             const std::size_t rid_num = extract_max_numeric_id(rid);
             advance_docpr_id_counter(m_next_docpr_id, rid_num);
+            // Числовой индекс Target ("media/image100.png" -> 100) тоже сдвигает счётчик uid:
+            // иначе следующий add_image_from_memory сгенерирует занятый путь и молча затрёт
+            // картинку вторичной части при сохранении
+            const std::size_t tgt_num = extract_max_numeric_id(rtarget);
+            advance_docpr_id_counter(m_next_docpr_id, tgt_num);
 
             m_known_rels[make_scoped_rel_key(owner_part, rid)] = rtarget;
             if (!m_known_rels.contains(rid)) {
@@ -237,22 +251,50 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 m.is_lazy_in_source = true;
                 m.in_secondary_part = true;
                 m_media.push_back(std::move(m));
+            } else if (rmode != "External" && rtype.ends_with("/chart")) {
+                // Диаграммы вторичных частей тоже переживают round-trip: без загрузки /chart
+                // часть теряется из m_charts, extract_chart_data пуст, а архив засоряется
+                // осиротевшими word/charts/chartN.xml и <Override> в [Content_Types].xml
+                EmbeddedChart ch;
+                ch.owner_part = std::string(owner_part);
+                ch.rel_id = rid;
+                ch.archive_path = resolved;
+                ch.target_in_word = to_word_relative_target(resolved);
+                ch.in_secondary_part = true;
+                int ch_idx = mz_zip_reader_locate_file(reader.ptr(), ch.archive_path.c_str(), nullptr, 0);
+                if (ch_idx >= 0) {
+                    std::size_t ch_sz = 0;
+                    ErrorCode err = ErrorCode::Success;
+                    std::string err_msg;
+                    ExtractedPartBuffer ch_buf = reader.extract_part_safe(ch_idx, m_security_limits, ch_sz, err, err_msg);
+                    if (!ch_buf) {
+                        set_error(err, err_msg, source_label);
+                        return false;
+                    }
+                    std::string_view raw_chart_xml(static_cast<const char*>(ch_buf.get()), ch_sz);
+                    if (is_valid_utf8_xml(raw_chart_xml)) {
+                        ch.xml_content.assign(raw_chart_xml);
+                    } else {
+                        ch.xml_content = sanitize_utf8_xml(raw_chart_xml);
+                    }
+                    ch.parsed = parse_chart_xml(ch.xml_content);
+                    ch.parsed.width_px = ch.width_px;
+                    ch.parsed.height_px = ch.height_px;
+                    m_charts.push_back(std::move(ch));
+                }
             }
         }
         out_doc = std::move(doc_ptr);
         return true;
     };
 
-    if (m_has_footnotes_doc &&
-        !try_load_secondary_rels("word/_rels/footnotes.xml.rels", "word/footnotes.xml", m_footnotes_rels_doc)) {
+    if (m_has_footnotes_doc && !try_load_secondary_rels("word/footnotes.xml", m_footnotes_rels_doc)) {
         return false;
     }
-    if (m_has_endnotes_doc &&
-        !try_load_secondary_rels("word/_rels/endnotes.xml.rels", "word/endnotes.xml", m_endnotes_rels_doc)) {
+    if (m_has_endnotes_doc && !try_load_secondary_rels("word/endnotes.xml", m_endnotes_rels_doc)) {
         return false;
     }
-    if (m_has_comments_doc &&
-        !try_load_secondary_rels("word/_rels/comments.xml.rels", "word/comments.xml", m_comments_rels_doc)) {
+    if (m_has_comments_doc && !try_load_secondary_rels("word/comments.xml", m_comments_rels_doc)) {
         return false;
     }
 
@@ -434,10 +476,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                         if (!extract_xml_part(hf.archive_path.c_str(), *hf.xml_doc, /*mandatory=*/false)) {
                             return false;
                         }
-                        const std::string hf_rels_path = std::format(
-                            "word/_rels/{}.rels",
-                            path_to_utf8(std::filesystem::path(hf.filename).filename()));
-                        if (!try_load_secondary_rels(hf_rels_path.c_str(), hf.archive_path, hf.rels_doc)) {
+                        if (!try_load_secondary_rels(hf.archive_path, hf.rels_doc)) {
                             return false;
                         }
                         scan_ids_in_subtree(*hf.xml_doc);

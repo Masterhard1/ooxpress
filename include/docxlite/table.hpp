@@ -20,11 +20,12 @@ DOCXLITE_SUPPRESS_C4251_PUSH
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
+    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
 
 public:
     TableCell() noexcept = default;
     explicit TableCell(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
-        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+        : m_handle(handle), m_doc_anchor(std::move(anchor)), m_dom_epoch(m_doc_anchor.dom_epoch()) {}
     TableCell(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
     [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
@@ -32,7 +33,9 @@ public:
     [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
     [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
     [[nodiscard]] bool is_valid() const noexcept {
-        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound() &&
+               (!m_doc_anchor.has_anchor() ||
+                !detail::anchor_node_retired_since(m_doc_anchor.raw_block(), m_handle.internal_ptr, m_dom_epoch));
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
@@ -98,11 +101,12 @@ public:
 class DOCXLITE_API TableRow {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
+    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
 
 public:
     TableRow() noexcept = default;
     explicit TableRow(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
-        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+        : m_handle(handle), m_doc_anchor(std::move(anchor)), m_dom_epoch(m_doc_anchor.dom_epoch()) {}
     TableRow(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
     [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
@@ -110,7 +114,9 @@ public:
     [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
     [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
     [[nodiscard]] bool is_valid() const noexcept {
-        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound() &&
+               (!m_doc_anchor.has_anchor() ||
+                !detail::anchor_node_retired_since(m_doc_anchor.raw_block(), m_handle.internal_ptr, m_dom_epoch));
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
@@ -136,11 +142,12 @@ public:
 class DOCXLITE_API Table {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
+    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
 
 public:
     Table() noexcept = default;
     explicit Table(detail::XmlNodeHandle handle, detail::DocumentAnchor anchor = {}) noexcept
-        : m_handle(handle), m_doc_anchor(std::move(anchor)) {}
+        : m_handle(handle), m_doc_anchor(std::move(anchor)), m_dom_epoch(m_doc_anchor.dom_epoch()) {}
     Table(detail::XmlNodeHandle handle, Document* doc) noexcept;
 
     [[nodiscard]] detail::XmlNodeHandle raw_handle() const noexcept { return m_handle; }
@@ -148,7 +155,9 @@ public:
     [[nodiscard]] Document* document() const noexcept { return m_doc_anchor.owner(); }
     [[nodiscard]] const detail::DocumentAnchor& doc_anchor() const noexcept { return m_doc_anchor; }
     [[nodiscard]] bool is_valid() const noexcept {
-        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound();
+        return m_handle.is_valid() && m_doc_anchor.is_alive_or_unbound() &&
+               (!m_doc_anchor.has_anchor() ||
+                !detail::anchor_node_retired_since(m_doc_anchor.raw_block(), m_handle.internal_ptr, m_dom_epoch));
     }
     explicit operator bool() const noexcept { return is_valid(); }
 

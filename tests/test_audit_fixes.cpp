@@ -2,7 +2,8 @@
 // Каждый блок помечен номером правки (A1..A7, B1..B10, C*, D*), которую он защищает от регрессии.
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
-#include "miniz.h"
+// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+#include "docxlite_miniz_prefix.h"
 
 #include <algorithm>
 #include <chrono>
@@ -102,7 +103,8 @@ std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, st
     if (!mz_zip_writer_init_heap(&zip, 0, 1024 * 1024)) return {};
 
     for (const auto& [name, content] : entries) {
-        if (!mz_zip_writer_add_mem(&zip, name.c_str(), content.data(), content.size(), MZ_DEFAULT_COMPRESSION)) {
+        if (!mz_zip_writer_add_mem(&zip, name.c_str(), content.data(), content.size(),
+                                   static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION))) {
             mz_zip_writer_end(&zip);
             return {};
         }

@@ -32,21 +32,6 @@ namespace docxlite {
 
 using namespace detail;
 
-namespace {
-
-// Ключ для хэш-индексов [Content_Types].xml: Extension/PartName сравниваются регистронезависимо
-// (ascii_iequals), поэтому ключ нормализуется в нижний регистр ASCII
-[[nodiscard]] std::string ascii_lower_key(std::string_view s) {
-    std::string key;
-    key.reserve(s.size());
-    for (char c : s) {
-        key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-    return key;
-}
-
-} // namespace
-
 bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label) {
     std::lock_guard<std::mutex> io_lock(m_io_mutex);
     refresh_tables_of_contents();
@@ -66,10 +51,14 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         return mz_zip_reader_locate_file(source_reader.ptr(), archive_entry, nullptr, 0) >= 0;
     };
 
+    // Имена уже записанных/запрещённых частей OPC. Имена частей регистронезависимы (ECMA-376
+    // Part 2), поэтому ключи хранятся через ascii_lower_key(...) — иначе часть из исходного
+    // архива, отличающаяся только регистром, просочится в «очищенный» архив (утечка удалённых
+    // комментариев) или образует дубликат части
     StringSet written_files;
     written_files.reserve(64);
     for (const auto& rem_path : m_removed_archive_files) {
-        written_files.insert(rem_path);
+        written_files.insert(ascii_lower_key(rem_path));
     }
 
     bool has_lists = uses_list_numbering(m_doc);
@@ -138,7 +127,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write part relationships: {}", path_str), target_label);
             return false;
         }
-        written_files.insert(std::move(path_str));
+        written_files.insert(ascii_lower_key(path_str));
         return true;
     };
 
@@ -146,7 +135,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         if (!entry.xml_doc) continue;
         // Часть, на которую ссылаются несколько связей (общий xml_doc), пишется в архив один раз:
         // дубликаты имён записей строгие ZIP-парсеры считают повреждением архива
-        if (!written_files.insert(entry.archive_path).second) {
+        if (!written_files.insert(ascii_lower_key(entry.archive_path)).second) {
             continue;
         }
         pugi::xml_node hf_root = entry.xml_doc->first_child();
@@ -163,16 +152,20 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             return false;
         }
 
+        // Путь .rels строится из фактического каталога части: word/headers/header1.xml ->
+        // word/headers/_rels/header1.xml.rels (колонтитулы в подкаталогах)
+        const std::filesystem::path hf_part_fs_path(entry.archive_path);
         const std::string hf_rels_path = std::format(
-            "word/_rels/{}.rels",
-            path_to_utf8(std::filesystem::path(entry.filename).filename()));
+            "{}/_rels/{}.rels",
+            hf_part_fs_path.parent_path().empty() ? std::string("word") : path_to_utf8(hf_part_fs_path.parent_path()),
+            path_to_utf8(hf_part_fs_path.filename()));
         if (!write_secondary_part_rels(hf_rels_path, entry.rels_doc, entry.part_rels)) {
             return false;
         }
     }
 
     for (const auto& m : m_media) {
-        if (written_files.contains(m.archive_path)) {
+        if (written_files.contains(ascii_lower_key(m.archive_path))) {
             continue;
         }
         if (m.is_lazy_in_source) {
@@ -191,18 +184,18 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write image: {}", m.archive_path), target_label);
             return false;
         }
-        written_files.insert(m.archive_path);
+        written_files.insert(ascii_lower_key(m.archive_path));
     }
 
     for (const auto& c : m_charts) {
-        if (written_files.contains(c.archive_path)) {
+        if (written_files.contains(ascii_lower_key(c.archive_path))) {
             continue;
         }
         if (!mz_zip_writer_add_mem(writer.ptr(), c.archive_path.c_str(), c.xml_content.data(), c.xml_content.size(), kZipCompression)) {
             set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write chart: {}", c.archive_path), target_label);
             return false;
         }
-        written_files.insert(c.archive_path);
+        written_files.insert(ascii_lower_key(c.archive_path));
     }
 
     if (m_has_footnotes_doc) {
@@ -289,7 +282,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             set_error(ErrorCode::ZipCompressionFailed, "failed to write docProps/core.xml", target_label);
             return false;
         }
-        written_files.insert("docProps/core.xml");
+        written_files.insert(ascii_lower_key("docProps/core.xml"));
     }
 
     // docProps/app.xml (строгая сортировка CT_Properties по shared-documentPropertiesExtended.xsd)
@@ -328,7 +321,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             set_error(ErrorCode::ZipCompressionFailed, "failed to write docProps/app.xml", target_label);
             return false;
         }
-        written_files.insert("docProps/app.xml");
+        written_files.insert(ascii_lower_key("docProps/app.xml"));
     }
 
     // _rels/.rels: DocxLite всегда пишет docProps/core.xml и docProps/app.xml, поэтому
@@ -720,7 +713,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         set_error(ErrorCode::ZipCompressionFailed, "failed to write [Content_Types].xml", target_label);
         return false;
     }
-    written_files.insert("[Content_Types].xml");
+    written_files.insert(ascii_lower_key("[Content_Types].xml"));
 
     if (source_opened) {
         mz_uint num_files = mz_zip_reader_get_num_files(source_reader.ptr());
@@ -728,14 +721,14 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             mz_zip_archive_file_stat stat;
             if (mz_zip_reader_file_stat(source_reader.ptr(), i, &stat)) {
                 std::string_view fname_sv(stat.m_filename);
-                if (!written_files.contains(fname_sv) && is_safe_opc_path(fname_sv)) {
+                if (!written_files.contains(ascii_lower_key(fname_sv)) && is_safe_opc_path(fname_sv)) {
                     if (!mz_zip_writer_add_from_zip_reader(writer.ptr(), source_reader.ptr(), i)) {
                         set_error(ErrorCode::ZipCompressionFailed,
                                   std::format("failed to copy file from source archive: {}", stat.m_filename),
                                   target_label);
                         return false;
                     }
-                    written_files.insert(std::string(fname_sv));
+                    written_files.insert(ascii_lower_key(fname_sv));
                 }
             }
         }

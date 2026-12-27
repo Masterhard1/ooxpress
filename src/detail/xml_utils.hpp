@@ -20,6 +20,10 @@
 
 namespace docxlite::detail {
 
+// Vendored pugixml живет в docxlite_pugi (см. vendor/pugixml/pugixml.hpp); внутри
+// docxlite::detail имя pugi — alias на изолированный namespace (CORRECTIONS.md, пункт 8)
+namespace pugi = docxlite_pugi::pugi;
+
 // Максимальная глубина обхода дерева XML для защиты от Stack Overflow DoS
 inline constexpr std::size_t kMaxDomDepth = 256;
 
@@ -35,6 +39,14 @@ inline constexpr std::size_t kMaxDomDepth = 256;
 // Фабрика и обновление владельца для ref-counted якоря DocumentAnchor (без глобальных утечек памяти)
 [[nodiscard]] DocumentAnchor create_document_anchor(Document* initial_owner) noexcept;
 void anchor_set_owner(AnchorBlock* block, Document* new_owner) noexcept;
+
+// Текущая эпоха DOM документа (см. dom_epoch в AnchorBlock) и её инкремент при структурных удалениях
+[[nodiscard]] std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
+void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
+
+// Регистрирует все узлы поддерева как удалённые (tombstone с текущей эпохой DOM): обёртки,
+// созданные до этого удаления и указывающие на узлы поддерева, становятся невалидными
+void anchor_retire_subtree(AnchorBlock* block, pugi::xml_node subtree) noexcept;
 
 // Прозрачный хешер и компаратор C++20 для гетерогенного поиска (Heterogeneous Lookup)
 // в std::unordered_set и std::unordered_map без аллокации временных std::string
@@ -227,6 +239,10 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
 // Быстрый итеративный безаллокационный поиск первого вложенного узла по имени тега (защищен от глубокой рекурсии)
 [[nodiscard]] pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept;
 
+// Содержит ли поддерево таблицу <w:tbl> (включая таблицы внутри TextBox). Определяет,
+// требуется ли сброс кэша структуры таблиц и инкремент эпохи DOM при удалении поддерева
+[[nodiscard]] bool subtree_contains_table(pugi::xml_node root) noexcept;
+
 // Потокобезопасные генераторы уникальных ID для объектов DrawingML и закладок
 [[nodiscard]] std::size_t generate_unique_drawing_id() noexcept;
 void ensure_min_drawing_id(std::size_t min_id) noexcept;
@@ -243,6 +259,9 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 [[nodiscard]] bool is_valid_highlight_color(std::string_view val) noexcept;
 [[nodiscard]] std::string current_iso8601_utc();
 [[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
+// Ключ в нижнем регистре ASCII для регистронезависимых OPC-путей (ECMA-376 Part 2):
+// имена частей контейнера сверяются без учёта регистра (m_removed_archive_files, written_files)
+[[nodiscard]] std::string ascii_lower_key(std::string_view s);
 [[nodiscard]] std::string_view local_name(std::string_view qname) noexcept;
 
 // Символ недопустим в XML 1.0 (production Char): управляющие C0, кроме \t, \n, \r.

@@ -40,7 +40,9 @@ namespace {
 } // namespace
 
 Section::Section(detail::XmlNodeHandle handle, Document* doc) noexcept
-    : m_sect_handle(handle), m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}) {}
+    : m_sect_handle(handle),
+      m_doc_anchor(doc ? doc->self_anchor() : detail::DocumentAnchor{}),
+      m_dom_epoch(m_doc_anchor.dom_epoch()) {}
 
 void Section::set_page_orientation(PageOrientation orientation) {
     if (!is_valid()) return;
@@ -577,7 +579,11 @@ void Document::clear() {
     pugi::xml_node sect = m_impl->sect_pr();
     for (pugi::xml_node c = m_impl->m_body.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
-        if (c != sect) m_impl->m_body.remove_child(c);
+        if (c != sect) {
+            // Tombstone для каждого удалённого поддерева: обёртки на его узлы невалидны
+            anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), c);
+            m_impl->m_body.remove_child(c);
+        }
         c = next;
     }
     // Удалены все таблицы тела документа (sectPr сохранён — кэш sectPr не трогаем)
@@ -807,7 +813,11 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 
 bool Document::remove_paragraph(const Paragraph& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
-    const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
+    pugi::xml_node victim = to_node(target.raw_handle());
+    // Tombstone удалённого поддерева: обёртки на его узлы (абзац, прогоны, TextBox-таблицы)
+    // становятся невалидными (is_valid() == false)
+    anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
+    const bool ok = m_impl->m_body.remove_child(victim);
     // Дескриптор мог указывать на любой прямой потомок body (в т.ч. sectPr или таблицу) — сбрасываем кэши
     m_impl->invalidate_dom_caches();
     return ok;
@@ -847,7 +857,10 @@ Table Document::add_table(size_t rows, size_t cols) {
 
 bool Document::remove_table(const Table& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
-    const bool ok = m_impl->m_body.remove_child(to_node(target.raw_handle()));
+    pugi::xml_node victim = to_node(target.raw_handle());
+    // См. remove_paragraph: tombstone удалённого поддерева инвалидирует обёртки на его узлы
+    anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
+    const bool ok = m_impl->m_body.remove_child(victim);
     // См. remove_paragraph: дескриптор мог указывать на любой прямой потомок body
     m_impl->invalidate_dom_caches();
     return ok;

@@ -108,8 +108,15 @@ void Document::Impl::purge_unused_resources() {
                     break;
                 }
             }
-            m_removed_archive_files.insert(
-                std::format("word/_rels/{}.rels", path_to_utf8(std::filesystem::path(it->filename).filename())));
+            // Путь .rels — из фактического каталога части (колонтитулы в подкаталогах):
+            // word/headers/header1.xml -> word/headers/_rels/header1.xml.rels
+            const std::filesystem::path removed_hf_fs_path(it->archive_path);
+            m_removed_archive_files.insert(ascii_lower_key(std::format(
+                "{}/_rels/{}.rels",
+                removed_hf_fs_path.parent_path().empty()
+                    ? std::string("word")
+                    : path_to_utf8(removed_hf_fs_path.parent_path()),
+                path_to_utf8(removed_hf_fs_path.filename()))));
             if (m_has_rels_doc) {
                 remove_rel_by_id(m_rels_doc, it->rel_id);
             }
@@ -135,7 +142,7 @@ void Document::Impl::purge_unused_resources() {
     for (const auto& hf : m_header_footers) still_used_hf_paths.insert(hf.archive_path);
     for (const auto& cand : candidate_removed_hf_paths) {
         if (!still_used_hf_paths.contains(cand)) {
-            m_removed_archive_files.insert(cand);
+            m_removed_archive_files.insert(ascii_lower_key(cand));
         }
     }
 
@@ -307,7 +314,7 @@ void Document::Impl::purge_unused_resources() {
     for (const auto& m : m_media) still_used_media_paths.insert(m.archive_path);
     for (const auto& path : removed_media_paths) {
         if (!still_used_media_paths.contains(path)) {
-            m_removed_archive_files.insert(path);
+            m_removed_archive_files.insert(ascii_lower_key(path));
         }
     }
 
@@ -332,7 +339,7 @@ void Document::Impl::purge_unused_resources() {
     for (const auto& c : m_charts) still_used_chart_paths.insert(c.archive_path);
     for (const auto& path : removed_chart_paths) {
         if (!still_used_chart_paths.contains(path)) {
-            m_removed_archive_files.insert(path);
+            m_removed_archive_files.insert(ascii_lower_key(path));
             if (m_has_content_types_doc) {
                 const std::string part_name = std::format("/{}", path);
                 pugi::xml_node types = find_child_by_local_name(m_content_types_doc, "Types");
@@ -496,8 +503,12 @@ Header Document::Impl::get_or_create_header_for_sect(pugi::xml_node sect, Header
     pugi::xml_node hdr = entry.xml_doc->append_child("w:hdr");
     ensure_part_root_namespaces(hdr);
 
-    m_removed_archive_files.erase(entry.archive_path);
-    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+    m_removed_archive_files.erase(ascii_lower_key(entry.archive_path));
+    const std::filesystem::path hdr_fs_path(entry.archive_path);
+    m_removed_archive_files.erase(ascii_lower_key(std::format(
+        "{}/_rels/{}.rels",
+        hdr_fs_path.parent_path().empty() ? std::string("word") : path_to_utf8(hdr_fs_path.parent_path()),
+        path_to_utf8(hdr_fs_path.filename()))));
 
     pugi::xml_node ref = sect.append_child("w:headerReference");
     ensure_attr(ref, "r:id") = entry.rel_id.c_str();
@@ -543,8 +554,12 @@ Footer Document::Impl::get_or_create_footer_for_sect(pugi::xml_node sect, Header
     pugi::xml_node ftr = entry.xml_doc->append_child("w:ftr");
     ensure_part_root_namespaces(ftr);
 
-    m_removed_archive_files.erase(entry.archive_path);
-    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+    m_removed_archive_files.erase(ascii_lower_key(entry.archive_path));
+    const std::filesystem::path ftr_fs_path(entry.archive_path);
+    m_removed_archive_files.erase(ascii_lower_key(std::format(
+        "{}/_rels/{}.rels",
+        ftr_fs_path.parent_path().empty() ? std::string("word") : path_to_utf8(ftr_fs_path.parent_path()),
+        path_to_utf8(ftr_fs_path.filename()))));
 
     pugi::xml_node ref = sect.append_child("w:footerReference");
     ensure_attr(ref, "r:id") = entry.rel_id.c_str();
