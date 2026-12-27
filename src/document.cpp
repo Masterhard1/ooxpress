@@ -415,7 +415,7 @@ void Document::report_error(ErrorCode code, std::string_view msg) const {
 }
 
 std::string Document::last_error() const {
-    if (!m_impl) return "Документ перемещён (moved-from)";
+    if (!m_impl) return "document moved-from";
     std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info.message;
 }
@@ -436,7 +436,7 @@ ErrorCode Document::last_error_code() const noexcept {
 
 ErrorInfo Document::last_error_info() const {
     if (!m_impl) {
-        return ErrorInfo{.code = ErrorCode::InvalidArgument, .message = "Документ перемещён (moved-from)"};
+        return ErrorInfo{.code = ErrorCode::InvalidArgument, .message = "document moved-from"};
     }
     std::lock_guard<std::mutex> lock(m_impl->m_error_mutex);
     return m_impl->m_last_error_info;
@@ -781,7 +781,7 @@ Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string
     // колонтитула или TextBox вставка невозможна (pugixml молча вернул бы пустой узел).
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
         m_impl->set_error(ErrorCode::InvalidArgument,
-                          "Целевой абзац не является прямым потомком body текущего документа");
+                          "target paragraph is not a direct child of the current document body");
         return Paragraph{};
     }
     pugi::xml_node p = m_impl->m_body.insert_child_before("w:p", to_node(target.raw_handle()));
@@ -796,7 +796,7 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
     // См. insert_paragraph_before: target обязан быть прямым потомком body.
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
         m_impl->set_error(ErrorCode::InvalidArgument,
-                          "Целевой абзац не является прямым потомком body текущего документа");
+                          "target paragraph is not a direct child of the current document body");
         return Paragraph{};
     }
     pugi::xml_node p = m_impl->m_body.insert_child_after("w:p", to_node(target.raw_handle()));

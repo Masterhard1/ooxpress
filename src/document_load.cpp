@@ -126,7 +126,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     const mz_uint num_entries = mz_zip_reader_get_num_files(reader.ptr());
     if (num_entries > m_security_limits.max_archive_entries) {
         set_error(ErrorCode::DecompressionLimitExceeded,
-                  "Превышено максимально допустимое число файлов в ZIP-архиве",
+                  "zip archive file count limit exceeded",
                   source_label);
         return false;
     }
@@ -136,7 +136,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
         if (idx < 0) {
             if (mandatory) {
                 set_error(ErrorCode::MissingDocumentXml,
-                          std::format("В архиве отсутствует обязательный файл {}", archive_path),
+                          std::format("missing required file {} in archive", archive_path),
                           source_label);
             }
             return false;
@@ -166,7 +166,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     m_body = doc_root ? find_child_by_local_name(doc_root, "body") : pugi::xml_node{};
     invalidate_dom_caches();
     if (!m_body) {
-        set_error(ErrorCode::InvalidDocumentStructure, "Тег w:document/w:body отсутствует", source_label);
+        set_error(ErrorCode::InvalidDocumentStructure, "w:document/w:body element not found", source_label);
         return false;
     }
     ensure_namespaces();
@@ -213,7 +213,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             if (rmode != "External") {
                 if (!resolve_safe_opc_target(rtarget, "word", resolved)) {
                     set_error(ErrorCode::SecurityViolation,
-                              std::format("Обнаружен небезопасный путь Target в связях {}: {}", rels_path, rtarget),
+                              std::format("unsafe target path in relationships {}: {}", rels_path, rtarget),
                               source_label);
                     return false;
                 }
@@ -374,7 +374,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             if (mode != "External") {
                 if (!resolve_safe_opc_target(target, "word", resolved_path)) {
                     set_error(ErrorCode::SecurityViolation,
-                              std::format("Обнаружен небезопасный путь Target в связях OPC: {}", target),
+                              std::format("unsafe target path in OPC relationships: {}", target),
                               source_label);
                     return false;
                 }
@@ -495,7 +495,13 @@ bool Document::open(const std::filesystem::path& file_path) {
     const std::string path_u8 = path_to_utf8(file_path);
     std::error_code fs_ec;
     if (!std::filesystem::exists(file_path, fs_ec)) {
-        m_impl->set_error(ErrorCode::FileNotFound, "Файл не найден по указанному пути", path_u8, ENOENT);
+        m_impl->set_error(ErrorCode::FileNotFound, "no such file", path_u8, ENOENT);
+        return false;
+    }
+
+    // Каталог — это не «поврежденный архив», а отдельная ситуация: отдельный код ошибки
+    if (std::filesystem::is_directory(file_path, fs_ec)) {
+        m_impl->set_error(ErrorCode::NotAFile, "path is a directory, not a docx file", path_u8, 0);
         return false;
     }
 
@@ -516,13 +522,13 @@ bool Document::open(const std::filesystem::path& file_path) {
             ;
         if (access_problem) {
             m_impl->set_error(ErrorCode::FileAccessDenied,
-                              "Не удалось открыть DOCX файл (доступ запрещен или файл занят другой программой)",
+                              "failed to open docx file (access denied or file is in use by another program)",
                               path_u8,
                               open_errno);
             return false;
         }
         m_impl->set_error(ErrorCode::InvalidZipArchive,
-                          "Не удалось открыть DOCX архив (файл поврежден или заблокирован)",
+                          "failed to open docx archive (file is corrupted or locked)",
                           path_u8,
                           open_errno);
         return false;
@@ -538,14 +544,14 @@ bool Document::open_from_memory(std::span<const std::byte> buffer) {
     m_impl->m_source_memory_archive.assign(buffer.begin(), buffer.end());
 
     if (buffer.empty()) {
-        m_impl->set_error(ErrorCode::InvalidZipArchive, "Передан пустой буфер памяти для открытия DOCX", "<memory>");
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "empty memory buffer provided to open docx", "<memory>");
         return false;
     }
 
     ZipReaderGuard reader;
     if (!reader.open_memory(m_impl->m_source_memory_archive)) {
         m_impl->m_source_memory_archive.clear();
-        m_impl->set_error(ErrorCode::InvalidZipArchive, "Не удалось инициализировать ZIP-архив из буфера памяти", "<memory>");
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "failed to initialize zip archive from memory buffer", "<memory>");
         return false;
     }
 
@@ -563,14 +569,14 @@ bool Document::open_from_memory(std::vector<std::byte>&& buffer) {
     m_impl->m_source_memory_archive = std::move(buffer);
 
     if (m_impl->m_source_memory_archive.empty()) {
-        m_impl->set_error(ErrorCode::InvalidZipArchive, "Передан пустой буфер памяти для открытия DOCX", "<memory>");
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "empty memory buffer provided to open docx", "<memory>");
         return false;
     }
 
     ZipReaderGuard reader;
     if (!reader.open_memory(m_impl->m_source_memory_archive)) {
         m_impl->m_source_memory_archive.clear();
-        m_impl->set_error(ErrorCode::InvalidZipArchive, "Не удалось инициализировать ZIP-архив из буфера памяти", "<memory>");
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "failed to initialize zip archive from memory buffer", "<memory>");
         return false;
     }
 

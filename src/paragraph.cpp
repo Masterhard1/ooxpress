@@ -474,7 +474,7 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
 
     if (invalid_replacement) {
         if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "Значение замены содержит встроенный символ NUL (\\0)");
+            doc->report_error(ErrorCode::InvalidArgument, "replacement value contains embedded NUL character (\\0)");
         }
     }
 

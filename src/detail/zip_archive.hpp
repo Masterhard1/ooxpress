@@ -197,39 +197,39 @@ public:
         out_err = ErrorCode::Success;
         if (!m_initialized || file_index < 0) {
             out_err = ErrorCode::ZipExtractionFailed;
-            out_msg = "Некорректный индекс файла в ZIP-архиве";
+            out_msg = "invalid file index in zip archive";
             return nullptr;
         }
 
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&m_zip, static_cast<mz_uint>(file_index), &stat)) {
             out_err = ErrorCode::ZipExtractionFailed;
-            out_msg = "Не удалось прочитать метаданные записи ZIP-архива";
+            out_msg = "failed to read zip archive entry metadata";
             return nullptr;
         }
 
         if (!is_safe_opc_path(stat.m_filename)) {
             out_err = ErrorCode::SecurityViolation;
-            out_msg = "Обнаружен небезопасный путь внутри ZIP-архива (Path Traversal)";
+            out_msg = "unsafe path detected inside zip archive (path traversal)";
             return nullptr;
         }
 
         if (m_archive_total_bytes > 0 && stat.m_comp_size > m_archive_total_bytes) {
             out_err = ErrorCode::InvalidZipArchive;
-            out_msg = "Поврежденный заголовок ZIP-записи: сжатый размер превышает размер архива";
+            out_msg = "corrupted zip entry header: compressed size exceeds archive size";
             return nullptr;
         }
 
         if (stat.m_uncomp_size > limits.max_single_part_bytes) {
             out_err = ErrorCode::DecompressionLimitExceeded;
-            out_msg = "Размер распакованной части превышает допустимый лимит безопасности (max_single_part_bytes)";
+            out_msg = "decompressed part size exceeds safety limit (max_single_part_bytes)";
             return nullptr;
         }
 
         if (m_total_extracted_bytes > limits.max_total_xml_bytes ||
             stat.m_uncomp_size > limits.max_total_xml_bytes - m_total_extracted_bytes) {
             out_err = ErrorCode::DecompressionLimitExceeded;
-            out_msg = "Суммарный объем распакованных XML-данных превысил квоту RAM (max_total_xml_bytes)";
+            out_msg = "total decompressed xml data exceeded ram quota (max_total_xml_bytes)";
             return nullptr;
         }
 
@@ -242,7 +242,7 @@ public:
             const double ratio = static_cast<double>(stat.m_uncomp_size) / static_cast<double>(comp);
             if (ratio > limits.max_compression_ratio) {
                 out_err = ErrorCode::DecompressionLimitExceeded;
-                out_msg = "Обнаружена подозрительная степень сжатия (защита от ZIP-бомбы)";
+                out_msg = "suspicious compression ratio detected (zip bomb protection)";
                 return nullptr;
             }
         }
@@ -271,10 +271,10 @@ public:
             std::free(ctx.buffer);
             if (ctx.limit_exceeded) {
                 out_err = ErrorCode::DecompressionLimitExceeded;
-                out_msg = "Превышен лимит безопасности во время потоковой распаковки (защита от спуфинга ZIP-бомбы)";
+                out_msg = "safety limit exceeded during streaming decompression (zip bomb spoofing protection)";
             } else {
                 out_err = ErrorCode::ZipExtractionFailed;
-                out_msg = "Ошибка декомпрессии данных miniz";
+                out_msg = "miniz decompression error";
             }
             return nullptr;
         }
@@ -283,7 +283,7 @@ public:
             ctx.buffer = static_cast<unsigned char*>(std::malloc(1));
             if (!ctx.buffer) {
                 out_err = ErrorCode::ZipExtractionFailed;
-                out_msg = "Не удалось выделить буфер памяти";
+                out_msg = "failed to allocate memory buffer";
                 return nullptr;
             }
         }

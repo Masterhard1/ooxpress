@@ -64,12 +64,12 @@ int main() {
     doc.render_template(fields, {{"items", items}});
 
     if (!doc.save("03_mail_merge_invoice.docx")) {
-        std::string err = std::format("Ошибка сохранения: {}\n", doc.last_error());
+        std::string err = std::format("Save error: {}\n", doc.last_error());
         std::fwrite(err.data(), 1, err.size(), stderr);
         return 1;
     }
 
-    const std::string msg = "Файл 03_mail_merge_invoice.docx успешно сформирован по шаблону.\n";
+    const std::string msg = "File 03_mail_merge_invoice.docx generated from template successfully.\n";
     std::fwrite(msg.data(), 1, msg.size(), stdout);
     return 0;
 }

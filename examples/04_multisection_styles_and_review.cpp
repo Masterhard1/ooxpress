@@ -92,12 +92,12 @@ int main() {
     doc.accept_all_revisions_and_strip_comments();
 
     if (!doc.save("04_multisection_styles_and_review.docx")) {
-        std::string err = std::format("Ошибка сохранения: {}\n", doc.last_error());
+        std::string err = std::format("Save error: {}\n", doc.last_error());
         std::fwrite(err.data(), 1, err.size(), stderr);
         return 1;
     }
 
-    const std::string msg = "Файл 04_multisection_styles_and_review.docx успешно создан.\n";
+    const std::string msg = "File 04_multisection_styles_and_review.docx created successfully.\n";
     std::fwrite(msg.data(), 1, msg.size(), stdout);
     return 0;
 }

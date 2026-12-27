@@ -113,8 +113,8 @@ struct LogicalCellInfo {
 void report_table_coordinates_error(const DocumentAnchor& anchor, bool row_out_of_range) {
     if (Document* doc = anchor.owner()) {
         doc->report_error(ErrorCode::InvalidTableCoordinates,
-                          row_out_of_range ? "Индекс строки выходит за пределы таблицы"
-                                           : "Индекс колонки выходит за пределы строки (или повреждена сетка w:tblGrid)");
+                          row_out_of_range ? "row index out of table range"
+                                           : "column index out of row range (or corrupted w:tblGrid)");
     }
 }
 
@@ -249,7 +249,7 @@ Table TableCell::add_table(size_t rows, size_t cols) {
     if (Document* doc = document()) {
         limits = &doc->security_limits();
     }
-    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Вложенная таблица")) {
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "nested table")) {
         return Table{};
     }
 
@@ -725,7 +725,7 @@ bool Table::remove_row(size_t index) {
             if (index >= cached->rows.size()) {
                 if (Document* doc = document()) {
                     doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                      "Индекс удаляемой строки выходит за пределы таблицы");
+                                      "row index to remove is out of table range");
                 }
                 return false;
             }
@@ -745,7 +745,7 @@ bool Table::remove_row(size_t index) {
         if (!victim) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Индекс удаляемой строки выходит за пределы таблицы");
+                                  "row index to remove is out of table range");
             }
             return false;
         }
@@ -1170,7 +1170,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
             }
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Не удалось выполнить горизонтальное слияние: некорректный диапазон колонок");
+                                  "horizontal merge failed: invalid column range");
             }
             return false;
         }
@@ -1178,7 +1178,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
     }
     if (Document* doc = document()) {
         doc->report_error(ErrorCode::InvalidTableCoordinates,
-                          "Не удалось выполнить горизонтальное слияние: строка не найдена");
+                          "horizontal merge failed: row not found");
     }
     return false;
 }
@@ -1198,7 +1198,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
     if (!tr) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
-                              "Не удалось выполнить вертикальное слияние: начальная строка выходит за пределы таблицы");
+                              "vertical merge failed: start row is out of table range");
         }
         return false;
     }
@@ -1208,7 +1208,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
     if (count > row_count()) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
-                              "Диапазон строк вертикального слияния превышает число строк таблицы");
+                              "vertical merge row range exceeds number of table rows");
         }
         return false;
     }
@@ -1222,7 +1222,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
         if (!info.cell) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Не удалось найти ячейку в заданной колонке при вертикальном слиянии");
+                                  "cell not found in the given column during vertical merge");
             }
             return false;
         }
@@ -1232,7 +1232,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
         if (info.start_col != col) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Ячейки вертикального слияния имеют разные стартовые колонки в строках");
+                                  "vertically merged cells have different start columns across rows");
             }
             return false;
         }
@@ -1241,7 +1241,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
         } else if (info.span != first_span) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Ячейки вертикального слияния имеют разный gridSpan в строках");
+                                  "vertically merged cells have different gridSpan across rows");
             }
             return false;
         }
@@ -1252,7 +1252,7 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
     if (target_cells.size() < count) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
-                              "Диапазон строк вертикального слияния превышает число строк таблицы");
+                              "vertical merge row range exceeds number of table rows");
         }
         return false;
     }
@@ -1267,7 +1267,7 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
     if (!is_valid() || bottom_row < top_row || right_col < left_col) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
-                              "Некорректные координаты прямоугольного диапазона merge_range");
+                              "invalid rectangular range coordinates for merge_range");
         }
         return false;
     }
@@ -1283,7 +1283,7 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
     if (bottom_row >= tr_nodes.size()) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
-                              "Диапазон строк merge_range выходит за пределы таблицы");
+                              "merge_range row range is out of table range");
         }
         return false;
     }
@@ -1302,8 +1302,8 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
             right_info.start_col + right_info.span - 1 != right_col) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "Диапазон колонок merge_range выходит за пределы одной из строк таблицы "
-                                  "(или не выровнен по сетке w:tblGrid)");
+                                  "merge_range column range exceeds one of the table rows "
+                                  "(or is not aligned with the w:tblGrid)");
             }
             return false;
         }

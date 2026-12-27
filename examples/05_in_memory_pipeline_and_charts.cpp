@@ -134,7 +134,7 @@ int main() {
         doc.add_chart(line, docxlite::Alignment::Center);
 
         if (!doc.save_to_memory(in_memory_docx)) {
-            std::string err = std::format("Ошибка save_to_memory: {}\n", doc.last_error());
+            std::string err = std::format("save_to_memory error: {}\n", doc.last_error());
             std::fwrite(err.data(), 1, err.size(), stderr);
             return 1;
         }
@@ -151,7 +151,7 @@ int main() {
         });
 
         if (!reader.open_from_memory(std::move(in_memory_docx))) {
-            std::string err = std::format("Ошибка open_from_memory: {}\n", reader.last_error());
+            std::string err = std::format("open_from_memory error: {}\n", reader.last_error());
             std::fwrite(err.data(), 1, err.size(), stderr);
             return 1;
         }
@@ -165,13 +165,13 @@ int main() {
         }
 
         if (!reader.save("05_in_memory_pipeline_and_charts.docx")) {
-            std::string err = std::format("Ошибка save: {}\n", reader.last_error());
+            std::string err = std::format("save error: {}\n", reader.last_error());
             std::fwrite(err.data(), 1, err.size(), stderr);
             return 1;
         }
 
         std::string summary = std::format(
-            "Файл 05_in_memory_pipeline_and_charts.docx создан (графиков: {}, байт PNG: {}).\n",
+            "File 05_in_memory_pipeline_and_charts.docx created (charts: {}, PNG bytes: {}).\n",
             charts.size(), extracted_img_bytes
         );
         std::fwrite(summary.data(), 1, summary.size(), stdout);

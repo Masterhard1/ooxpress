@@ -67,12 +67,12 @@ int main() {
     doc.add_chart(chart, docxlite::Alignment::Center);
 
     if (!doc.save("02_tables_and_charts.docx")) {
-        std::string err = std::format("Ошибка сохранения: {}\n", doc.last_error());
+        std::string err = std::format("Save error: {}\n", doc.last_error());
         std::fwrite(err.data(), 1, err.size(), stderr);
         return 1;
     }
 
-    const std::string msg = "Файл 02_tables_and_charts.docx успешно создан.\n";
+    const std::string msg = "File 02_tables_and_charts.docx created successfully.\n";
     std::fwrite(msg.data(), 1, msg.size(), stdout);
     return 0;
 }

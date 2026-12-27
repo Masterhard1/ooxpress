@@ -19,7 +19,7 @@ int g_violations = 0;
 
 void check(bool ok, const char* what) {
     if (!ok) {
-        std::fprintf(stderr, "[fuzz-open] инвариант нарушен: %s\n", what);
+        std::fprintf(stderr, "[fuzz-open] invariant violated: %s\n", what);
         ++g_violations;
     }
 }
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {
-            std::fprintf(stderr, "не удалось открыть входной файл: %s\n", argv[1]);
+            std::fprintf(stderr, "failed to open input file: %s\n", argv[1]);
             return 2;
         }
         const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

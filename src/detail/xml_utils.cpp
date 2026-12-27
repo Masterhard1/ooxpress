@@ -933,7 +933,7 @@ bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
 bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor) {
     if (text.find('\0') == std::string_view::npos) return false;
     if (Document* doc = anchor.owner()) {
-        doc->report_error(ErrorCode::InvalidArgument, "Текст содержит встроенный символ NUL (\\0)");
+        doc->report_error(ErrorCode::InvalidArgument, "text contains embedded NUL character (\\0)");
     }
     return true;
 }
@@ -952,24 +952,24 @@ bool validate_table_dimensions(std::size_t rows,
 
     if (rows == 0 || cols == 0) {
         if (container_label.empty()) {
-            return fail("Таблица должна иметь минимум 1 строку и 1 колонку");
+            return fail("table must have at least 1 row and 1 column");
         }
-        return fail(std::format("{} должна иметь минимум 1 строку и 1 колонку", container_label));
+        return fail(std::format("{} must have at least 1 row and 1 column", container_label));
     }
     if (cols > kMaxTableColumns) {
-        return fail(std::format("Число колонок таблицы ({}) превышает допустимый максимум ({})", cols, kMaxTableColumns));
+        return fail(std::format("table column count ({}) exceeds maximum allowed ({})", cols, kMaxTableColumns));
     }
     if (rows > kMaxTableRows) {
-        return fail(std::format("Число строк таблицы ({}) превышает допустимый максимум ({})", rows, kMaxTableRows));
+        return fail(std::format("table row count ({}) exceeds maximum allowed ({})", rows, kMaxTableRows));
     }
     if (rows > kMaxTableCells / cols) {
-        return fail(std::format("Размер таблицы ({}x{}) превышает допустимый предел в {} ячеек", rows, cols, kMaxTableCells));
+        return fail(std::format("table size ({}x{}) exceeds allowed limit of {} cells", rows, cols, kMaxTableCells));
     }
     const SecurityLimits effective_limits = limits ? *limits : SecurityLimits{};
     // Минимальный объём компактного XML одной строки: <w:tr> + cols * <w:tc><w:tcPr><w:tcW .../></w:tcPr><w:p/></w:tc> + </w:tr>
     const std::size_t min_row_xml_bytes = 11 + 66 * cols;
     if (rows > effective_limits.max_single_part_bytes / min_row_xml_bytes) {
-        return fail(std::format("Размер таблицы ({}x{}) превышает лимит безопасности max_single_part_bytes ({} байт)",
+        return fail(std::format("table size ({}x{}) exceeds safety limit max_single_part_bytes ({} bytes)",
                                 rows, cols, effective_limits.max_single_part_bytes));
     }
     return true;

@@ -92,7 +92,7 @@ Table TextBox::add_table(size_t rows, size_t cols) {
     if (Document* doc = document()) {
         limits = &doc->security_limits();
     }
-    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Таблица внутри TextBox")) {
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "table inside text box")) {
         return Table{};
     }
 
@@ -204,7 +204,7 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
     if (!is_valid()) return *this;
     if (rows == 0 || cols == 0) {
         if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "Матрица OMML должна иметь минимум 1 строку и 1 колонку");
+            doc->report_error(ErrorCode::InvalidArgument, "OMML matrix must have at least 1 row and 1 column");
         }
         return *this;
     }

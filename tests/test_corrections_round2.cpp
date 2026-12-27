@@ -1459,6 +1459,52 @@ int main() {
         TEST_CHECK(xml.find("1e+") == std::string::npos);
     }
 
+    // =========================================================================
+    // Пункт 10 (P3): точные тексты ошибок save/open
+    // =========================================================================
+    {
+        // 1) open(каталог) — отдельный код NotAFile вместо «поврежденный архив»
+        {
+            const auto dir = std::filesystem::temp_directory_path() / "docxlite_not_a_file_dir";
+            std::filesystem::create_directories(dir);
+            Document doc;
+            TEST_CHECK(!doc.open(dir));
+            TEST_CHECK(doc.last_error_code() == ErrorCode::NotAFile);
+            const auto info = doc.last_error_info();
+            TEST_CHECK(info.code == ErrorCode::NotAFile);
+            TEST_CHECK(info.message.find("directory") != std::string::npos);
+            std::filesystem::remove(dir);
+        }
+
+        // 2) save поверх файла, заблокированного другой программой, — сообщение
+        //    по Win32-коду (sharing violation), без безусловного хинта про Word
+#if defined(_WIN32)
+        {
+            const auto target = std::filesystem::temp_directory_path() / "docxlite_locked_target.docx";
+            {
+                std::ofstream holder(target, std::ios::binary | std::ios::trunc);
+                holder << "locked";
+            }
+            // Удерживаем файл открытым без FILE_SHARE_DELETE: MoveFileEx поверх него
+            // отказывает; libstdc++ открывает файл так, что это ERROR_ACCESS_DENIED (5)
+            std::ofstream lock(target, std::ios::binary);
+            TEST_CHECK(static_cast<bool>(lock));
+            Document doc;
+            doc.add_paragraph("locked target probe");
+            TEST_CHECK(!doc.save(target));
+            TEST_CHECK(doc.last_error_code() == ErrorCode::TempFileRenameFailed);
+            const auto info = doc.last_error_info();
+            // Код ОС пробрасывается в ErrorInfo, а сообщение соответствует ему:
+            // access denied — вместо безусловного хинта «открыт в Microsoft Word»
+            TEST_CHECK(info.system_code == 5 /* ERROR_ACCESS_DENIED */);
+            TEST_CHECK(info.message.find("access denied") != std::string::npos);
+            TEST_CHECK(info.message.find("Microsoft Word") == std::string::npos);
+            lock.close();
+            std::filesystem::remove(target);
+        }
+#endif
+    }
+
     if (g_failures == 0) {
         const char* ok = "[PASS] test_corrections_round2 passed successfully.\n";
         std::fwrite(ok, 1, std::strlen(ok), stdout);

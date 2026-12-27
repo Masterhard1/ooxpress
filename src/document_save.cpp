@@ -89,7 +89,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     std::string doc_xml = serialize_xml_doc(m_doc, 16384, pretty);
     if (!mz_zip_writer_add_mem(writer.ptr(), "word/document.xml", doc_xml.data(), doc_xml.size(), kZipCompression)) {
-        set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/document.xml", target_label);
+        set_error(ErrorCode::ZipCompressionFailed, "failed to compress word/document.xml", target_label);
         return false;
     }
     written_files.insert("word/document.xml");
@@ -135,7 +135,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         std::string rels_str = serialize_xml_doc(part_rels_doc, 1024, pretty);
         std::string path_str(rels_archive_path);
         if (!mz_zip_writer_add_mem(writer.ptr(), path_str.c_str(), rels_str.data(), rels_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, std::format("Не удалось записать связи части: {}", path_str), target_label);
+            set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write part relationships: {}", path_str), target_label);
             return false;
         }
         written_files.insert(std::move(path_str));
@@ -159,7 +159,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
         std::string xml = serialize_xml_doc(*entry.xml_doc, 2048, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), entry.archive_path.c_str(), xml.data(), xml.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, std::format("Не удалось записать колонтитул: {}", entry.archive_path), target_label);
+            set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write header/footer: {}", entry.archive_path), target_label);
             return false;
         }
 
@@ -181,14 +181,14 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             }
             if (m.data.empty()) {
                 set_error(ErrorCode::MediaReadFailed,
-                          std::format("Исходный архив недоступен для ленивого копирования медиа-ресурса: {}", m.archive_path),
+                          std::format("source archive unavailable for lazy copy of media resource: {}", m.archive_path),
                           target_label);
                 return false;
             }
         }
         const mz_uint media_comp = choose_media_compression(m.extension);
         if (!mz_zip_writer_add_mem(writer.ptr(), m.archive_path.c_str(), m.data.data(), m.data.size(), media_comp)) {
-            set_error(ErrorCode::ZipCompressionFailed, std::format("Не удалось записать изображение: {}", m.archive_path), target_label);
+            set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write image: {}", m.archive_path), target_label);
             return false;
         }
         written_files.insert(m.archive_path);
@@ -199,7 +199,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             continue;
         }
         if (!mz_zip_writer_add_mem(writer.ptr(), c.archive_path.c_str(), c.xml_content.data(), c.xml_content.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, std::format("Не удалось записать график: {}", c.archive_path), target_label);
+            set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write chart: {}", c.archive_path), target_label);
             return false;
         }
         written_files.insert(c.archive_path);
@@ -208,7 +208,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     if (m_has_footnotes_doc) {
         std::string fn_xml = serialize_xml_doc(m_footnotes_doc, 2048, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/footnotes.xml", fn_xml.data(), fn_xml.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/footnotes.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to compress word/footnotes.xml", target_label);
             return false;
         }
         written_files.insert("word/footnotes.xml");
@@ -220,7 +220,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     if (m_has_endnotes_doc) {
         std::string en_xml = serialize_xml_doc(m_endnotes_doc, 2048, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/endnotes.xml", en_xml.data(), en_xml.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/endnotes.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to compress word/endnotes.xml", target_label);
             return false;
         }
         written_files.insert("word/endnotes.xml");
@@ -232,7 +232,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     if (m_has_comments_doc) {
         std::string cm_xml = serialize_xml_doc(m_comments_doc, 2048, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/comments.xml", cm_xml.data(), cm_xml.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось сжать word/comments.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to compress word/comments.xml", target_label);
             return false;
         }
         written_files.insert("word/comments.xml");
@@ -286,7 +286,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
         std::string core_str = serialize_xml_doc(core_doc, 1024, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "docProps/core.xml", core_str.data(), core_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать docProps/core.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write docProps/core.xml", target_label);
             return false;
         }
         written_files.insert("docProps/core.xml");
@@ -325,7 +325,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
         std::string app_str = serialize_xml_doc(app_doc, 1024, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "docProps/app.xml", app_str.data(), app_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать docProps/app.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write docProps/app.xml", target_label);
             return false;
         }
         written_files.insert("docProps/app.xml");
@@ -404,7 +404,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
         std::string rrels_str = serialize_xml_doc(root_rels_doc, 1024, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "_rels/.rels", rrels_str.data(), rrels_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать _rels/.rels", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write _rels/.rels", target_label);
             return false;
         }
         written_files.insert("_rels/.rels");
@@ -430,7 +430,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
         std::string settings_str = serialize_xml_doc(settings_copy, 2048, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings_str.data(), settings_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/settings.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write word/settings.xml", target_label);
             return false;
         }
         written_files.insert("word/settings.xml");
@@ -446,7 +446,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             has_fields ? "  <w:updateFields w:val=\"true\"/>\n" : ""
         );
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/settings.xml", settings.data(), settings.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/settings.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write word/settings.xml", target_label);
             return false;
         }
         written_files.insert("word/settings.xml");
@@ -455,13 +455,13 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     if (m_has_styles_doc) {
         std::string styles_str = serialize_xml_doc(m_styles_doc, 4096, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", styles_str.data(), styles_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/styles.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write word/styles.xml", target_label);
             return false;
         }
         written_files.insert("word/styles.xml");
     } else if (!source_has_file("word/styles.xml")) {
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/styles.xml", kDefaultStylesXml, std::strlen(kDefaultStylesXml), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать дефолтный word/styles.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write default word/styles.xml", target_label);
             return false;
         }
         written_files.insert("word/styles.xml");
@@ -472,7 +472,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         // при set_list()), сохраняется вместо вербатимной копии из исходного архива
         std::string num_str = serialize_xml_doc(m_numbering_doc, 4096, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/numbering.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write word/numbering.xml", target_label);
             return false;
         }
         written_files.insert("word/numbering.xml");
@@ -516,7 +516,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             "  <w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>\n"
             "</w:numbering>";
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/numbering.xml", target_label);
+            set_error(ErrorCode::ZipCompressionFailed, "failed to write word/numbering.xml", target_label);
             return false;
         }
         written_files.insert("word/numbering.xml");
@@ -616,7 +616,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     std::string drels_str = serialize_xml_doc(drels_doc, 2048, pretty);
     if (!mz_zip_writer_add_mem(writer.ptr(), "word/_rels/document.xml.rels", drels_str.data(), drels_str.size(), kZipCompression)) {
-        set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать word/_rels/document.xml.rels", target_label);
+        set_error(ErrorCode::ZipCompressionFailed, "failed to write word/_rels/document.xml.rels", target_label);
         return false;
     }
     written_files.insert("word/_rels/document.xml.rels");
@@ -717,7 +717,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     std::string ct_str = serialize_xml_doc(ct_doc, 2048, pretty);
     if (!mz_zip_writer_add_mem(writer.ptr(), "[Content_Types].xml", ct_str.data(), ct_str.size(), kZipCompression)) {
-        set_error(ErrorCode::ZipCompressionFailed, "Не удалось записать [Content_Types].xml", target_label);
+        set_error(ErrorCode::ZipCompressionFailed, "failed to write [Content_Types].xml", target_label);
         return false;
     }
     written_files.insert("[Content_Types].xml");
@@ -731,7 +731,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
                 if (!written_files.contains(fname_sv) && is_safe_opc_path(fname_sv)) {
                     if (!mz_zip_writer_add_from_zip_reader(writer.ptr(), source_reader.ptr(), i)) {
                         set_error(ErrorCode::ZipCompressionFailed,
-                                  std::format("Не удалось скопировать файл из исходного архива: {}", stat.m_filename),
+                                  std::format("failed to copy file from source archive: {}", stat.m_filename),
                                   target_label);
                         return false;
                     }
@@ -749,7 +749,7 @@ bool Document::save(const std::filesystem::path& file_path) {
     if (!m_impl) return false;
     std::filesystem::path target = file_path.empty() ? m_impl->m_source_path : file_path;
     if (target.empty()) {
-        m_impl->set_error(ErrorCode::FileNotFound, "Целевой путь для сохранения не указан");
+        m_impl->set_error(ErrorCode::FileNotFound, "target save path is not specified");
         return false;
     }
 
@@ -772,7 +772,7 @@ bool Document::save(const std::filesystem::path& file_path) {
 
     ZipWriterGuard writer;
     if (!writer.open_file(tmp_path)) {
-        m_impl->set_error(ErrorCode::FileAccessDenied, "Не удалось открыть временный файл для записи", tmp_u8, errno);
+        m_impl->set_error(ErrorCode::FileAccessDenied, "failed to open temporary file for writing", tmp_u8, errno);
         return false;
     }
 
@@ -781,13 +781,13 @@ bool Document::save(const std::filesystem::path& file_path) {
     }
 
     if (!writer.finalize()) {
-        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось финализировать ZIP-архив", tmp_u8);
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to finalize zip archive", tmp_u8);
         return false;
     }
     // Ошибка сброса буфера (ENOSPC и т.п.) — архив усечён; файл не переименовываем поверх целевого
     if (!writer.close()) {
         m_impl->set_error(ErrorCode::ZipFinalizationFailed,
-                          "Не удалось записать архив на диск (ошибка сброса буфера файла)",
+                          "failed to write archive to disk (file flush error)",
                           tmp_u8,
                           errno);
         return false;
@@ -797,9 +797,24 @@ bool Document::save(const std::filesystem::path& file_path) {
 #ifdef _WIN32
     if (!MoveFileExW(tmp_path.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD win_err = GetLastError();
+        // Сообщение подбирается по коду ошибки: безусловный хинт про Word вводил в
+        // заблуждение при отказе по правам доступа
+        const char* rename_hint;
+        switch (win_err) {
+            case ERROR_ACCESS_DENIED:
+                rename_hint = "access denied to target file";
+                break;
+            case ERROR_SHARING_VIOLATION:
+            case ERROR_LOCK_VIOLATION:
+                rename_hint = "target file is locked (it may be open in another program, e.g. Microsoft Word)";
+                break;
+            default:
+                rename_hint = "failed to atomically replace target file";
+                break;
+        }
         m_impl->set_error(
             ErrorCode::TempFileRenameFailed,
-            "Не удалось атомарно заменить целевой файл (возможно, он открыт в Microsoft Word); временный файл удален",
+            (std::string(rename_hint) + "; temporary file removed"),
             target_u8,
             static_cast<int>(win_err)
         );
@@ -811,7 +826,7 @@ bool Document::save(const std::filesystem::path& file_path) {
     if (ec) {
         m_impl->set_error(
             ErrorCode::TempFileRenameFailed,
-            "Не удалось атомарно заменить целевой файл (проверьте права доступа); временный файл удален",
+            "failed to atomically replace target file (check access permissions); temporary file removed",
             target_u8,
             ec.value()
         );
@@ -828,7 +843,7 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
     if (!m_impl) return false;
     ZipWriterGuard writer;
     if (!writer.open_vector(out_buffer, 32768)) {
-        m_impl->set_error(ErrorCode::ZipCompressionFailed, "Не удалось инициализировать потоковый буфер памяти для записи ZIP", "<memory>");
+        m_impl->set_error(ErrorCode::ZipCompressionFailed, "failed to initialize memory stream buffer for zip writing", "<memory>");
         return false;
     }
 
@@ -839,12 +854,12 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
 
     if (!writer.finalize()) {
         out_buffer.clear();
-        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось финализировать ZIP-архив в памяти", "<memory>");
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to finalize zip archive in memory", "<memory>");
         return false;
     }
     if (!writer.close()) {
         out_buffer.clear();
-        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось корректно закрыть ZIP-архив в памяти", "<memory>");
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to close zip archive in memory cleanly", "<memory>");
         return false;
     }
 
@@ -856,7 +871,7 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
     if (!m_impl) return false;
     ZipWriterGuard writer;
     if (!writer.open_vector(out_buffer, 32768)) {
-        m_impl->set_error(ErrorCode::ZipCompressionFailed, "Не удалось инициализировать потоковый буфер памяти для записи ZIP", "<memory>");
+        m_impl->set_error(ErrorCode::ZipCompressionFailed, "failed to initialize memory stream buffer for zip writing", "<memory>");
         return false;
     }
 
@@ -867,12 +882,12 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
 
     if (!writer.finalize()) {
         out_buffer.clear();
-        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось финализировать ZIP-архив в памяти", "<memory>");
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to finalize zip archive in memory", "<memory>");
         return false;
     }
     if (!writer.close()) {
         out_buffer.clear();
-        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "Не удалось корректно закрыть ZIP-архив в памяти", "<memory>");
+        m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to close zip archive in memory cleanly", "<memory>");
         return false;
     }
 

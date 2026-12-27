@@ -150,18 +150,18 @@ bool Document::add_image(Paragraph target_paragraph, const std::filesystem::path
     const std::string path_u8 = path_to_utf8(image_path);
     std::ifstream f(image_path, std::ios::binary | std::ios::ate);
     if (!f) {
-        m_impl->set_error(ErrorCode::MediaReadFailed, "Не удалось открыть изображение", path_u8, errno);
+        m_impl->set_error(ErrorCode::MediaReadFailed, "failed to open image", path_u8, errno);
         return false;
     }
     std::streamsize sz = f.tellg();
     if (sz <= 0) {
-        m_impl->set_error(ErrorCode::MediaReadFailed, "Файл изображения пуст", path_u8);
+        m_impl->set_error(ErrorCode::MediaReadFailed, "image file is empty", path_u8);
         return false;
     }
     f.seekg(0, std::ios::beg);
     std::vector<std::uint8_t> data(static_cast<size_t>(sz));
     if (!f.read(reinterpret_cast<char*>(data.data()), sz)) {
-        m_impl->set_error(ErrorCode::MediaReadFailed, "Ошибка чтения файла изображения", path_u8, errno);
+        m_impl->set_error(ErrorCode::MediaReadFailed, "failed to read image file", path_u8, errno);
         return false;
     }
     const std::string ext_u8 = path_to_utf8(image_path.extension());
@@ -188,7 +188,7 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
                                      double height_px) {
     if (!m_impl) return false;
     if (!data || size_bytes == 0 || !target_paragraph) {
-        m_impl->set_error(ErrorCode::InvalidArgument, "Некорректные данные или целевой абзац для вставки изображения");
+        m_impl->set_error(ErrorCode::InvalidArgument, "invalid image data or target paragraph for image insertion");
         return false;
     }
     const std::size_t uid = next_docpr_id();

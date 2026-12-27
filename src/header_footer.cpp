@@ -69,7 +69,7 @@ Table HeaderFooter::add_table(size_t rows, size_t cols) {
     if (Document* doc = document()) {
         limits = &doc->security_limits();
     }
-    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "Таблица в колонтитуле")) {
+    if (!validate_table_dimensions(rows, cols, m_doc_anchor, limits, "table in header/footer")) {
         return Table{};
     }
     pugi::xml_node node = to_node(m_handle);

@@ -34,7 +34,7 @@ int main() {
 #if defined(_WIN32) && defined(DocumentProperties)
     // Конфликтующая среда воспроизведена: макрос winspool.h определён, заголовки DocxLite
     // больше от него не зависят
-    std::printf("[INFO] test_windows_header: макрос DocumentProperties определён (winspool.h)\n");
+    std::printf("[INFO] test_windows_header: DocumentProperties macro defined (winspool.h)\n");
 #endif
 
     // Имя типа используется явно: со старым именем макрос превратил бы его в DocumentPropertiesA

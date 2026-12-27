@@ -204,7 +204,7 @@ bool all_xml_parts_are_well_formed(const std::vector<std::uint8_t>& docx) {
         pugi::xml_document parsed;
         const pugi::xml_parse_result res = parsed.load_string(xml.c_str(), kParseFlags);
         if (!res) {
-            std::fprintf(stderr, "[INFO] невалидная XML-часть %s: %s\n", name.c_str(), res.description());
+            std::fprintf(stderr, "[INFO] invalid XML part %s: %s\n", name.c_str(), res.description());
             return false;
         }
     }
@@ -446,7 +446,7 @@ int main() {
         TEST_CHECK(big.paragraphs().size() == std::size_t{80000});
         TEST_CHECK(big.section_count() == 1);
         TEST_CHECK(ms < 10000.0);
-        std::printf("[INFO] A1: %d абзацев с текстом добавлены за %.1f мс\n", kParagraphs, ms);
+        std::printf("[INFO] A1: %d text paragraphs added in %.1f ms\n", kParagraphs, ms);
     }
     // Инвалидация кэша: дескриптор узла sectPr можно передать в remove_paragraph / remove_table
     // (обёртка Paragraph/Table вокруг произвольного узла); без сброса кэша следующая вставка
@@ -1033,7 +1033,7 @@ int main() {
             }
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        std::printf("[INFO] B2: 36000 ячеек заполнены за %.1f мс\n", ms);
+        std::printf("[INFO] B2: 36000 cells filled in %.1f ms\n", ms);
         TEST_CHECK(ms < 8000.0);
         TEST_CHECK(t.cell(599, 59).text() == "R599C59\n");
 

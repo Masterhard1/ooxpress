@@ -70,12 +70,12 @@ int main() {
     doc.add_hyperlink(p_nav, "Спецификация ECMA-376", "https://www.ecma-international.org/publications-and-standards/standards/ecma-376/");
 
     if (!doc.save("01_basic_report.docx")) {
-        std::string err = std::format("Ошибка сохранения: {}\n", doc.last_error());
+        std::string err = std::format("Save error: {}\n", doc.last_error());
         std::fwrite(err.data(), 1, err.size(), stderr);
         return 1;
     }
 
-    const std::string msg = "Файл 01_basic_report.docx успешно создан.\n";
+    const std::string msg = "File 01_basic_report.docx created successfully.\n";
     std::fwrite(msg.data(), 1, msg.size(), stdout);
     return 0;
 }

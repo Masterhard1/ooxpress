@@ -35,7 +35,7 @@ int g_violations = 0;
 
 void check(bool ok, const char* what) {
     if (!ok) {
-        std::fprintf(stderr, "[fuzz-api-invariants] инвариант нарушен: %s\n", what);
+        std::fprintf(stderr, "[fuzz-api-invariants] invariant violated: %s\n", what);
         ++g_violations;
     }
 }
@@ -228,12 +228,12 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     docxlite::Document doc;
     docxlite::Table tbl = doc.add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
-        check(!tbl, "P1-A: недопустимые размеры add_table должны отклоняться");
+        check(!tbl, "P1-A: invalid add_table sizes must be rejected");
         check(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument,
-              "P1-A: код ошибки InvalidArgument при отказе add_table");
+              "P1-A: InvalidArgument error code on add_table rejection");
     } else {
-        check(tbl.is_valid(), "P1-A: допустимые размеры add_table должны приниматься");
-        check(tbl.row_count() == rows && tbl.column_count() == cols, "P1-A: геометрия таблицы");
+        check(tbl.is_valid(), "P1-A: valid add_table sizes must be accepted");
+        check(tbl.row_count() == rows && tbl.column_count() == cols, "P1-A: table geometry");
     }
 
     // Проверяем вложенные перегрузки на тех же границах
@@ -242,13 +242,13 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     docxlite::Table hdr_tbl = doc.header().add_table(rows, cols);
     docxlite::Table tb_tbl = doc.add_text_box().add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
-        check(!nested && !hdr_tbl && !tb_tbl, "P1-A: все перегрузки add_table отклоняют запредельные размеры");
+        check(!nested && !hdr_tbl && !tb_tbl, "P1-A: all add_table overloads reject oversized dimensions");
     }
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P1-A: save после отказа add_table");
+    check(doc.save_to_memory(out), "P1-A: save after add_table rejection");
     docxlite::Document reopened;
-    check(reopened.open_from_memory(out), "P1-A: reopen после отказа add_table");
+    check(reopened.open_from_memory(out), "P1-A: reopen after add_table rejection");
 }
 
 void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
@@ -275,9 +275,9 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     (void)ca.charts();
 
     std::vector<std::uint8_t> out;
-    check(!a.save_to_memory(out), "P1-B: save_to_memory на moved-from возвращает false");
-    check(!a.add_paragraph("never"), "P1-B: add_paragraph на moved-from невалиден");
-    check(!a.add_table(2, 2), "P1-B: add_table на moved-from невалиден");
+    check(!a.save_to_memory(out), "P1-B: save_to_memory on moved-from returns false");
+    check(!a.add_paragraph("never"), "P1-B: add_paragraph on moved-from is invalid");
+    check(!a.add_table(2, 2), "P1-B: add_table on moved-from is invalid");
 
     if (ops & 0x01) { a.create_empty(); a.clear(); }
     if (ops & 0x02) { a.add_section_break(); a.add_page_break(); }
@@ -285,16 +285,16 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     if (ops & 0x08) { a.add_table_of_contents(); a.refresh_table_of_contents(); }
     if (ops & 0x10) { a.accept_all_revisions_and_strip_comments(); }
     if (ops & 0x20) { a = std::move(a); } // self-move-assign
-    if (ops & 0x40) { check(!a.add_image("no_such_file.png", 10.0, 10.0), "P1-B: add_image на moved-from"); }
+    if (ops & 0x40) { check(!a.add_image("no_such_file.png", 10.0, 10.0), "P1-B: add_image on moved-from"); }
 
     // Приёмник b остался полностью работоспособным
-    check(b.paragraphs().size() == 1, "P1-B: приёмник move сохранил содержимое");
-    check(b.save_to_memory(out), "P1-B: приёмник move сохраняется");
+    check(b.paragraphs().size() == 1, "P1-B: move destination preserved content");
+    check(b.save_to_memory(out), "P1-B: move destination is saveable");
 
     // Повторная инициализация перемещённого объекта
     a = std::move(b);
-    check(a.paragraphs().size() == 1, "P1-B: повторная инициализация через move-assign");
-    check(b.last_error_code() == docxlite::ErrorCode::InvalidArgument, "P1-B: старый приёмник стал moved-from");
+    check(a.paragraphs().size() == 1, "P1-B: reinitialization via move-assign");
+    check(b.last_error_code() == docxlite::ErrorCode::InvalidArgument, "P1-B: former destination became moved-from");
 }
 
 void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
@@ -357,17 +357,17 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
     for (int i = 0; i < count; ++i) {
         docxlite::Paragraph p = doc.add_paragraph("item");
         const int nid = doc.add_bookmark(p, std::format("nbm_{}", i));
-        check(nid > 0, "P2-C: новый bookmark id положителен");
-        check(used_bm.insert(nid).second, "P2-C: новый bookmark id уникален");
+        check(nid > 0, "P2-C: new bookmark id is positive");
+        check(used_bm.insert(nid).second, "P2-C: new bookmark id is unique");
         check(doc.add_image_from_memory(p, kMinimalPng, sizeof(kMinimalPng), "png", 10.0, 10.0),
-              "P2-C: add_image_from_memory после враждебного docPr id");
-        check(doc.add_text_box().is_valid(), "P2-C: add_text_box после враждебного docPr id");
+              "P2-C: add_image_from_memory after hostile docPr id");
+        check(doc.add_text_box().is_valid(), "P2-C: add_text_box after hostile docPr id");
     }
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P2-C: save после генерации ID");
+    check(doc.save_to_memory(out), "P2-C: save after ID generation");
     docxlite::Document reopened;
-    check(reopened.open_from_memory(out), "P2-C: reopen после генерации ID");
+    check(reopened.open_from_memory(out), "P2-C: reopen after ID generation");
 }
 
 void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
@@ -390,7 +390,7 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     const int bm_id = doc.add_bookmark(p, std::string_view(payload));
     if (bm_id > 0) {
         for (const auto& bm : doc.bookmarks()) {
-            check(is_strict_valid_utf8(bm.name), "P2-D: имя закладки валидный UTF-8");
+            check(is_strict_valid_utf8(bm.name), "P2-D: bookmark name is valid UTF-8");
         }
     }
     (void)doc.add_hyperlink(p, std::string_view(payload), std::string_view(payload), {}, std::string_view(payload));
@@ -400,8 +400,8 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     props.title = payload;
     props.author = payload;
     doc.set_properties(props);
-    check(is_strict_valid_utf8(doc.properties().title), "P2-D: properties.title валидный UTF-8");
-    check(is_strict_valid_utf8(doc.properties().author), "P2-D: properties.author валидный UTF-8");
+    check(is_strict_valid_utf8(doc.properties().title), "P2-D: properties.title is valid UTF-8");
+    check(is_strict_valid_utf8(doc.properties().author), "P2-D: properties.author is valid UTF-8");
 
     (void)doc.add_comment(p, std::string_view(payload), std::string_view(payload), std::string_view(payload));
     (void)doc.add_footnote(p, std::string_view(payload));
@@ -420,11 +420,11 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     doc.header().add_paragraph().add_run(std::string_view(payload));
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P2-D: save_to_memory после битого UTF-8");
+    check(doc.save_to_memory(out), "P2-D: save_to_memory after invalid UTF-8");
     if (!out.empty()) {
         docxlite::Document reopened;
-        check(reopened.open_from_memory(out), "P2-D: reopen после санитизации UTF-8");
-        check(is_strict_valid_utf8(reopened.get_text()), "P2-D: get_text валидный UTF-8");
+        check(reopened.open_from_memory(out), "P2-D: reopen after UTF-8 sanitization");
+        check(is_strict_valid_utf8(reopened.get_text()), "P2-D: get_text is valid UTF-8");
     }
 }
 
@@ -464,12 +464,12 @@ void fuzz_add_image_paths(const std::uint8_t* data, std::size_t size) {
     const std::size_t before = doc.paragraphs().size();
     docxlite::Paragraph p = doc.add_image(target, 64.0, 64.0);
     if (expect_valid) {
-        check(p.is_valid(), "P2-E: валидный файл -> валидный Paragraph");
-        check(doc.paragraphs().size() == before + 1, "P2-E: валидный файл добавил ровно 1 абзац");
+        check(p.is_valid(), "P2-E: valid file -> valid Paragraph");
+        check(doc.paragraphs().size() == before + 1, "P2-E: valid file added exactly 1 paragraph");
     } else {
-        check(!p, "P2-E: отсутствующий/пустой файл -> невалидный Paragraph");
+        check(!p, "P2-E: missing/empty file -> invalid Paragraph");
         check(doc.last_error_code() == docxlite::ErrorCode::MediaReadFailed, "P2-E: MediaReadFailed");
-        check(doc.paragraphs().size() == before, "P2-E: при ошибке чтения нет лишнего пустого абзаца");
+        check(doc.paragraphs().size() == before, "P2-E: no extra empty paragraph on read error");
     }
 }
 
@@ -493,7 +493,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             std::ifstream in(argv[i], std::ios::binary);
             if (!in) {
-                std::fprintf(stderr, "[fuzz-api-invariants] не удалось открыть входной файл: %s\n", argv[i]);
+                std::fprintf(stderr, "[fuzz-api-invariants] failed to open input file: %s\n", argv[i]);
                 return 2;
             }
             const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

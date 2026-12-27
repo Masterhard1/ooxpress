@@ -21,7 +21,7 @@ int g_violations = 0;
 
 void check(bool ok, const char* what) {
     if (!ok) {
-        std::fprintf(stderr, "[fuzz-template] инвариант нарушен: %s\n", what);
+        std::fprintf(stderr, "[fuzz-template] invariant violated: %s\n", what);
         ++g_violations;
     }
 }
@@ -63,12 +63,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     // Сериализация после мутаций + roundtrip
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "save_to_memory после render_template");
+    check(doc.save_to_memory(out), "save_to_memory after render_template");
     if (!out.empty()) {
         docxlite::Document reopened;
-        check(reopened.open_from_memory(out), "reopen после render_template");
-        check(reopened.paragraphs().size() == doc.paragraphs().size(), "абзацы пережили roundtrip");
-        check(reopened.tables().size() == 1, "таблица пережила roundtrip");
+        check(reopened.open_from_memory(out), "reopen after render_template");
+        check(reopened.paragraphs().size() == doc.paragraphs().size(), "paragraphs survived roundtrip");
+        check(reopened.tables().size() == 1, "table survived roundtrip");
     }
     return 0;
 }
@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {
-            std::fprintf(stderr, "не удалось открыть входной файл: %s\n", argv[1]);
+            std::fprintf(stderr, "failed to open input file: %s\n", argv[1]);
             return 2;
         }
         const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

@@ -19,7 +19,7 @@ int g_violations = 0;
 
 void check(bool ok, const char* what) {
     if (!ok) {
-        std::fprintf(stderr, "[fuzz-table] инвариант нарушен: %s\n", what);
+        std::fprintf(stderr, "[fuzz-table] invariant violated: %s\n", what);
         ++g_violations;
     }
 }
@@ -37,7 +37,7 @@ void check_no_orphan_vmerge(docxlite::Table& tbl) {
             while (start > 0 && tbl.cell(r, start - 1).raw_handle() == cur.raw_handle()) --start;
             const docxlite::TableCell above = tbl.cell(r - 1, start);
             check(above && above.vertical_merge() != docxlite::VerticalMergeType::None,
-                  "vMerge Continue без начала выше");
+                  "vMerge Continue without a start above");
         }
     }
 }
@@ -88,13 +88,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     // Сериализация после мутаций + roundtrip с сохранением геометрии
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "save_to_memory после мутаций");
+    check(doc.save_to_memory(out), "save_to_memory after mutations");
     if (!out.empty()) {
         docxlite::Document reopened;
-        check(reopened.open_from_memory(out), "reopen после мутаций");
-        check(reopened.tables().size() == 1, "таблица сохранена");
+        check(reopened.open_from_memory(out), "reopen after mutations");
+        check(reopened.tables().size() == 1, "table preserved");
         if (reopened.tables().size() == 1) {
-            check(reopened.tables()[0].row_count() == tbl.row_count(), "row_count пережил roundtrip");
+            check(reopened.tables()[0].row_count() == tbl.row_count(), "row_count survived roundtrip");
             check_no_orphan_vmerge(reopened.tables()[0]);
         }
     }
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {
-            std::fprintf(stderr, "не удалось открыть входной файл: %s\n", argv[1]);
+            std::fprintf(stderr, "failed to open input file: %s\n", argv[1]);
             return 2;
         }
         const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
