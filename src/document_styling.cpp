@@ -345,6 +345,9 @@ void Document::set_watermark(std::string_view text, std::string_view color_hex, 
 
 void Document::set_watermark(const WatermarkOptions& opt) {
     if (!m_impl) return;
+    // Проверка ДО clear_watermark() и построения подложки: v:textpath/@string пишется
+    // через c_str() и молча обрезался бы на встроенном '\0' (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(opt.text, m_impl->m_active_anchor)) return;
     clear_watermark();
 
     const std::string safe_font = sanitize_css_font_family(opt.font_family);

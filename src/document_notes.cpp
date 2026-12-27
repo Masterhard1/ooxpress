@@ -144,6 +144,9 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
+    // Проверка ДО мутаций DOM и выделения ID: иначе метод частично изменит DOM и вернёт
+    // валидный id при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_footnotes_initialized();
     const int id = next_footnote_id();
 
@@ -174,6 +177,8 @@ int Document::add_endnote(Paragraph target_paragraph, std::string_view text, con
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
+    // См. add_footnote: проверка до мутаций DOM и выделения ID
+    if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_endnotes_initialized();
     const int id = next_endnote_id();
 
@@ -240,6 +245,8 @@ int Document::add_comment(Paragraph target_paragraph,
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
+    // См. add_footnote: проверка до мутаций DOM и выделения ID
+    if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_comments_initialized();
     const int id = next_comment_id();
 

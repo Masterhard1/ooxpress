@@ -1,5 +1,23 @@
 @PACKAGE_INIT@
 
+# CMake >= 4.1 поставляет модуль в единственном числе (CMakeFindDependencyMacro),
+# старые версии — во множественном. find_dependency в CMake >= 3.24 определён всегда;
+# include нужен только для старых CMake
+if(NOT COMMAND find_dependency)
+  if(EXISTS "${CMAKE_ROOT}/Modules/CMakeFindDependencyMacros.cmake")
+    include(CMakeFindDependencyMacros)
+  elseif(EXISTS "${CMAKE_ROOT}/Modules/CMakeFindDependencyMacro.cmake")
+    include(CMakeFindDependencyMacro)
+  endif()
+endif()
+
+# DocxLite линкуется с Threads::Threads (PRIVATE): статические библиотеки транслируют
+# зависимость потребителю, поэтому Threads обязан быть найден (CORRECTIONS.md, пункт 11)
+if(NOT COMMAND find_dependency)
+  message(FATAL_ERROR "DocxLite: find_dependency() is not available in this CMake")
+endif()
+find_dependency(Threads)
+
 include("${CMAKE_CURRENT_LIST_DIR}/DocxLiteTargets.cmake")
 
 check_required_components(DocxLite)

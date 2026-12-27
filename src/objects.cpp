@@ -12,8 +12,16 @@ using namespace detail;
 
 namespace {
 
-// Записывает математический прогон <m:r><m:t> с сохранением краевых пробелов (xml:space="preserve")
-void append_math_run(pugi::xml_node container, std::string_view text) {
+// Записывает математический прогон <m:r><m:t> с сохранением краевых пробелов (xml:space="preserve").
+// Текст со встроенным NUL отклоняется целиком: <m:r> не создаётся, вызывающий метод сообщает
+// об ошибке (CORRECTIONS.md, пункт 10)
+void append_math_run(pugi::xml_node container, std::string_view text, const DocumentAnchor& anchor) {
+    if (text.find('\0') != std::string_view::npos) {
+        if (Document* doc = anchor.owner()) {
+            doc->report_error(ErrorCode::InvalidArgument, "text contains embedded NUL character (\\0)");
+        }
+        return;
+    }
     pugi::xml_node t = container.append_child("m:r").append_child("m:t");
     t.text().set(text.data(), text.size());
     if (needs_xml_space_preserve(text)) {
@@ -123,82 +131,94 @@ Equation::Equation(detail::XmlNodeHandle handle, Document* doc) noexcept
 
 Equation& Equation::add_text(std::string_view text) {
     if (!is_valid()) return *this;
-    append_math_run(to_node(m_handle), text);
+    if (report_embedded_nul(text, m_doc_anchor)) return *this;
+    append_math_run(to_node(m_handle), text, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_fraction(std::string_view num, std::string_view den) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(num, m_doc_anchor) || report_embedded_nul(den, m_doc_anchor)) return *this;
     pugi::xml_node f = to_node(m_handle).append_child("m:f");
-    append_math_run(f.append_child("m:num"), num);
-    append_math_run(f.append_child("m:den"), den);
+    append_math_run(f.append_child("m:num"), num, m_doc_anchor);
+    append_math_run(f.append_child("m:den"), den, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_radical(std::string_view base, std::string_view degree) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(degree, m_doc_anchor)) return *this;
     pugi::xml_node rad = to_node(m_handle).append_child("m:rad");
     pugi::xml_node radPr = rad.append_child("m:radPr");
     pugi::xml_node deg_node = rad.append_child("m:deg");
     pugi::xml_node e_node = rad.append_child("m:e");
     if (!degree.empty()) {
-        append_math_run(deg_node, degree);
+        append_math_run(deg_node, degree, m_doc_anchor);
     } else {
         ensure_attr(radPr.append_child("m:degHide"), "m:val") = "1";
     }
-    append_math_run(e_node, base);
+    append_math_run(e_node, base, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_superscript(std::string_view base, std::string_view exponent) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(exponent, m_doc_anchor)) return *this;
     pugi::xml_node sSup = to_node(m_handle).append_child("m:sSup");
-    append_math_run(sSup.append_child("m:e"), base);
-    append_math_run(sSup.append_child("m:sup"), exponent);
+    append_math_run(sSup.append_child("m:e"), base, m_doc_anchor);
+    append_math_run(sSup.append_child("m:sup"), exponent, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_subscript(std::string_view base, std::string_view subscript) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(subscript, m_doc_anchor)) return *this;
     pugi::xml_node sSub = to_node(m_handle).append_child("m:sSub");
-    append_math_run(sSub.append_child("m:e"), base);
-    append_math_run(sSub.append_child("m:sub"), subscript);
+    append_math_run(sSub.append_child("m:e"), base, m_doc_anchor);
+    append_math_run(sSub.append_child("m:sub"), subscript, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(subscript, m_doc_anchor) ||
+        report_embedded_nul(exponent, m_doc_anchor)) return *this;
     pugi::xml_node sSubSup = to_node(m_handle).append_child("m:sSubSup");
-    append_math_run(sSubSup.append_child("m:e"), base);
-    append_math_run(sSubSup.append_child("m:sub"), subscript);
-    append_math_run(sSubSup.append_child("m:sup"), exponent);
+    append_math_run(sSubSup.append_child("m:e"), base, m_doc_anchor);
+    append_math_run(sSubSup.append_child("m:sub"), subscript, m_doc_anchor);
+    append_math_run(sSubSup.append_child("m:sup"), exponent, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_parentheses(std::string_view expression) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(expression, m_doc_anchor)) return *this;
     pugi::xml_node d = to_node(m_handle).append_child("m:d");
-    append_math_run(d.append_child("m:e"), expression);
+    append_math_run(d.append_child("m:e"), expression, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(lower_limit, m_doc_anchor) || report_embedded_nul(upper_limit, m_doc_anchor) ||
+        report_embedded_nul(integrand, m_doc_anchor)) return *this;
     pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∫";
-    append_math_run(nary.append_child("m:sub"), lower_limit);
-    append_math_run(nary.append_child("m:sup"), upper_limit);
-    append_math_run(nary.append_child("m:e"), integrand);
+    append_math_run(nary.append_child("m:sub"), lower_limit, m_doc_anchor);
+    append_math_run(nary.append_child("m:sup"), upper_limit, m_doc_anchor);
+    append_math_run(nary.append_child("m:e"), integrand, m_doc_anchor);
     return *this;
 }
 
 Equation& Equation::add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term) {
     if (!is_valid()) return *this;
+    if (report_embedded_nul(lower_limit, m_doc_anchor) || report_embedded_nul(upper_limit, m_doc_anchor) ||
+        report_embedded_nul(term, m_doc_anchor)) return *this;
     pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∑";
-    append_math_run(nary.append_child("m:sub"), lower_limit);
-    append_math_run(nary.append_child("m:sup"), upper_limit);
-    append_math_run(nary.append_child("m:e"), term);
+    append_math_run(nary.append_child("m:sub"), lower_limit, m_doc_anchor);
+    append_math_run(nary.append_child("m:sup"), upper_limit, m_doc_anchor);
+    append_math_run(nary.append_child("m:e"), term, m_doc_anchor);
     return *this;
 }
 
@@ -210,13 +230,16 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
         }
         return *this;
     }
+    for (const auto& cell_text : cells) {
+        if (report_embedded_nul(cell_text, m_doc_anchor)) return *this;
+    }
     pugi::xml_node m = to_node(m_handle).append_child("m:m");
     std::size_t idx = 0;
     for (std::size_t r = 0; r < rows; ++r) {
         pugi::xml_node mr = m.append_child("m:mr");
         for (std::size_t c = 0; c < cols; ++c) {
             std::string_view val = (idx < cells.size()) ? std::string_view(cells[idx++]) : std::string_view{};
-            append_math_run(mr.append_child("m:e"), val);
+            append_math_run(mr.append_child("m:e"), val, m_doc_anchor);
         }
     }
     return *this;

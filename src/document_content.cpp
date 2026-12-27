@@ -33,6 +33,12 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return TextRun{};
     }
+    // Проверка ДО мутаций DOM, выделения ID и регистрации связи: иначе метод оставит
+    // осиротевшую связь и частично изменит DOM при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(text, m_impl->m_active_anchor) ||
+        report_embedded_nul(url, m_impl->m_active_anchor)) {
+        return TextRun{};
+    }
     if (!url.empty() && url.front() == '#') {
         return add_internal_hyperlink(target_paragraph, text, url.substr(1), style, tooltip);
     }

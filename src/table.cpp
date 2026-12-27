@@ -513,6 +513,9 @@ std::vector<TableCell> TableRow::cells() const {
 
 TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TableCell{};
+    // Проверка ДО создания <w:tc> и расширения <w:tblGrid>: иначе метод вернул бы
+    // валидную пустую ячейку при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(text, m_doc_anchor)) return TableCell{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tc = node.append_child("w:tc");
     pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
@@ -797,7 +800,9 @@ void Table::set_style_id(std::string_view id) {
     if (id.empty()) {
         tblPr.remove_child("w:tblStyle");
     } else {
-        ensure_attr(ensure_child(tblPr, "w:tblStyle"), "w:val").set_value(id.data(), id.size());
+        // set_attr_utf8 вместо сырого set_value: гарантирует валидный UTF-8 и убирает
+        // C0-символы (включая встроенный '\0'), иначе атрибут ломает XML (CORRECTIONS.md, пункт 10)
+        set_attr_utf8(ensure_child(tblPr, "w:tblStyle"), "w:val", id);
     }
     sort_tblPr(tblPr);
 }

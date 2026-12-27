@@ -424,16 +424,10 @@ std::string Document::last_error() const {
 
 ErrorCode Document::last_error_code() const noexcept {
     if (!m_impl) return ErrorCode::InvalidArgument;
-    // noexcept-метод: mutex::lock() мог бы бросить std::system_error и завершить процесс.
-    // Берём мьютекс через try_lock; если он занят потоком, который в этот момент пишет новую
-    // ошибку, читаем значение напрямую — гонка даёт лишь устаревший код диагностического геттера
-    {
-        std::unique_lock<std::mutex> lock(m_impl->m_error_mutex, std::try_to_lock);
-        if (lock.owns_lock()) {
-            return m_impl->m_last_error_info.code;
-        }
-    }
-    return m_impl->m_last_error_info.code;
+    // Неблокирующее чтение: код дублируется в атомарном поле (см. m_last_error_code),
+    // set_error() публикует его с release, здесь читаем с acquire. Гонки данных нет;
+    // при одновременной записи допустим лишь устаревший код диагностического геттера
+    return m_impl->m_last_error_code.load(std::memory_order_acquire);
 }
 
 ErrorInfo Document::last_error_info() const {

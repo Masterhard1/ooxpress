@@ -10,6 +10,7 @@
 #include "detail/zip_archive.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -258,6 +259,11 @@ struct Document::Impl {
     mutable std::mutex m_error_mutex;
     mutable std::mutex m_io_mutex;
     mutable ErrorInfo m_last_error_info;
+    // Дублирующий атомарный код последней ошибки: last_error_code() — noexcept-геттер,
+    // читающий значение без блокировки (в том числе когда m_error_mutex занят пишущим
+    // потоком). Чтение неатомарного m_last_error_info.code в этой ситуации было бы
+    // гонкой данных по [intro.races] (CORRECTIONS.md, пункт 9)
+    mutable std::atomic<ErrorCode> m_last_error_code{ErrorCode::Success};
 
     pugi::xml_document m_rels_doc;
     bool m_has_rels_doc = false;

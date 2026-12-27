@@ -70,11 +70,14 @@ option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsani
 
 
 
+# Библиотека использует std::shared_mutex / std::mutex: на Linux тулчейнах со старым glibc
+# статическая линковка требует флаги потоков — Threads::Threads подключается PRIVATE (CORRECTIONS.md,
+# пункт 11), поэтому find_package нужен всегда, а не только при сборке тестов
+find_package(Threads REQUIRED)
+
 if(DOCXLITE_BUILD_TESTS)
 
     enable_testing()
-
-    find_package(Threads REQUIRED)
 
 endif()
 
@@ -301,6 +304,8 @@ target_include_directories(DocxLite
         ${VENDOR_DIR}/miniz
 
 )
+
+target_link_libraries(DocxLite PRIVATE Threads::Threads)
 
 
 
@@ -555,6 +560,8 @@ if(DOCXLITE_BUILD_TESTS)
             test_corrections_round3
 
             test_corrections_round4
+
+            test_corrections_round5
 
             test_audit_fixes
 

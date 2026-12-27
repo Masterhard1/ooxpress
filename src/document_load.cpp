@@ -67,6 +67,8 @@ void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string
     m_last_error_info.message = msg;
     m_last_error_info.target_path = target;
     m_last_error_info.system_code = sys_code;
+    // Атомарная копия для неблокирующего чтения в last_error_code() (CORRECTIONS.md, пункт 9)
+    m_last_error_code.store(code, std::memory_order_release);
 }
 
 void Document::Impl::reset_state() {

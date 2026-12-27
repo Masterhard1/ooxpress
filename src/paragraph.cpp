@@ -730,6 +730,9 @@ void Paragraph::set_list(ListType type, int level) {
 
 TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     if (!is_valid()) return TextRun{};
+    // Проверка ДО выделения ID и построения drawing: иначе метод оставил бы частичную
+    // фигуру без текста при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(shape.text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
     pugi::xml_node drawing = r.append_child("w:drawing");
@@ -1106,6 +1109,9 @@ TextRun Paragraph::add_bookmarked_run(std::string_view bookmark_name,
                                       const TextStyle& style,
                                       int bookmark_id) {
     if (!is_valid()) return TextRun{};
+    // Проверка ДО выделения ID и добавления закладки: иначе метод оставил бы пустую
+    // закладку при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    if (report_embedded_nul(text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     Document* doc = document();
     const int id = (bookmark_id >= 0)
