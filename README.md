@@ -474,8 +474,13 @@ DocxLite/
 │   └── document.hpp            # Классы Document и Section
 ├── packaging/vcpkg/            # Порт для пакетного менеджера vcpkg
 ├── scripts/                    # Скрипт XSD/PDF-валидации (xmllint + LibreOffice Headless)
-├── src/                        # Модули реализации (*.cpp)
-│   └── detail/                 # Приватное ядро: XSD-сортировщики и потоковые RAII-ZIP обертки
+├── src/                        # Модули реализации (*.cpp); Document разбит по доменам:
+│   │                           # document.cpp (ядро Document/Section), document_load.cpp,
+│   │                           # document_resources.cpp, document_toc.cpp, document_styling.cpp,
+│   │                           # document_notes.cpp, document_template.cpp, document_content.cpp,
+│   │                           # document_charts.cpp, document_save.cpp
+│   └── detail/                 # Приватное ядро: XSD-сортировщики, потоковые RAII-ZIP обертки
+│                               # и document_impl.hpp (PIMPL Document::Impl, только для document_*.cpp)
 ├── tests/                      # Модульные тесты, регрессии из CORRECTIONS.md (test_corrections.cpp,
 │                               # test_audit_fixes.cpp, test_windows_header.cpp) и фаззинг-цели (tests/fuzz/)
 ├── vendor/                     # Встроенные зависимости: pugixml и miniz

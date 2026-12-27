@@ -474,8 +474,13 @@ DocxLite/
 │   └── document.hpp            # Central Document and Section facades
 ├── packaging/vcpkg/            # vcpkg port configuration
 ├── scripts/                    # Automated XSD & headless LibreOffice PDF validator
-├── src/                        # Implementation translation units (*.cpp)
-│   └── detail/                 # Private Core: XSD sorters and streaming RAII ZIP guards
+├── src/                        # Implementation translation units (*.cpp); Document split by domain:
+│   │                           # document.cpp (Document/Section core), document_load.cpp,
+│   │                           # document_resources.cpp, document_toc.cpp, document_styling.cpp,
+│   │                           # document_notes.cpp, document_template.cpp, document_content.cpp,
+│   │                           # document_charts.cpp, document_save.cpp
+│   └── detail/                 # Private core: XSD sorters, streaming RAII ZIP guards, and
+│                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
 ├── tests/                      # Unit tests, CORRECTIONS.md regressions (test_corrections.cpp,
 │                               # test_audit_fixes.cpp, test_windows_header.cpp), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
