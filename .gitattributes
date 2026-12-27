@@ -1,3 +1,6 @@
-# Development-only trees are not part of source release archives
+# Development-only trees and package-manager recipes are not part of source release archives
 tests/ export-ignore
 benchmarks/ export-ignore
+packaging/ export-ignore
+conanfile.py export-ignore
+vcpkg.json export-ignore
