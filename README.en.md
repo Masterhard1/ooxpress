@@ -16,6 +16,19 @@ It requires zero external system dependencies, no COM automation, and no install
 
 **`0.1.0-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
+## Download
+
+Prebuilt **0.1.0-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha) page:
+
+| Compiler | Library type | Archive |
+| :--- | :--- | :--- |
+| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+
+SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG. Source archives on the release page do not include tests, fuzzers, benchmarks, or vcpkg/Conan recipes.
+
 ---
 
 ## Table of Contents

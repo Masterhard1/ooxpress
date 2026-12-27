@@ -16,6 +16,19 @@
 
 **`0.1.0-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
 
+## Скачать
+
+Готовые сборки **0.1.0-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha):
+
+| Компилятор | Тип библиотеки | Архив |
+| :--- | :--- | :--- |
+| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+
+Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG. Архивы исходников на странице релиза не содержат тестов, фаззеров, бенчмарков и рецептов vcpkg/Conan.
+
 ---
 
 ## Оглавление
