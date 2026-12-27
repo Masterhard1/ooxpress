@@ -1,8 +1,8 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+prefix=@OOXPRESS_PC_PREFIX@
 exec_prefix=${prefix}
-# FULL paths are correct even with absolute CMAKE_INSTALL_LIBDIR/INCLUDEDIR (NixOS, etc.)
-libdir=@CMAKE_INSTALL_FULL_LIBDIR@
-includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+# Paths are derived from the relocatable prefix (${pcfiledir}), so `cmake --install --prefix` works
+libdir=@OOXPRESS_PC_LIBDIR@
+includedir=@OOXPRESS_PC_INCLUDEDIR@
 
 Name: @PROJECT_NAME@
 Description: @PROJECT_DESCRIPTION@

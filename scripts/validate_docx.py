@@ -150,12 +150,12 @@ def validate_zip_and_xml(
             if xsd_dir and xsd_dir.is_dir():
                 schema_name = XSD_PART_MAPPING.get(rel_path)
                 if not schema_name:
-                    if rel_path.startswith("word/header") or rel_path.startswith("word/footer"):
+                    if rel_path.endswith(".rels"):
+                        schema_name = "opc-relationships.xsd"
+                    elif rel_path.startswith("word/header") or rel_path.startswith("word/footer"):
                         schema_name = "wml.xsd"
                     elif rel_path.startswith("word/charts/"):
                         schema_name = "dml-chart.xsd"
-                    elif rel_path.endswith(".rels"):
-                        schema_name = "opc-relationships.xsd"
 
                 if schema_name:
                     schema_file = xsd_dir / schema_name

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ooxpress
 
-        VERSION 0.9.0
+        VERSION 0.1.0
 
         DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
 
@@ -454,6 +454,23 @@ install(FILES
 )
 
 
+
+# Relocatable pkg-config paths: prefix is resolved from the installed .pc location
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(OOXPRESS_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
+    set(OOXPRESS_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+else()
+    set(_OOXPRESS_PC_FAKE_ROOT "/__ooxpress_prefix__")
+    file(RELATIVE_PATH OOXPRESS_PC_REL_PREFIX
+            "${_OOXPRESS_PC_FAKE_ROOT}/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "${_OOXPRESS_PC_FAKE_ROOT}")
+    set(OOXPRESS_PC_PREFIX "\${pcfiledir}/${OOXPRESS_PC_REL_PREFIX}")
+    set(OOXPRESS_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(OOXPRESS_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+    set(OOXPRESS_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
 
 configure_file(
 

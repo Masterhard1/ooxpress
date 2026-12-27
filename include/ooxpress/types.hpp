@@ -396,7 +396,7 @@ struct DocProperties {
     std::string category;
     std::string company = "ooxpress";
     std::string application = "ooxpress";
-    std::string app_version = "1.0";
+    std::string app_version = "0.1.0";
     std::string created_iso8601;
     std::string modified_iso8601;
 };

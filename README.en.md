@@ -2,8 +2,9 @@
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B)](https://isocpp.org/)
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#-internal-architecture--reliability-guarantees)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#internal-architecture--reliability-guarantees)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.0--alpha-orange.svg)](#project-status)
 
 [Русский](README.md) | **English**
 
@@ -11,14 +12,18 @@
 
 It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for fast XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and strictly isolated behind a clean PIMPL ABI boundary.
 
+## Project Status
+
+**`0.1.0-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
+
 ---
 
 ## Table of Contents
 
-1. [Why ooxpress?](#-why-ooxpress)
-2. [Feature Matrix](#-feature-matrix)
-3. [Building, Installation & CMake Integration](#-building-installation--cmake-integration)
-4. [Comprehensive API Guide](#-comprehensive-api-guide)
+1. [Why ooxpress?](#why-ooxpress)
+2. [Feature Matrix](#feature-matrix)
+3. [Building, Installation & CMake Integration](#building-installation--cmake-integration)
+4. [Comprehensive API Guide](#comprehensive-api-guide)
    - [1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata](#1-document-lifecycle-disk-in-memory-zero-copy--metadata)
    - [2. Template Engine (Mail Merge) & Split-Run Coalescing](#2-template-engine-mail-merge--split-run-coalescing)
    - [3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)](#3-page-geometry-margins-borders--multi-section-management-section)
@@ -28,10 +33,10 @@ It requires zero external system dependencies, no COM automation, and no install
    - [7. Tables Pro: Grid Layout, Cell Merging & Dynamic Rows](#7-tables-pro-grid-layout-cell-merging--dynamic-rows)
    - [8. Office Math ML (OMML) Equations](#8-office-math-ml-omml-equations)
    - [9. Images, Vector Shapes, TextBoxes & Native Charts](#9-images-vector-shapes-textboxes--native-charts)
-5. [Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling](#-security-hardening-zip-bomb--path-traversal-protection--error-handling)
-6. [Performance Benchmarks](#-performance-benchmarks)
-7. [Internal Architecture & Reliability Guarantees](#-internal-architecture--reliability-guarantees)
-8. [Repository Layout](#-repository-layout)
+5. [Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling](#security-hardening-zip-bomb--path-traversal-protection--error-handling)
+6. [Performance Benchmarks](#performance-benchmarks)
+7. [Internal Architecture & Reliability Guarantees](#internal-architecture--reliability-guarantees)
+8. [Repository Layout](#repository-layout)
 
 ---
 
@@ -39,8 +44,8 @@ It requires zero external system dependencies, no COM automation, and no install
 
 * **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
 * **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)`, automatically invalidates stale handles when a document is reopened, and detects structural deletions (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, subtree-removing `set_text`): a wrapper whose node was removed reports `is_valid() == false`.
-* **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
-* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy (no "unreadable content" in Word).
+* **ECMA-376 XSD Conformance**: Desktop Microsoft Word relies on strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants. Documents without text boxes or vector shapes validate against the official ECMA-376 5th edition Transitional XSD schemas; `add_text_box()` and `add_shape()` emit Microsoft Word 2010 extension markup (`wps`), which is not part of those schemas (see [Limitations](#limitations--thread-safety)).
+* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy so that IDs stay unique within the document.
 * **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
 * **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
 
@@ -65,8 +70,10 @@ It requires zero external system dependencies, no COM automation, and no install
 ## Building, Installation & CMake Integration
 
 ### Requirements
-* **C++20** compiler (`GCC 11+`, `Clang 13+`, `MSVC 2022+`)
+* **C++20** compiler with `<format>` support: `GCC 13+`, `Clang 14+` (with libstdc++ 13+ or libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
 * **CMake** `3.20` or newer
+
+The `0.1.0-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
 
 ### Standalone Build & Test Suite
 ```bash
@@ -307,12 +314,12 @@ li.set_list(ooxpress::ListType::Numbered, /*level=*/0);
 // word/numbering.xml (or a matching list definition is added); list_type() reads that numId's numFmt
 
 // Hierarchical 1., 1.1., 1.1.1. ... numbering
-auto h1 = doc.add_paragraph("Section");
-auto h2 = doc.add_paragraph("Subsection");
-auto h3 = doc.add_paragraph("Item");
-h1.set_multilevel_list(/*level=*/0);
-h2.set_multilevel_list(/*level=*/1);
-h3.set_multilevel_list(/*level=*/2);
+auto m1 = doc.add_paragraph("Section");
+auto m2 = doc.add_paragraph("Subsection");
+auto m3 = doc.add_paragraph("Item");
+m1.set_multilevel_list(/*level=*/0);
+m2.set_multilevel_list(/*level=*/1);
+m3.set_multilevel_list(/*level=*/2);
 // li.list_num_id() returns the list numId; restart_list_numbering() creates a new w:num
 // with w:lvlOverride/w:startOverride and reassigns it to the target paragraph and the
 // following contiguous paragraphs of the same list
@@ -403,6 +410,7 @@ sum.body.add_fraction("1", "k");
 // Zero width_px/height_px enables PNG/JPEG header auto-sizing; one non-zero side
 // scales the other proportionally
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
+std::vector<std::uint8_t> png_bytes; // PNG/JPEG bytes loaded from a file or memory
 ooxpress::ImageDimensions dims = ooxpress::detect_image_dimensions(png_bytes);
 
 // Floating wp:anchor image (wrap mode, anchor base, offsets, z-order)
@@ -446,27 +454,29 @@ doc.add_chart(chart);
 
 ## Performance Benchmarks
 
-Results of the `benchmark_ooxpress` target (best of 5 runs per scenario):
+Results of the `benchmark_ooxpress` target (best of 5 runs per scenario) on a single machine; all builds are Release, static library, Ninja:
 
-| Hardware | OS | Compiler | Configuration |
+| Hardware | OS | Compilers | Configuration |
 | :--- | :--- | :--- | :--- |
-| Intel Core i7-11700KF @ 3.60 GHz (8 cores / 16 threads), 64 GB RAM | Windows 11 Pro (build 26300) | GCC 16.2.0 (MSYS2 UCRT64), C++20 | Release (`-O3`), static library, Ninja |
+| Intel Core i7-11700KF @ 3.60 GHz (8 cores / 16 threads), 64 GB RAM | Windows 11 Pro (build 26300) | GCC 16.2.0 (MSYS2 UCRT64, `-O3`), Clang 23.1.7 (MSYS2 UCRT64, `-O3`), MSVC 14.44.35207 (`/O2 /Ob2 /Oi /Ot`), clang-cl 19.1.5 | Release, static library, Ninja |
 
-| Scenario | Time |
-| :--- | ---: |
-| Filling a 4000×40 table row-by-row (`cell(r,c).set_text`, 160 000 cells) | 112 ms |
-| Filling the same table column-by-column | 149 ms |
-| Draining a table one row at a time, `remove_row(0)` ×8000 | 3.0 ms |
-| Same with `remove_row(last)` ×8000 | 5.4 ms |
-| Appending rows, `add_row()` ×8000 | 7.6 ms |
-| Inserting rows at the front, `insert_row(0)` ×8000 | 6.5 ms |
-| Inserting rows in the middle, `insert_row(count/2)` ×8000 | 58 ms |
-| Random mix of indexed inserts/removes, 4000 operations | 12 ms |
-| 100 000 random `cell()` lookups on an 800×63 table | 26 ms |
-| Nested tables: outer 300×5 + 2×2 table in every cell | 5.6 ms |
-| Document: 500 paragraphs + 300×8 table + `save_to_memory` | 6.7 ms |
-| Reopening the saved archive (`open_from_memory`) | 1.3 ms |
-| Table Mail Merge over 400 data rows + save | 6.0 ms |
+| Scenario | GCC 16.2.0 | Clang 23.1.7 | MSVC 14.44 | clang-cl 19.1.5 |
+| :--- | ---: | ---: | ---: | ---: |
+| Filling a 4000×40 table row-by-row (`cell(r,c).set_text`, 160 000 cells) | 284 ms | 292 ms | 235 ms | 223 ms |
+| Filling the same table column-by-column | 364 ms | 368 ms | 254 ms | 259 ms |
+| Draining a table one row at a time, `remove_row(0)` ×8000 | 10.8 ms | 10.8 ms | 13.9 ms | 16.7 ms |
+| Same with `remove_row(last)` ×8000 | 14.8 ms | 15.7 ms | 17.1 ms | 17.0 ms |
+| Appending rows, `add_row()` ×8000 | 11.3 ms | 11.3 ms | 8.7 ms | 9.0 ms |
+| Inserting rows at the front, `insert_row(0)` ×8000 | 8.2 ms | 8.4 ms | 8.2 ms | 8.0 ms |
+| Inserting rows in the middle, `insert_row(count/2)` ×8000 | 66.9 ms | 49.7 ms | 62.7 ms | 69.5 ms |
+| Random mix of indexed inserts/removes, 4000 operations | 18.4 ms | 18.3 ms | 11.3 ms | 11.5 ms |
+| 100 000 random `cell()` lookups on an 800×63 table | 48.1 ms | 48.1 ms | 22.8 ms | 21.4 ms |
+| Nested tables: outer 300×5 + 2×2 table in every cell | 12.3 ms | 12.4 ms | 8.4 ms | 8.4 ms |
+| Document: 500 paragraphs + 300×8 table + `save_to_memory` | 8.7 ms | 8.6 ms | 7.1 ms | 6.9 ms |
+| Reopening the saved archive (`open_from_memory`) | 1.2 ms | 1.4 ms | 1.4 ms | 1.5 ms |
+| Table Mail Merge over 400 data rows + save | 7.3 ms | 7.5 ms | 7.0 ms | 7.0 ms |
+
+GCC and Clang (UCRT64, libstdc++) produce similar results; MSVC and clang-cl are faster at table filling and `cell()` access — up to about 2× on random cell lookups.
 
 The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them. To reproduce: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_ooxpress && ./build/benchmark_ooxpress 5`.
 
@@ -523,6 +533,26 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 
 ---
 
+## Limitations & Thread-Safety
+
+### Limitations
+
+* **Text boxes and vector shapes.** `add_text_box()` and `add_shape()` emit markup in the Microsoft Word 2010 namespace (`wps`, `wordprocessingShape`). These elements are not part of the ECMA-376 5th edition Transitional schemas, so documents containing text boxes or shapes do not pass strict ECMA-376 XSD validation; all other features (tables, footnotes, comments, lists, styles, images, charts, OMML equations, headers/footers, TOC) do validate.
+* **UTF-16 XML parts** are not supported on open: pugixml parses UTF-8, so such a document is rejected with `ErrorCode::InvalidDocumentStructure`. In practice Word stores XML parts as UTF-8.
+* **Block template engine** (`{{#if ...}}` / `{{else}}` / `{{/if}}`, `{{#name}}` / `{{/name}}`, `{{#each name}}` / `{{/each}}`): markers are paragraph-level — the whole paragraph text must be the marker (it may still be split across several `<w:r>` runs). Inline conditionals inside a single paragraph (`A {{#if x}}...{{/if}} B`) are not supported. Paragraph loops (`{{#name}}`) do not run inside tables; use `{{#block}}...{{/block}}` row tags there.
+* **Image placeholders `{{image:key}}`:** if the image data is missing/unreadable or its dimensions cannot be determined, the placeholder is left in the text unchanged.
+* **`save()` without an argument** writes to the path previously opened with `open(path)`. After `create_empty()` or `open_from_memory()` there is no default path (pass it explicitly). Calling `save(new_path)` does not change the default path: if the document was opened from `A`, a subsequent `save()` overwrites `A`, not `new_path`.
+* **Errors** are reported through return values, `ErrorCode`, and `last_error_info()`; the library does not throw for I/O or validation errors (only standard allocation failures such as `std::bad_alloc` are possible).
+
+### Thread Safety
+
+* Separate `Document` instances are fully independent and may be used from different threads without shared synchronization.
+* A single `Document` instance is **not thread-safe for concurrent mutation**: mutations (paragraphs, tables, styles, saving) must be serialized externally.
+* `last_error()`, `last_error_code()`, and `last_error_info()` are thread-safe.
+* The internal table structure cache is synchronized (`std::shared_mutex`). Concurrent read-only access without mutations does not modify the DOM in practice, but the API makes no formal thread-safety guarantee for arbitrary combinations of methods on one instance — prefer separate `Document` objects or external locking for concurrent use.
+
+---
+
 ## Repository Layout
 
 ```text
@@ -553,6 +583,7 @@ ooxpress/
 │                               # test_audit_fixes.cpp, test_windows_header.cpp), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
+├── CHANGELOG.md                # Change history (0.1.0-alpha)
 ├── conanfile.py                # Conan 2 package recipe
 └── vcpkg.json                  # vcpkg package manifest
 ```
