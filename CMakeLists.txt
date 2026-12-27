@@ -47,9 +47,14 @@ endif()
 
 
 # PROJECT_IS_TOP_LEVEL is computed by project() starting from CMake 3.21;
-# on CMake 3.20 we treat the root build as top-level (fallback for older generators)
+# on CMake 3.20 derive it from the source directories (add_subdirectory() consumers
+# must not get tests/examples/benchmarks)
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
-    set(PROJECT_IS_TOP_LEVEL ON)
+    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        set(PROJECT_IS_TOP_LEVEL ON)
+    else()
+        set(PROJECT_IS_TOP_LEVEL OFF)
+    endif()
 endif()
 
 # Tests, examples, and benchmarks are built only in the root project; consumers via
@@ -402,6 +407,17 @@ install(TARGETS ooxpress
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/ooxpress
 
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+
+)
+
+install(FILES
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
+        ${CMAKE_CURRENT_SOURCE_DIR}/README.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/README.en.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md
+
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ooxpress
 
 )
 

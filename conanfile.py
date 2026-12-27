@@ -32,6 +32,8 @@ class OoxpressConan(ConanFile):
         "src/*",
         "vendor/*",
         "LICENSE*",
+        "README*",
+        "CHANGELOG.md",
     )
 
     def config_options(self):
