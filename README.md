@@ -53,12 +53,12 @@
 | **Ввод-вывод и пакет OPC** | Чтение и запись на диск (с атомарным переименованием `.tmp`) и в оперативную память (`open_from_memory`, `save_to_memory`); метаданные `docProps/core.xml` и `docProps/app.xml` (связи на них добавляются в `_rels/.rels` при сохранении); настраиваемые лимиты безопасности `SecurityLimits`; при ошибке записи временного файла (например, переполнение диска) целевой файл остается нетронутым. |
 | **Страница и разделы (`Section`)** | Форматы `A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive` и пользовательские размеры; ориентация `Portrait` / `Landscape` (явный атрибут `w:orient`, а при его отсутствии — по соотношению сторон `w > h`, как пишут сторонние генераторы); разрывы разделов (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); многоколоночная верстка; цвет фона страницы и рамки листа; интроспекция всех разделов документа. |
 | **Колонтитулы, TOC и подложки** | Независимые колонтитулы `Default`, `FirstPage`, `EvenPages` для каждого раздела; поля `PAGE` и `NUMPAGES`; автособираемое оглавление (`TOC \o "1-N"`, с пересчетом при `save()` и учетом `Continuous`-разрывов разделов); 5 стилей титульных страниц (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML-водяные знаки (`Diagonal`, `Horizontal`) во всех разделах документа. |
-| **Типографика, стили и списки** | Управление `word/styles.xml` (`set_default_font`, пользовательские стили абзацев и символов `add_style` в порядке XSD-схемы `CT_Style`); шрифты, кегль, HEX-цвета, `ThemeColor`, жирный, курсив, подчеркивание, зачеркивание, индексы, маркер, заливка, границы, интервалы, отступы (включая отрицательные), контроль потока (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые списки (`set_list`, `list_type` с опорой на `word/numbering.xml` документа); безопасный ввод текста: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` нормализуется, управляющие символы, недопустимые в XML 1.0, удаляются на входе и при сериализации пакета, а текст со встроенным `\0` отклоняется с `ErrorCode::InvalidArgument`. |
-| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#block}}...{{/block}}`) и комбинированный `render_template`; ключи `{{key}}` и fallback-виды `$key` / `%key` / `@key`; подстановка в `DrawingML`/`VML` (`a:t`, `v:textpath`); склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях. |
+| **Типографика, стили и списки** | Управление `word/styles.xml` (`set_default_font`, пользовательские стили абзацев и символов `add_style` в порядке XSD-схемы `CT_Style`); шрифты, кегль, HEX-цвета, `ThemeColor`, жирный, курсив, подчеркивание, зачеркивание, индексы, маркер, заливка, границы, интервалы, отступы (включая отрицательные), контроль потока (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые списки (`set_list`, `set_multilevel_list` с нумерацией `1.`, `1.1.`, `1.1.1.`, `restart_list_numbering` через `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` с опорой на `word/numbering.xml` документа); безопасный ввод текста: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` нормализуется, управляющие символы, недопустимые в XML 1.0, удаляются на входе и при сериализации пакета, а текст со встроенным `\0` отклоняется с `ErrorCode::InvalidArgument`. |
+| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#block}}...{{/block}}`) и комбинированный `render_template`; полный проход `render_document(TemplateContext)`: условные блоки `{{#if ...}}...{{else}}...{{/if}}`, циклы по абзацам вне таблиц (`{{#name}}...{{/name}}` и `{{#each name}}...{{/each}}`), подстановка изображений `{{image:key}}`, обработка и клонирование содержимого `w:sdt`; ключи `{{key}}` и fallback-виды `$key` / `%key` / `@key`; подстановка в `DrawingML`/`VML` (`a:t`, `v:textpath`); склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях. |
 | **Ссылки, сноски и рецензирование** | Внешние и внутренние гиперссылки (`w:hyperlink`), закладки (`w:bookmarkStart`/`End`), постраничные сноски (`word/footnotes.xml`), концевые сноски (`word/endnotes.xml`), комментарии (`word/comments.xml`) и санитизация ревизий (`accept_all_revisions_and_strip_comments`) в теле, колонтитулах, сносках и концевых сносках; сноска/концевая сноска/комментарий может быть поставлена в любой абзац документа — включая абзацы внутри ячеек таблиц, текстовых полей и колонтитулов. |
 | **Таблицы Pro** | Управление сеткой `<w:tblGrid>`, ширина в `dxa` и процентах (`pct`), горизонтальное (`gridSpan`), вертикальное (`vMerge`) и прямоугольное (`merge_range`) слияние ячеек с проверкой выравнивания по сетке (таблица не портится при неверном диапазоне; слияния не бросают исключений даже при переполнении диапазона, а после слияния или удаления строки осиротевших `<w:vMerge/>` не остаётся — цепочки автоматически получают новое начало); вставка и удаление строк (`insert_row` при отсутствии создаёт `<w:tblGrid>`, `remove_row` всегда оставляет минимум одну строку) с автопересчетом `vMerge` по логическим колонкам; повторяющиеся шапки (`tblHeader`), высота строк, поля и границы ячеек. |
-| **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, радикалы $n$-й степени, верхние и нижние индексы, скобки, определенные интегралы, суммы и матрицы $N \times M$. |
-| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) с чтением данных. |
+| **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, радикалы $n$-й степени, верхние и нижние индексы, скобки, определенные интегралы, суммы и матрицы $N \times M$; вложенные структуры произвольной глубины (дробь в радикале, степень в числителе, формула в пределах интеграла/суммы, скобки с выражениями). |
+| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); автоопределение размеров PNG/JPEG по заголовку (`detect_image_dimensions`, нулевые `width_px`/`height_px` в `ImageOptions`); плавающие изображения `wp:anchor` (`ImageOptions::floating`, режимы `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText`, привязка и смещения); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) со встроенной книгой `.xlsx` (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) и чтением данных. |
 
 ---
 
@@ -179,6 +179,30 @@ doc.save("invoice_filled.docx");
 
 Внутри блока данные одной строки подставляются и в текст абзацев, и в надписи DrawingML/VML (`<a:t>`, `v:textpath/@string`). Ключи записи записываются в виде `{{key}}` либо `key`; для ключей вида `$key`, `%key`, `@key` дополнительно выполняется замена подстроки без фигурных скобок, причем независимо от того, сработали ли в абзаце `{{...}}`-плейсхолдеры. Клонированные строки получают уникальные `wp:docPr/@id`, `pic:cNvPr/@id` и пары `w:bookmarkStart`/`w:bookmarkEnd`; глобальная замена их не затрагивает, поэтому данные строки не могут повторно сработать как шаблон.
 
+Расширенный проход `render_document(const TemplateContext&)` добавляет условные блоки, циклы по абзацам, картинки и работу с `w:sdt`:
+
+```cpp
+docxlite::TemplateContext ctx;
+ctx.replacements = {{"{{customer_name}}", "АО «ТехноПром»"}};
+ctx.conditions = {{"is_vip", true}};                 // также поддерживается {{#if !flag}} и значения из replacements
+
+// Блок абзацев вне таблиц: {{#rows}} ... {{/rows}} (или {{#each rows}} ... {{/each}})
+ctx.paragraph_blocks["rows"] = {
+    {{"title", "Сервер"}, {"qty", "2"}},
+    {{"title", "Коммутатор"}, {"qty", "1"}}
+};
+
+// Подстановка изображения по плейсхолдеру {{image:logo}}
+docxlite::TemplateImage logo;
+logo.path = "logo.png";                              // или logo.data = байты; logo.extension — опционально
+logo.options.width_px = 180.0;                       // 0 — автоопределение размеров PNG/JPEG
+ctx.images["logo"] = logo;
+
+doc.render_document(ctx);
+```
+
+Блоки `{{#if key}} ... {{else}} ... {{/if}}` и циклы работают в теле, колонтитулах, сносках и внутри `w:sdt/w:sdtContent`; если `w:sdt` входит в клонируемый блок, он клонируется целиком с новым `w:sdtPr/w:id`. Маркеры блоков и плейсхолдеры могут быть разбиты на несколько `<w:r>` — текст абзаца собирается до разбора.
+
 ---
 
 ### 3. Геометрия страницы, поля, рамки и управление разделами (`Section`)
@@ -281,6 +305,18 @@ auto li = doc.add_paragraph("Элемент списка");
 li.set_list(docxlite::ListType::Numbered, /*level=*/0);
 // set_list() работает и на открытых файлах Word: нужный numId берется из существующего
 // word/numbering.xml (или определение списка добавляется), list_type() читает numFmt этого numId
+
+// Иерархическая нумерация 1., 1.1., 1.1.1. ...
+auto h1 = doc.add_paragraph("Раздел");
+auto h2 = doc.add_paragraph("Подраздел");
+auto h3 = doc.add_paragraph("Пункт");
+h1.set_multilevel_list(/*level=*/0);
+h2.set_multilevel_list(/*level=*/1);
+h3.set_multilevel_list(/*level=*/2);
+// li.list_num_id() возвращает numId списка; restart_list_numbering() создаёт новый
+// w:num с w:lvlOverride/w:startOverride и переназначает его целевому абзацу и
+// следующим подряд абзацам того же списка
+doc.restart_list_numbering(li);
 ```
 
 ---
@@ -342,6 +378,20 @@ eq.add_text("R(N) = ")
   .add_integral("0", "∞", "e")
   .add_superscript("", "-λt")
   .add_text(" dt");
+
+// Вложенные формулы: слоты numerator/denominator, degree/base, base/script и т.д.
+auto nested = doc.add_equation();
+auto frac = nested.add_fraction();
+auto power = frac.numerator.add_superscript();
+power.base.add_text("a");
+power.script.add_text("2");
+auto root = frac.denominator.add_radical();
+root.degree.add_text("3");
+root.base.add_fraction("b", "c");
+auto sum = nested.add_summation();
+sum.lower.add_text("k=1");
+sum.upper.add_text("N");
+sum.body.add_fraction("1", "k");
 ```
 
 ---
@@ -349,8 +399,23 @@ eq.add_text("R(N) = ")
 ### 9. Изображения, векторные фигуры, TextBox и диаграммы
 
 ```cpp
-// 1. Вставка изображения с диска или из памяти
+// 1. Вставка изображения с диска или из памяти.
+// Нулевые width_px/height_px включают автоопределение размеров PNG/JPEG по заголовку,
+// ненулевая одна сторона масштабирует вторую пропорционально
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
+docxlite::ImageDimensions dims = docxlite::detect_image_dimensions(png_bytes);
+
+// Плавающее изображение wp:anchor (режим обтекания, привязка, смещения, z-order)
+docxlite::ImageOptions floating;
+floating.width_px = 160.0;
+floating.height_px = 0.0;               // авто по пропорциям
+floating.floating = true;
+floating.floating_options.wrap = docxlite::ImageWrapMode::Square;
+floating.floating_options.horizontal_anchor = docxlite::ImageHorizontalAnchor::Page;
+floating.floating_options.vertical_anchor = docxlite::ImageVerticalAnchor::Paragraph;
+floating.floating_options.offset_x_pt = 12.0;
+floating.floating_options.offset_y_pt = 24.0;
+doc.add_image("logo.png", floating);
 
 // 2. Текстовое поле (TextBox) с вложенной таблицей
 auto tb = doc.add_text_box({
@@ -372,6 +437,8 @@ chart.type = docxlite::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
 chart.series.push_back({.name = "План", .values = {120.0, 140.0, 165.0, 190.0}});
 chart.series.push_back({.name = "Факт", .values = {128.0, 152.0, 178.0, 210.0}});
+// Диаграмма сохраняется со встроенной книгой word/embeddings/*.xlsx,
+// связью c:externalData и кэшированными c:strRef/c:numRef на лист Sheet1
 doc.add_chart(chart);
 ```
 

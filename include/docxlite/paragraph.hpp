@@ -92,7 +92,10 @@ public:
     // list_type() determines the type from the numFmt of this numId
     [[nodiscard]] ListType list_type() const noexcept;
     [[nodiscard]] int list_level() const noexcept;
+    [[nodiscard]] int list_num_id() const noexcept;
     void set_list(ListType type, int level = 0);
+    // Multilevel decimal list: level 0 — 1., level 1 — 1.1., level 2 — 1.1.1., etc.
+    void set_multilevel_list(int level = 0);
 
     // Footnotes, Endnotes, and review comments (Comments)
     int add_footnote(std::string_view text, const TextStyle& style = {});

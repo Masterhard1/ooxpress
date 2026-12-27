@@ -58,7 +58,16 @@ public:
     Table add_table(size_t rows, size_t cols);
 };
 
-// Full support for Office Math ML equations (<m:oMath>)
+struct EquationFraction;
+struct EquationRadical;
+struct EquationScript;
+struct EquationSubSuperscript;
+struct EquationDelimiter;
+struct EquationNary;
+
+// Full support for Office Math ML equations (<m:oMath>).
+// The zero-argument overloads of the structured builders return slot handles for composing
+// nested formulas, e.g. eq.add_fraction().numerator.add_superscript("a", "2")
 class DOCXLITE_API Equation {
     detail::XmlNodeHandle m_handle; // <m:oMath>
     detail::DocumentAnchor m_doc_anchor;
@@ -112,11 +121,54 @@ public:
     // Matrix of size rows x cols (if rows == 0 or cols == 0 the operation is ignored and the error is recorded)
     Equation& add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells);
 
+    // Nested builders: create an empty structure and return handles to its slots for
+    // arbitrary nesting (fractions inside radicals, superscripts inside numerators, etc.)
+    EquationFraction add_fraction();
+    EquationRadical add_radical();
+    EquationScript add_superscript();
+    EquationScript add_subscript();
+    EquationSubSuperscript add_sub_superscript();
+    EquationDelimiter add_parentheses();
+    EquationNary add_integral();
+    EquationNary add_summation();
+
     // Text representation of the equation
     [[nodiscard]] std::string to_text() const;
 
     // Raw XML of the equation
     [[nodiscard]] std::string raw_xml() const;
+};
+
+// Slot handles of nested OMML structures (each slot is a valid Equation container for all builders)
+struct EquationFraction {
+    Equation numerator;
+    Equation denominator;
+};
+
+struct EquationRadical {
+    Equation degree;
+    Equation base;
+};
+
+struct EquationScript {
+    Equation base;
+    Equation script;
+};
+
+struct EquationSubSuperscript {
+    Equation base;
+    Equation subscript;
+    Equation superscript;
+};
+
+struct EquationDelimiter {
+    Equation content;
+};
+
+struct EquationNary {
+    Equation lower;
+    Equation upper;
+    Equation body;
 };
 
 DOCXLITE_SUPPRESS_C4251_POP

@@ -545,6 +545,8 @@ if(DOCXLITE_BUILD_TESTS)
 
             test_template_engine
 
+            test_layout_template_features
+
             test_roundtrip
 
             test_advanced_features

@@ -324,6 +324,13 @@ struct Document::Impl {
         double width_px = 480.0;
         double height_px = 280.0;
         bool in_secondary_part = false;
+        // Embedded workbook (word/embeddings/*.xlsx) and the chart part relationship to it.
+        // Empty for charts loaded from foreign files without embedded data (their parts are copied
+        // verbatim from the source archive on save)
+        std::string workbook_rel_id;
+        std::string workbook_archive_path;
+        std::string workbook_target;
+        std::vector<std::uint8_t> workbook_data;
     };
 
     struct EmbeddedHyperlink {
@@ -555,6 +562,10 @@ struct Document::Impl {
     void ensure_styles_initialized();
     // Returns the numId of an existing (or new) list definition of the required type in word/numbering.xml
     int ensure_builtin_list_numid(bool numbered);
+    // Same as ensure_builtin_list_numid, but allows requiring a hierarchical 1.1.1. decimal definition
+    int ensure_list_definition_ex(bool numbered, bool multilevel);
+    // Materializes word/numbering.xml with DocxLite's default definitions (bullet + decimal) when absent
+    void ensure_numbering_doc_initialized();
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();
     void ensure_comments_initialized();

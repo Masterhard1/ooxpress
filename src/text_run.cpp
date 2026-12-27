@@ -571,6 +571,23 @@ ImageInfo TextRun::image_info() const {
         info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
         info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
     }
+    if (pugi::xml_node anchor = find_descendant(node, "wp:anchor")) {
+        info.floating = true;
+        info.wrap = ImageWrapMode::Square;
+        for (pugi::xml_node c : anchor.children()) {
+            const std::string_view name = c.name();
+            if (name == "wp:wrapSquare") { info.wrap = ImageWrapMode::Square; break; }
+            if (name == "wp:wrapTight") { info.wrap = ImageWrapMode::Tight; break; }
+            if (name == "wp:wrapThrough") { info.wrap = ImageWrapMode::Through; break; }
+            if (name == "wp:wrapTopAndBottom") { info.wrap = ImageWrapMode::TopAndBottom; break; }
+            if (name == "wp:wrapNone") {
+                info.wrap = anchor.attribute("behindDoc").as_int(0) != 0
+                    ? ImageWrapMode::BehindText
+                    : ImageWrapMode::InFrontOfText;
+                break;
+            }
+        }
+    }
     return info;
 }
 

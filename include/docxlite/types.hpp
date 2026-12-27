@@ -471,12 +471,71 @@ struct ChartInfo {
     double height_px = 0.0;
 };
 
+// Image dimensions in pixels (detected from the PNG/JPEG header or read from wp:extent)
+struct ImageDimensions {
+    double width_px = 0.0;
+    double height_px = 0.0;
+    [[nodiscard]] bool valid() const noexcept { return width_px > 0.0 && height_px > 0.0; }
+};
+
+// Text wrapping mode of a floating image (wp:anchor). Inline keeps the legacy wp:inline layout
+enum class ImageWrapMode {
+    Inline,        // Inline image in the text line (wp:inline)
+    Square,        // Floating image, text wraps around a rectangle (wp:wrapSquare)
+    Tight,         // Floating image, tight wrap (wp:wrapTight)
+    Through,       // Floating image, text flows through the object area (wp:wrapThrough)
+    TopAndBottom,  // Floating image, text above and below only (wp:wrapTopAndBottom)
+    BehindText,    // Floating image behind the text (wrapNone, behindDoc=1)
+    InFrontOfText  // Floating image in front of the text (wrapNone, behindDoc=0)
+};
+
+// Reference base for the horizontal/vertical position of a floating image
+enum class ImageHorizontalAnchor {
+    Page,    // relativeFrom="page"
+    Column,  // relativeFrom="column"
+    Margin   // relativeFrom="margin"
+};
+
+enum class ImageVerticalAnchor {
+    Page,      // relativeFrom="page"
+    Paragraph, // relativeFrom="paragraph"
+    Margin     // relativeFrom="margin"
+};
+
+// Layout of a floating image (wp:anchor)
+struct FloatingImageOptions {
+    ImageWrapMode wrap = ImageWrapMode::Square;
+    ImageHorizontalAnchor horizontal_anchor = ImageHorizontalAnchor::Column;
+    ImageVerticalAnchor vertical_anchor = ImageVerticalAnchor::Paragraph;
+    double offset_x_pt = 0.0;          // Horizontal offset from the anchor (pt, may be negative)
+    double offset_y_pt = 0.0;          // Vertical offset from the anchor (pt, may be negative)
+    int z_order = 0;                   // relativeHeight (z-order among floating objects)
+    double distance_top_pt = 0.0;      // distT
+    double distance_bottom_pt = 0.0;   // distB
+    double distance_left_pt = 9.0;     // distL
+    double distance_right_pt = 9.0;    // distR
+    bool allow_overlap = true;         // allowOverlap
+    bool layout_in_cell = true;        // layoutInCell
+};
+
+// Options for inserting an image. Zero width/height means auto-detection:
+// both zero — native PNG/JPEG size; one zero — proportional scaling by the detected aspect ratio.
+// floating = true produces wp:anchor instead of wp:inline
+struct ImageOptions {
+    double width_px = 0.0;
+    double height_px = 0.0;
+    bool floating = false;
+    FloatingImageOptions floating_options{};
+};
+
 // Description of an image embedded in the document
 struct ImageInfo {
     std::string relationship_id; // For example, "rId10"
     std::string archive_path;    // For example, "word/media/image1.png"
     double width_px = 0.0;
     double height_px = 0.0;
+    bool floating = false;       // true for wp:anchor
+    ImageWrapMode wrap = ImageWrapMode::Inline;
 };
 
 // Vector shape description

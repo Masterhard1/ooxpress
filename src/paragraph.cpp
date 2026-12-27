@@ -708,6 +708,26 @@ int Paragraph::list_level() const noexcept {
     return numPr ? numPr.child("w:ilvl").attribute("w:val").as_int(0) : 0;
 }
 
+int Paragraph::list_num_id() const noexcept {
+    if (!is_valid()) return 0;
+    pugi::xml_node numPr = to_node(m_handle).child("w:pPr").child("w:numPr");
+    return numPr ? numPr.child("w:numId").attribute("w:val").as_int(0) : 0;
+}
+
+void Paragraph::set_multilevel_list(int level) {
+    if (!is_valid()) return;
+    pugi::xml_node pPr = ensure_pPr(to_node(m_handle));
+    int num_id = 2;
+    if (Document* doc = document()) {
+        num_id = doc->ensure_multilevel_list_definition();
+    }
+    if (num_id <= 0) return;
+    pugi::xml_node numPr = ensure_child(pPr, "w:numPr");
+    ensure_attr(ensure_child(numPr, "w:ilvl"), "w:val").set_value(std::clamp(level, 0, 8));
+    ensure_attr(ensure_child(numPr, "w:numId"), "w:val").set_value(num_id);
+    sort_pPr(pPr);
+}
+
 void Paragraph::set_list(ListType type, int level) {
     if (!is_valid()) return;
     pugi::xml_node pPr = ensure_pPr(to_node(m_handle));

@@ -22,6 +22,35 @@ namespace docxlite {
 
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
+// Image substituted by a template placeholder {{image:key}}.
+// The binary data is taken from data, or read from path when data is empty.
+// options.width_px/options.height_px equal to 0 enable PNG/JPEG auto-sizing.
+struct TemplateImage {
+    std::vector<std::uint8_t> data;
+    std::string path;
+    std::string extension; // Empty — detected from PNG/JPEG signatures
+    ImageOptions options{};
+};
+
+// Full template render pass (in addition to the legacy render_template overload):
+// - replacements: global {{key}} / $key / %key / @key substitution;
+// - table_blocks: {{#block}}...{{/block}} row cloning inside tables;
+// - paragraph_blocks: {{#block}}...{{/block}} block cloning of paragraphs outside tables;
+// - conditions: {{#if key}}...{{else}}...{{/if}} block conditionals (truthiness also falls back
+//   to replacements; "!key" negates the condition);
+// - images: {{image:key}} image placeholders.
+struct TemplateContext {
+    std::unordered_map<std::string, std::string> replacements;
+    std::unordered_map<std::string, std::vector<TemplateRowData>> table_blocks;
+    std::unordered_map<std::string, std::vector<TemplateRowData>> paragraph_blocks;
+    std::unordered_map<std::string, bool> conditions;
+    std::unordered_map<std::string, TemplateImage> images;
+};
+
+// Detects image dimensions from PNG (IHDR) or JPEG (SOF) header bytes.
+// Returns invalid dimensions for unsupported/corrupted data.
+[[nodiscard]] ImageDimensions detect_image_dimensions(std::span<const std::uint8_t> data) noexcept;
+
 // Default table-of-contents heading style for add_table_of_contents:
 // bold, 16 pt, Office brand blue. A separate function instead of a designated initializer
 // in a default argument — clang-cl with -Werror requires explicit initialization of all fields
@@ -151,6 +180,14 @@ public:
     // in the opened document, and if it is missing, adds a new one to word/numbering.xml
     // (it is saved with the document). Paragraph::set_list() calls this method itself.
     [[nodiscard]] int ensure_list_definition(ListType type);
+    // Multilevel numbered list definition with 1., 1.1., 1.1.1. ... numbering (9 levels).
+    // Returns a numId; Paragraph::set_multilevel_list() calls this method itself
+    [[nodiscard]] int ensure_multilevel_list_definition();
+    // Restarts numbering at target_paragraph: creates a new <w:num> referencing the same
+    // abstractNum with <w:lvlOverride><w:startOverride w:val="1"/></w:lvlOverride> and assigns
+    // the new numId to target_paragraph and the following contiguous paragraphs of the same list.
+    // target_paragraph must belong to this document and be a list item; otherwise returns false
+    bool restart_list_numbering(Paragraph target_paragraph);
     // Determines from word/numbering.xml whether numId is a numbered list (false — bulleted
     // or unknown numId). In a document without numbering.xml the DocxLite convention applies: 1 — bullet, 2 — decimal
     [[nodiscard]] bool list_numid_is_numbered(int num_id) const;
@@ -347,6 +384,13 @@ public:
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
+    // Full template pass: table and paragraph block loops, {{#if}}/{{else}}/{{/if}} conditionals,
+    // {{image:key}} image placeholders, then global replacements. Template blocks are processed
+    // inside content controls (w:sdt/w:sdtContent) as well, and an SDT is cloned/removed as a whole
+    // when it is part of a block. Cloned rows/blocks receive fresh DrawingML, bookmark, and SDT IDs
+    // and are protected from second-order expansion of global replacements
+    std::size_t render_document(const TemplateContext& context);
+
     // Paragraph support (navigation, positional insertion before/after, and removal)
     [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
@@ -404,6 +448,14 @@ public:
     // Insert an image from memory
     bool add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
                                std::string_view extension, double width_px, double height_px);
+
+    // Image insertion with explicit options: zero width/height auto-detects PNG/JPEG dimensions
+    // (one zero side is scaled proportionally), floating = true emits wp:anchor with the configured
+    // wrap mode and position instead of wp:inline
+    bool add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, const ImageOptions& options);
+    Paragraph add_image(const std::filesystem::path& image_path, const ImageOptions& options, Alignment align = Alignment::Center);
+    bool add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
+                               std::string_view extension, const ImageOptions& options);
 
     // Extracts the image binary data from the document by archive_path ("word/media/image1.png"),
     // target_in_word ("media/image1.png"), or rel_id ("rId5"). rel_id is unique only within its OPC

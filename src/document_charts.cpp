@@ -22,6 +22,115 @@ namespace docxlite {
 
 using namespace detail;
 
+namespace {
+
+[[nodiscard]] std::string xlsx_column_letter(std::size_t col) {
+    std::string s;
+    while (col > 0) {
+        const std::size_t rem = (col - 1) % 26;
+        s.insert(s.begin(), static_cast<char>('A' + rem));
+        col = (col - 1) / 26;
+    }
+    return s;
+}
+
+[[nodiscard]] std::string xlsx_inline_string_cell(const std::string& ref, std::string_view text) {
+    std::string cell = std::format("<c r=\"{}\" t=\"inlineStr\"><is><t", ref);
+    if (needs_xml_space_preserve(text)) cell += " xml:space=\"preserve\"";
+    cell += ">";
+    cell += escape_xml(text);
+    cell += "</t></is></c>";
+    return cell;
+}
+
+[[nodiscard]] std::string xlsx_number_cell(const std::string& ref, double value) {
+    const double safe = std::isfinite(value) ? value : 0.0;
+    return std::format("<c r=\"{}\"><v>{}</v></c>", ref, safe);
+}
+
+// Builds a minimal OOXML workbook (xlsx) with the chart data: categories in column A,
+// series names in row 1, series values in columns B, C, ...
+[[nodiscard]] std::vector<std::uint8_t> build_embedded_xlsx(const ChartData& chart) {
+    std::size_t row_count = chart.categories.size();
+    for (const auto& s : chart.series) {
+        row_count = std::max(row_count, s.values.size());
+    }
+
+    std::string sheet =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+        "<sheetData>";
+    sheet += "<row r=\"1\">";
+    sheet += xlsx_inline_string_cell("A1", "Category");
+    for (std::size_t j = 0; j < chart.series.size(); ++j) {
+        sheet += xlsx_inline_string_cell(xlsx_column_letter(j + 2) + "1", chart.series[j].name);
+    }
+    sheet += "</row>";
+    for (std::size_t i = 0; i < row_count; ++i) {
+        const std::string row_num = std::to_string(i + 2);
+        sheet += std::format("<row r=\"{}\">", row_num);
+        if (i < chart.categories.size()) {
+            sheet += xlsx_inline_string_cell("A" + row_num, chart.categories[i]);
+        }
+        for (std::size_t j = 0; j < chart.series.size(); ++j) {
+            if (i < chart.series[j].values.size()) {
+                sheet += xlsx_number_cell(xlsx_column_letter(j + 2) + row_num, chart.series[j].values[i]);
+            }
+        }
+        sheet += "</row>";
+    }
+    sheet += "</sheetData></worksheet>";
+
+    const std::string content_types =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+        "<Override PartName=\"/xl/workbook.xml\" "
+        "ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+        "<Override PartName=\"/xl/worksheets/sheet1.xml\" "
+        "ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+        "</Types>";
+    const std::string root_rels =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Id=\"rId1\" "
+        "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+        "Target=\"xl/workbook.xml\"/>"
+        "</Relationships>";
+    const std::string workbook =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+        "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+        "<sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>"
+        "</workbook>";
+    const std::string workbook_rels =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Id=\"rId1\" "
+        "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" "
+        "Target=\"worksheets/sheet1.xml\"/>"
+        "</Relationships>";
+
+    std::vector<std::uint8_t> out;
+    ZipWriterGuard writer;
+    if (!writer.open_vector(out, 4096)) return {};
+    auto add_part = [&](const char* name, const std::string& data) -> bool {
+        return mz_zip_writer_add_mem(writer.ptr(), name, data.data(), data.size(), kZipCompression) != 0;
+    };
+    if (!add_part("[Content_Types].xml", content_types) ||
+        !add_part("_rels/.rels", root_rels) ||
+        !add_part("xl/workbook.xml", workbook) ||
+        !add_part("xl/_rels/workbook.xml.rels", workbook_rels) ||
+        !add_part("xl/worksheets/sheet1.xml", sheet)) {
+        return {};
+    }
+    if (!writer.finalize() || !writer.close()) return {};
+    return out;
+}
+
+} // namespace
+
 bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     if (!m_impl || !target_paragraph) return false;
     // The chart and its relationship live in this document: a foreign anchor paragraph would insert
@@ -38,6 +147,18 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     c.archive_path = std::format("word/{}", c.target_in_word);
     c.width_px = chart.width_px;
     c.height_px = chart.height_px;
+
+    const std::string workbook_name = std::format("Microsoft_Excel_Worksheet{}.xlsx", uid);
+    c.workbook_rel_id = "rId1";
+    c.workbook_archive_path = std::format("word/embeddings/{}", workbook_name);
+    c.workbook_target = std::format("../embeddings/{}", workbook_name);
+    c.workbook_data = build_embedded_xlsx(chart);
+    const bool embed = !c.workbook_data.empty();
+    if (!embed) {
+        c.workbook_rel_id.clear();
+        c.workbook_archive_path.clear();
+        c.workbook_target.clear();
+    }
 
     std::string xml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -70,26 +191,67 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
 
     for (size_t s_idx = 0; s_idx < chart.series.size(); ++s_idx) {
         const auto& s = chart.series[s_idx];
+        const std::string col = xlsx_column_letter(s_idx + 2);
         xml += std::format(
             "        <c:ser>\n"
-            "          <c:idx val=\"{}\"/><c:order val=\"{}\"/>\n"
-            "          <c:tx><c:v>{}</c:v></c:tx>\n"
-            "          <c:cat><c:strLit><c:ptCount val=\"{}\"/>\n",
-            s_idx, s_idx, escape_xml(s.name), chart.categories.size()
+            "          <c:idx val=\"{}\"/><c:order val=\"{}\"/>\n",
+            s_idx, s_idx
         );
-        for (size_t i = 0; i < chart.categories.size(); ++i) {
-            xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, escape_xml(chart.categories[i]));
+        if (embed) {
+            xml += std::format(
+                "          <c:tx><c:strRef><c:f>Sheet1!${}$1</c:f>"
+                "<c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache>"
+                "</c:strRef></c:tx>\n",
+                col, escape_xml(s.name)
+            );
+        } else {
+            xml += std::format("          <c:tx><c:v>{}</c:v></c:tx>\n", escape_xml(s.name));
         }
-        xml += std::format(
-            "          </c:strLit></c:cat>\n"
-            "          <c:val><c:numLit><c:ptCount val=\"{}\"/>\n",
-            s.values.size()
-        );
-        for (size_t i = 0; i < s.values.size(); ++i) {
-            const double val = std::isfinite(s.values[i]) ? s.values[i] : 0.0;
-            xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, val);
+
+        if (embed && !chart.categories.empty()) {
+            xml += std::format(
+                "          <c:cat><c:strRef><c:f>Sheet1!$A$2:$A${}</c:f>"
+                "<c:strCache><c:ptCount val=\"{}\"/>\n",
+                chart.categories.size() + 1, chart.categories.size()
+            );
+            for (size_t i = 0; i < chart.categories.size(); ++i) {
+                xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, escape_xml(chart.categories[i]));
+            }
+            xml += "          </c:strCache></c:strRef></c:cat>\n";
+        } else {
+            xml += std::format(
+                "          <c:cat><c:strLit><c:ptCount val=\"{}\"/>\n",
+                chart.categories.size()
+            );
+            for (size_t i = 0; i < chart.categories.size(); ++i) {
+                xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, escape_xml(chart.categories[i]));
+            }
+            xml += "          </c:strLit></c:cat>\n";
         }
-        xml += "          </c:numLit></c:val>\n        </c:ser>\n";
+
+        if (embed && !s.values.empty()) {
+            xml += std::format(
+                "          <c:val><c:numRef><c:f>Sheet1!${}$2:${}${}</c:f>"
+                "<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"{}\"/>\n",
+                col, col, s.values.size() + 1, s.values.size()
+            );
+            for (size_t i = 0; i < s.values.size(); ++i) {
+                const double val = std::isfinite(s.values[i]) ? s.values[i] : 0.0;
+                xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, val);
+            }
+            xml += "          </c:numCache></c:numRef></c:val>\n";
+        } else {
+            xml += std::format(
+                "          <c:val><c:numLit><c:ptCount val=\"{}\"/>\n",
+                s.values.size()
+            );
+            for (size_t i = 0; i < s.values.size(); ++i) {
+                const double val = std::isfinite(s.values[i]) ? s.values[i] : 0.0;
+                xml += std::format("            <c:pt idx=\"{}\"><c:v>{}</c:v></c:pt>\n", i, val);
+            }
+            xml += "          </c:numLit></c:val>\n";
+        }
+        xml += "        </c:ser>\n";
     }
 
     if (chart.type == ChartType::Bar) {
@@ -115,8 +277,14 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
         "    <c:legend><c:legendPos val=\"r\"/><c:layout/><c:overlay val=\"0\"/></c:legend>\n"
         "    <c:plotVisOnly val=\"1\"/>\n"
         "    <c:dispBlanksAs val=\"gap\"/>\n"
-        "  </c:chart>\n"
-        "</c:chartSpace>\n";
+        "  </c:chart>\n";
+    if (embed) {
+        xml += std::format(
+            "  <c:externalData r:id=\"{}\"><c:autoUpdate val=\"0\"/></c:externalData>\n",
+            c.workbook_rel_id
+        );
+    }
+    xml += "</c:chartSpace>\n";
 
     if (is_valid_utf8_xml(xml)) {
         c.xml_content = std::move(xml);
@@ -128,6 +296,14 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     c.parsed.height_px = c.height_px;
 
     m_impl->m_removed_archive_files.erase(ascii_lower_key(c.archive_path));
+    if (embed) {
+        m_impl->m_removed_archive_files.erase(ascii_lower_key(c.workbook_archive_path));
+        const std::filesystem::path chart_path(c.archive_path);
+        m_impl->m_removed_archive_files.erase(ascii_lower_key(std::format(
+            "{}/_rels/{}.rels",
+            path_to_utf8(chart_path.parent_path()),
+            path_to_utf8(chart_path.filename()))));
+    }
 
     pugi::xml_node target_p = to_node(target_paragraph.raw_handle());
     c.in_secondary_part = m_impl->register_relationship_for_node(

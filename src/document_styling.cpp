@@ -44,10 +44,78 @@ void Document::Impl::ensure_styles_initialized() {
     m_has_styles_doc = true;
 }
 
+namespace {
+
+[[nodiscard]] std::string hierarchical_lvl_text(int max_level) {
+    std::string out;
+    for (int i = 0; i <= max_level; ++i) {
+        if (i > 0) out.push_back('.');
+        out += std::format("%{}", i + 1);
+    }
+    out.push_back('.');
+    return out;
+}
+
+void append_list_levels(pugi::xml_node abstract_num, bool numbered) {
+    for (int lvl = 0; lvl <= 8; ++lvl) {
+        pugi::xml_node lvl_node = abstract_num.append_child("w:lvl");
+        ensure_attr(lvl_node, "w:ilvl").set_value(lvl);
+        ensure_attr(lvl_node.append_child("w:start"), "w:val") = "1";
+        ensure_attr(lvl_node.append_child("w:numFmt"), "w:val") = numbered ? "decimal" : "bullet";
+        const std::string lvl_text = numbered ? hierarchical_lvl_text(lvl) : std::string("•");
+        ensure_attr(lvl_node.append_child("w:lvlText"), "w:val") = lvl_text.c_str();
+        ensure_attr(lvl_node.append_child("w:lvlJc"), "w:val") = "left";
+        pugi::xml_node lvl_pPr = lvl_node.append_child("w:pPr");
+        pugi::xml_node ind = ensure_child(lvl_pPr, "w:ind");
+        ensure_attr(ind, "w:left").set_value(720 * (lvl + 1));
+        ensure_attr(ind, "w:hanging").set_value(360);
+    }
+}
+
+} // namespace
+
+void Document::Impl::ensure_numbering_doc_initialized() {
+    if (m_has_numbering_doc) return;
+    m_numbering_doc.reset();
+    pugi::xml_node decl = m_numbering_doc.prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+    pugi::xml_node root = m_numbering_doc.append_child("w:numbering");
+    ensure_attr(root, "xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    pugi::xml_node bullet_abs = root.append_child("w:abstractNum");
+    ensure_attr(bullet_abs, "w:abstractNumId") = "0";
+    ensure_attr(bullet_abs.append_child("w:multiLevelType"), "w:val") = "hybridMultilevel";
+    append_list_levels(bullet_abs, false);
+
+    pugi::xml_node decimal_abs = root.append_child("w:abstractNum");
+    ensure_attr(decimal_abs, "w:abstractNumId") = "1";
+    ensure_attr(decimal_abs.append_child("w:multiLevelType"), "w:val") = "hybridMultilevel";
+    append_list_levels(decimal_abs, true);
+
+    pugi::xml_node num_bullet = root.append_child("w:num");
+    ensure_attr(num_bullet, "w:numId") = "1";
+    ensure_attr(num_bullet.append_child("w:abstractNumId"), "w:val") = "0";
+    pugi::xml_node num_decimal = root.append_child("w:num");
+    ensure_attr(num_decimal, "w:numId") = "2";
+    ensure_attr(num_decimal.append_child("w:abstractNumId"), "w:val") = "1";
+    m_has_numbering_doc = true;
+}
+
 int Document::Impl::ensure_builtin_list_numid(bool numbered) {
     // Document without word/numbering.xml: on save, the default numbering.xml of DocxLite will be generated
     // with numId 1 = bullet and numId 2 = decimal — use them.
     if (!m_has_numbering_doc) return numbered ? 2 : 1;
+    return ensure_list_definition_ex(numbered, false);
+}
+
+int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
+    if (!m_has_numbering_doc) {
+        // Implicit DocxLite defaults already contain a hierarchical decimal definition for numId 2
+        if (!multilevel) return numbered ? 2 : 1;
+        ensure_numbering_doc_initialized();
+    }
 
     pugi::xml_node numbering_root = find_child_by_local_name(m_numbering_doc, "numbering");
     if (!numbering_root) {
@@ -63,6 +131,20 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         }
         return false;
     };
+    auto abstract_num_is_multilevel = [&](pugi::xml_node abstract_num) -> bool {
+        const std::string expected0 = hierarchical_lvl_text(0);
+        const std::string expected1 = hierarchical_lvl_text(1);
+        const std::string expected2 = hierarchical_lvl_text(2);
+        bool ok0 = false, ok1 = false, ok2 = false;
+        for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
+            const int ilvl = lvl.attribute("w:ilvl").as_int(0);
+            const std::string_view txt = lvl.child("w:lvlText").attribute("w:val").as_string();
+            if (ilvl == 0 && txt == expected0) ok0 = true;
+            if (ilvl == 1 && txt == expected1) ok1 = true;
+            if (ilvl == 2 && txt == expected2) ok2 = true;
+        }
+        return ok0 && ok1 && ok2;
+    };
 
     // 1) Look for an already existing numId pointing to a definition of the required type
     for (pugi::xml_node num : numbering_root.children("w:num")) {
@@ -71,7 +153,9 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         const std::string_view abstract_id = num.child("w:abstractNumId").attribute("w:val").as_string();
         for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
             if (abstract_num.attribute("w:abstractNumId").as_string() != abstract_id) continue;
-            if (abstract_num_is_numbered(abstract_num) == numbered) {
+            const bool type_matches = abstract_num_is_numbered(abstract_num) == numbered;
+            const bool multilevel_matches = !multilevel || abstract_num_is_multilevel(abstract_num);
+            if (type_matches && multilevel_matches) {
                 return num_id;
             }
             break;
@@ -98,20 +182,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
     }
     ensure_attr(abstract_num, "w:abstractNumId").set_value(max_abstract_id);
     ensure_attr(abstract_num.append_child("w:multiLevelType"), "w:val") = "hybridMultilevel";
-    for (int lvl = 0; lvl <= 8; ++lvl) {
-        pugi::xml_node lvl_node = abstract_num.append_child("w:lvl");
-        ensure_attr(lvl_node, "w:ilvl").set_value(lvl);
-        ensure_attr(lvl_node.append_child("w:start"), "w:val") = "1";
-        ensure_attr(lvl_node.append_child("w:numFmt"), "w:val") = numbered ? "decimal" : "bullet";
-        ensure_attr(lvl_node.append_child("w:lvlText"), "w:val") = numbered
-            ? std::format("%{}.", lvl + 1).c_str()
-            : "•";
-        ensure_attr(lvl_node.append_child("w:lvlJc"), "w:val") = "left";
-        pugi::xml_node lvl_pPr = lvl_node.append_child("w:pPr");
-        pugi::xml_node ind = ensure_child(lvl_pPr, "w:ind");
-        ensure_attr(ind, "w:left").set_value(720 * (lvl + 1));
-        ensure_attr(ind, "w:hanging").set_value(360);
-    }
+    append_list_levels(abstract_num, numbered);
 
     // <w:num> is placed before the closing <w:numIdMacAtCleanup/>, if present (same CT_Numbering)
     pugi::xml_node num;
@@ -123,6 +194,76 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
     ensure_attr(num, "w:numId").set_value(max_num_id);
     ensure_attr(num.append_child("w:abstractNumId"), "w:val").set_value(max_abstract_id);
     return max_num_id;
+}
+
+int Document::ensure_multilevel_list_definition() {
+    if (!m_impl) return 0;
+    return m_impl->ensure_list_definition_ex(true, true);
+}
+
+bool Document::restart_list_numbering(Paragraph target_paragraph) {
+    if (!m_impl) return false;
+    if (!target_paragraph || target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph is invalid or belongs to another document");
+        return false;
+    }
+    pugi::xml_node p_node = to_node(target_paragraph.raw_handle());
+    pugi::xml_node num_pr = p_node.child("w:pPr").child("w:numPr");
+    pugi::xml_node num_id_node = num_pr.child("w:numId");
+    const int old_num_id = num_id_node ? num_id_node.attribute("w:val").as_int(0) : 0;
+    if (old_num_id <= 0) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph is not a list item");
+        return false;
+    }
+
+    m_impl->ensure_numbering_doc_initialized();
+    pugi::xml_node numbering_root = find_child_by_local_name(m_impl->m_numbering_doc, "numbering");
+    if (!numbering_root) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "word/numbering.xml has no numbering root");
+        return false;
+    }
+
+    pugi::xml_node old_num;
+    int max_num_id = 0;
+    for (pugi::xml_node num : numbering_root.children("w:num")) {
+        max_num_id = std::max(max_num_id, next_id_saturating(num.attribute("w:numId").as_int(0)));
+        if (num.attribute("w:numId").as_int(0) == old_num_id) old_num = num;
+    }
+    if (!old_num) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "list numId is not defined in word/numbering.xml");
+        return false;
+    }
+    const int new_num_id = max_num_id;
+    if (new_num_id <= 0) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "no free numId available in word/numbering.xml");
+        return false;
+    }
+
+    const int level = std::clamp(num_pr.child("w:ilvl").attribute("w:val").as_int(0), 0, 8);
+
+    pugi::xml_node new_num;
+    if (pugi::xml_node cleanup = numbering_root.child("w:numIdMacAtCleanup")) {
+        new_num = numbering_root.insert_child_before("w:num", cleanup);
+    } else {
+        new_num = numbering_root.append_child("w:num");
+    }
+    ensure_attr(new_num, "w:numId").set_value(new_num_id);
+    const std::string_view abstract_id = old_num.child("w:abstractNumId").attribute("w:val").as_string();
+    ensure_attr(new_num.append_child("w:abstractNumId"), "w:val") = abstract_id;
+    pugi::xml_node lvl_override = new_num.append_child("w:lvlOverride");
+    ensure_attr(lvl_override, "w:ilvl").set_value(level);
+    ensure_attr(lvl_override.append_child("w:startOverride"), "w:val") = "1";
+
+    ensure_attr(num_id_node, "w:val").set_value(new_num_id);
+    for (pugi::xml_node sib = p_node.next_sibling(); sib; sib = sib.next_sibling()) {
+        if (std::strcmp(sib.name(), "w:p") != 0) break;
+        pugi::xml_node sib_num_pr = sib.child("w:pPr").child("w:numPr");
+        pugi::xml_node sib_num_id = sib_num_pr.child("w:numId");
+        if (!sib_num_id || sib_num_id.attribute("w:val").as_int(0) != old_num_id) break;
+        ensure_attr(sib_num_id, "w:val").set_value(new_num_id);
+    }
+    m_impl->set_error(ErrorCode::Success, "");
+    return true;
 }
 
 void Document::set_default_font(std::string_view font_family, double font_size_pt, std::string_view color_hex) {

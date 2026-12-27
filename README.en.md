@@ -53,12 +53,12 @@ It requires zero external system dependencies, no COM automation, and no install
 | **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`, with relationships added to `_rels/.rels` on save); configurable `SecurityLimits`; if the temporary file cannot be fully written (e.g. disk full), the existing target file is left untouched. |
 | **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations (explicit `w:orient` attribute; when absent, inferred from the `w > h` aspect ratio as written by third-party generators); section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
 | **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`, rebuilt on `save()` with correct handling of `Continuous` section breaks); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`) applied to every section. |
-| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list` / `list_type` driven by the document's `word/numbering.xml`); safe text input: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` normalized, control characters invalid in XML 1.0 stripped at input and during package serialization, and text with an embedded `\0` rejected with `ErrorCode::InvalidArgument`. |
-| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), and `render_template`; `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
+| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list`, `set_multilevel_list` with `1.`, `1.1.`, `1.1.1.` numbering, `restart_list_numbering` via `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` driven by the document's `word/numbering.xml`); safe text input: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` normalized, control characters invalid in XML 1.0 stripped at input and during package serialization, and text with an embedded `\0` rejected with `ErrorCode::InvalidArgument`. |
+| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), `render_template`, and the full `render_document(TemplateContext)` pass: `{{#if ...}}...{{else}}...{{/if}}` conditionals, paragraph block loops outside tables (`{{#name}}...{{/name}}` and `{{#each name}}...{{/each}}`), `{{image:key}}` image placeholders, and `w:sdt` content controls (processed/cloned as a whole); `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
 | **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes; a footnote/endnote/comment anchor may be any paragraph of the document — including paragraphs inside table cells, text boxes, and headers/footers. |
 | **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table; merges never throw even on out-of-range overflow, and after merging or row removal no orphaned `<w:vMerge/>` remains — broken chains automatically get a new restart); dynamic row insertion/removal (`insert_row` creates a missing `<w:tblGrid>`, `remove_row` always keeps at least one row) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
-| **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices. |
-| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with data extraction. |
+| **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices; arbitrarily nested structures (fractions inside radicals, powers inside numerators, expressions inside integral/summation limits, delimiters with structured content). |
+| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); PNG/JPEG header dimension auto-detection (`detect_image_dimensions`, zero `width_px`/`height_px` in `ImageOptions`); floating `wp:anchor` images (`ImageOptions::floating`, `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText` wrap modes, anchors and offsets); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with embedded `.xlsx` workbooks (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) and data extraction. |
 
 ---
 
@@ -179,6 +179,30 @@ doc.save("invoice_filled.docx");
 
 Inside a block, row data is substituted both into paragraph text and into DrawingML/VML text (`<a:t>`, `v:textpath/@string`). Row keys may be written as `{{key}}` or plain `key`; keys of the form `$key`, `%key`, `@key` are additionally matched as bare substrings, independently of whether any `{{...}}` placeholder fired in the same paragraph. Cloned rows receive unique `wp:docPr/@id`, `pic:cNvPr/@id`, and `w:bookmarkStart`/`w:bookmarkEnd` pairs, and global replacements skip them, so row data can never be re-evaluated as a template.
 
+The extended `render_document(const TemplateContext&)` pass adds conditionals, paragraph loops, image placeholders, and `w:sdt` handling:
+
+```cpp
+docxlite::TemplateContext ctx;
+ctx.replacements = {{"{{customer_name}}", "TechnoProm LLC"}};
+ctx.conditions = {{"is_vip", true}};                 // {{#if !flag}} and replacements fallback are supported too
+
+// Paragraph block loop outside tables: {{#rows}} ... {{/rows}} (or {{#each rows}} ... {{/each}})
+ctx.paragraph_blocks["rows"] = {
+    {{"title", "Server"}, {"qty", "2"}},
+    {{"title", "Switch"}, {"qty", "1"}}
+};
+
+// Image placeholder {{image:logo}}
+docxlite::TemplateImage logo;
+logo.path = "logo.png";                              // or logo.data = bytes; logo.extension is optional
+logo.options.width_px = 180.0;                       // 0 enables PNG/JPEG auto-sizing
+ctx.images["logo"] = logo;
+
+doc.render_document(ctx);
+```
+
+`{{#if key}} ... {{else}} ... {{/if}}` blocks and loops work in the body, headers/footers, footnotes, and inside `w:sdt/w:sdtContent`; when an `w:sdt` is part of a cloned block, it is cloned as a whole with a fresh `w:sdtPr/w:id`. Block markers and placeholders may be split across several `<w:r>` runs — the paragraph text is assembled before parsing.
+
 ---
 
 ### 3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)
@@ -281,6 +305,18 @@ auto li = doc.add_paragraph("Numbered list item");
 li.set_list(docxlite::ListType::Numbered, /*level=*/0);
 // set_list() also works on files authored in Word: the numId comes from the existing
 // word/numbering.xml (or a matching list definition is added); list_type() reads that numId's numFmt
+
+// Hierarchical 1., 1.1., 1.1.1. ... numbering
+auto h1 = doc.add_paragraph("Section");
+auto h2 = doc.add_paragraph("Subsection");
+auto h3 = doc.add_paragraph("Item");
+h1.set_multilevel_list(/*level=*/0);
+h2.set_multilevel_list(/*level=*/1);
+h3.set_multilevel_list(/*level=*/2);
+// li.list_num_id() returns the list numId; restart_list_numbering() creates a new w:num
+// with w:lvlOverride/w:startOverride and reassigns it to the target paragraph and the
+// following contiguous paragraphs of the same list
+doc.restart_list_numbering(li);
 ```
 
 ---
@@ -342,6 +378,20 @@ eq.add_text("R(N) = ")
   .add_integral("0", "∞", "e")
   .add_superscript("", "-λt")
   .add_text(" dt");
+
+// Nested formulas: slot handles (numerator/denominator, degree/base, base/script, ...)
+auto nested = doc.add_equation();
+auto frac = nested.add_fraction();
+auto power = frac.numerator.add_superscript();
+power.base.add_text("a");
+power.script.add_text("2");
+auto root = frac.denominator.add_radical();
+root.degree.add_text("3");
+root.base.add_fraction("b", "c");
+auto sum = nested.add_summation();
+sum.lower.add_text("k=1");
+sum.upper.add_text("N");
+sum.body.add_fraction("1", "k");
 ```
 
 ---
@@ -349,8 +399,23 @@ eq.add_text("R(N) = ")
 ### 9. Images, Vector Shapes, TextBoxes & Native Charts
 
 ```cpp
-// 1. Insert an image from disk or memory
+// 1. Insert an image from disk or memory.
+// Zero width_px/height_px enables PNG/JPEG header auto-sizing; one non-zero side
+// scales the other proportionally
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
+docxlite::ImageDimensions dims = docxlite::detect_image_dimensions(png_bytes);
+
+// Floating wp:anchor image (wrap mode, anchor base, offsets, z-order)
+docxlite::ImageOptions floating;
+floating.width_px = 160.0;
+floating.height_px = 0.0;               // proportional auto height
+floating.floating = true;
+floating.floating_options.wrap = docxlite::ImageWrapMode::Square;
+floating.floating_options.horizontal_anchor = docxlite::ImageHorizontalAnchor::Page;
+floating.floating_options.vertical_anchor = docxlite::ImageVerticalAnchor::Paragraph;
+floating.floating_options.offset_x_pt = 12.0;
+floating.floating_options.offset_y_pt = 24.0;
+doc.add_image("logo.png", floating);
 
 // 2. Standalone TextBox with a nested table
 auto tb = doc.add_text_box({
@@ -372,6 +437,8 @@ chart.type = docxlite::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
 chart.series.push_back({.name = "Planned", .values = {120.0, 140.0, 165.0, 190.0}});
 chart.series.push_back({.name = "Actual",  .values = {128.0, 152.0, 178.0, 210.0}});
+// The chart is saved with an embedded workbook word/embeddings/*.xlsx,
+// a c:externalData link, and cached c:strRef/c:numRef formulas pointing at Sheet1
 doc.add_chart(chart);
 ```
 

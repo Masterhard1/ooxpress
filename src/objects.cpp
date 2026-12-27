@@ -29,6 +29,27 @@ void append_math_run(pugi::xml_node container, std::string_view text, const Docu
     }
 }
 
+// A nested slot (m:deg/m:sub/m:sup) is created hidden so an empty square root/integral
+// renders without an empty placeholder; as soon as content is added to the slot, the
+// corresponding *Hide flag is cleared
+void prepare_math_slot(pugi::xml_node node) {
+    if (!node) return;
+    const std::string_view name = node.name();
+    pugi::xml_node parent = node.parent();
+    if (!parent) return;
+    const std::string_view parent_name = parent.name();
+    if (parent_name == "m:rad" && name == "m:deg") {
+        if (pugi::xml_node rad_pr = parent.child("m:radPr")) {
+            rad_pr.remove_child("m:degHide");
+        }
+    } else if (parent_name == "m:nary") {
+        if (pugi::xml_node nary_pr = parent.child("m:naryPr")) {
+            if (name == "m:sub") nary_pr.remove_child("m:subHide");
+            else if (name == "m:sup") nary_pr.remove_child("m:supHide");
+        }
+    }
+}
+
 } // namespace
 
 // ============================================================================
@@ -132,6 +153,7 @@ Equation::Equation(detail::XmlNodeHandle handle, Document* doc) noexcept
 Equation& Equation::add_text(std::string_view text) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(text, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     append_math_run(to_node(m_handle), text, m_doc_anchor);
     return *this;
 }
@@ -139,6 +161,7 @@ Equation& Equation::add_text(std::string_view text) {
 Equation& Equation::add_fraction(std::string_view num, std::string_view den) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(num, m_doc_anchor) || report_embedded_nul(den, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node f = to_node(m_handle).append_child("m:f");
     append_math_run(f.append_child("m:num"), num, m_doc_anchor);
     append_math_run(f.append_child("m:den"), den, m_doc_anchor);
@@ -148,6 +171,7 @@ Equation& Equation::add_fraction(std::string_view num, std::string_view den) {
 Equation& Equation::add_radical(std::string_view base, std::string_view degree) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(degree, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node rad = to_node(m_handle).append_child("m:rad");
     pugi::xml_node radPr = rad.append_child("m:radPr");
     pugi::xml_node deg_node = rad.append_child("m:deg");
@@ -164,6 +188,7 @@ Equation& Equation::add_radical(std::string_view base, std::string_view degree) 
 Equation& Equation::add_superscript(std::string_view base, std::string_view exponent) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(exponent, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node sSup = to_node(m_handle).append_child("m:sSup");
     append_math_run(sSup.append_child("m:e"), base, m_doc_anchor);
     append_math_run(sSup.append_child("m:sup"), exponent, m_doc_anchor);
@@ -173,6 +198,7 @@ Equation& Equation::add_superscript(std::string_view base, std::string_view expo
 Equation& Equation::add_subscript(std::string_view base, std::string_view subscript) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(subscript, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node sSub = to_node(m_handle).append_child("m:sSub");
     append_math_run(sSub.append_child("m:e"), base, m_doc_anchor);
     append_math_run(sSub.append_child("m:sub"), subscript, m_doc_anchor);
@@ -183,6 +209,7 @@ Equation& Equation::add_sub_superscript(std::string_view base, std::string_view 
     if (!is_valid()) return *this;
     if (report_embedded_nul(base, m_doc_anchor) || report_embedded_nul(subscript, m_doc_anchor) ||
         report_embedded_nul(exponent, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node sSubSup = to_node(m_handle).append_child("m:sSubSup");
     append_math_run(sSubSup.append_child("m:e"), base, m_doc_anchor);
     append_math_run(sSubSup.append_child("m:sub"), subscript, m_doc_anchor);
@@ -193,6 +220,7 @@ Equation& Equation::add_sub_superscript(std::string_view base, std::string_view 
 Equation& Equation::add_parentheses(std::string_view expression) {
     if (!is_valid()) return *this;
     if (report_embedded_nul(expression, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node d = to_node(m_handle).append_child("m:d");
     append_math_run(d.append_child("m:e"), expression, m_doc_anchor);
     return *this;
@@ -202,6 +230,7 @@ Equation& Equation::add_integral(std::string_view lower_limit, std::string_view 
     if (!is_valid()) return *this;
     if (report_embedded_nul(lower_limit, m_doc_anchor) || report_embedded_nul(upper_limit, m_doc_anchor) ||
         report_embedded_nul(integrand, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∫";
     append_math_run(nary.append_child("m:sub"), lower_limit, m_doc_anchor);
@@ -214,6 +243,7 @@ Equation& Equation::add_summation(std::string_view lower_limit, std::string_view
     if (!is_valid()) return *this;
     if (report_embedded_nul(lower_limit, m_doc_anchor) || report_embedded_nul(upper_limit, m_doc_anchor) ||
         report_embedded_nul(term, m_doc_anchor)) return *this;
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
     ensure_attr(nary.append_child("m:naryPr").append_child("m:chr"), "m:val") = "∑";
     append_math_run(nary.append_child("m:sub"), lower_limit, m_doc_anchor);
@@ -233,6 +263,7 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
     for (const auto& cell_text : cells) {
         if (report_embedded_nul(cell_text, m_doc_anchor)) return *this;
     }
+    prepare_math_slot(to_node(m_handle));
     pugi::xml_node m = to_node(m_handle).append_child("m:m");
     std::size_t idx = 0;
     for (std::size_t r = 0; r < rows; ++r) {
@@ -243,6 +274,102 @@ Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::
         }
     }
     return *this;
+}
+
+EquationFraction Equation::add_fraction() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node f = to_node(m_handle).append_child("m:f");
+    pugi::xml_node num = f.append_child("m:num");
+    pugi::xml_node den = f.append_child("m:den");
+    return EquationFraction{Equation(to_handle(num), m_doc_anchor), Equation(to_handle(den), m_doc_anchor)};
+}
+
+EquationRadical Equation::add_radical() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node rad = to_node(m_handle).append_child("m:rad");
+    pugi::xml_node rad_pr = rad.append_child("m:radPr");
+    ensure_attr(rad_pr.append_child("m:degHide"), "m:val") = "1";
+    pugi::xml_node deg = rad.append_child("m:deg");
+    pugi::xml_node base = rad.append_child("m:e");
+    return EquationRadical{Equation(to_handle(deg), m_doc_anchor), Equation(to_handle(base), m_doc_anchor)};
+}
+
+EquationScript Equation::add_superscript() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node s_sup = to_node(m_handle).append_child("m:sSup");
+    pugi::xml_node base = s_sup.append_child("m:e");
+    pugi::xml_node sup = s_sup.append_child("m:sup");
+    return EquationScript{Equation(to_handle(base), m_doc_anchor), Equation(to_handle(sup), m_doc_anchor)};
+}
+
+EquationScript Equation::add_subscript() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node s_sub = to_node(m_handle).append_child("m:sSub");
+    pugi::xml_node base = s_sub.append_child("m:e");
+    pugi::xml_node sub = s_sub.append_child("m:sub");
+    return EquationScript{Equation(to_handle(base), m_doc_anchor), Equation(to_handle(sub), m_doc_anchor)};
+}
+
+EquationSubSuperscript Equation::add_sub_superscript() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node s_sub_sup = to_node(m_handle).append_child("m:sSubSup");
+    pugi::xml_node base = s_sub_sup.append_child("m:e");
+    pugi::xml_node sub = s_sub_sup.append_child("m:sub");
+    pugi::xml_node sup = s_sub_sup.append_child("m:sup");
+    return EquationSubSuperscript{
+        Equation(to_handle(base), m_doc_anchor),
+        Equation(to_handle(sub), m_doc_anchor),
+        Equation(to_handle(sup), m_doc_anchor)
+    };
+}
+
+EquationDelimiter Equation::add_parentheses() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node d = to_node(m_handle).append_child("m:d");
+    pugi::xml_node content = d.append_child("m:e");
+    return EquationDelimiter{Equation(to_handle(content), m_doc_anchor)};
+}
+
+EquationNary Equation::add_integral() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
+    pugi::xml_node nary_pr = nary.append_child("m:naryPr");
+    ensure_attr(nary_pr.append_child("m:chr"), "m:val") = "∫";
+    ensure_attr(nary_pr.append_child("m:subHide"), "m:val") = "1";
+    ensure_attr(nary_pr.append_child("m:supHide"), "m:val") = "1";
+    pugi::xml_node lower = nary.append_child("m:sub");
+    pugi::xml_node upper = nary.append_child("m:sup");
+    pugi::xml_node body = nary.append_child("m:e");
+    return EquationNary{
+        Equation(to_handle(lower), m_doc_anchor),
+        Equation(to_handle(upper), m_doc_anchor),
+        Equation(to_handle(body), m_doc_anchor)
+    };
+}
+
+EquationNary Equation::add_summation() {
+    if (!is_valid()) return {};
+    prepare_math_slot(to_node(m_handle));
+    pugi::xml_node nary = to_node(m_handle).append_child("m:nary");
+    pugi::xml_node nary_pr = nary.append_child("m:naryPr");
+    ensure_attr(nary_pr.append_child("m:chr"), "m:val") = "∑";
+    ensure_attr(nary_pr.append_child("m:subHide"), "m:val") = "1";
+    ensure_attr(nary_pr.append_child("m:supHide"), "m:val") = "1";
+    pugi::xml_node lower = nary.append_child("m:sub");
+    pugi::xml_node upper = nary.append_child("m:sup");
+    pugi::xml_node body = nary.append_child("m:e");
+    return EquationNary{
+        Equation(to_handle(lower), m_doc_anchor),
+        Equation(to_handle(upper), m_doc_anchor),
+        Equation(to_handle(body), m_doc_anchor)
+    };
 }
 
 std::string Equation::to_text() const {

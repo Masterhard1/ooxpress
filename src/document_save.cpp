@@ -188,14 +188,46 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     }
 
     for (const auto& c : m_charts) {
-        if (written_files.contains(ascii_lower_key(c.archive_path))) {
-            continue;
+        if (!written_files.contains(ascii_lower_key(c.archive_path))) {
+            if (!mz_zip_writer_add_mem(writer.ptr(), c.archive_path.c_str(), c.xml_content.data(), c.xml_content.size(), kZipCompression)) {
+                set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write chart: {}", c.archive_path), target_label);
+                return false;
+            }
+            written_files.insert(ascii_lower_key(c.archive_path));
         }
-        if (!mz_zip_writer_add_mem(writer.ptr(), c.archive_path.c_str(), c.xml_content.data(), c.xml_content.size(), kZipCompression)) {
-            set_error(ErrorCode::ZipCompressionFailed, std::format("failed to write chart: {}", c.archive_path), target_label);
-            return false;
+        if (!c.workbook_archive_path.empty() && !c.workbook_data.empty() &&
+            !written_files.contains(ascii_lower_key(c.workbook_archive_path))) {
+            if (!mz_zip_writer_add_mem(writer.ptr(), c.workbook_archive_path.c_str(),
+                                       c.workbook_data.data(), c.workbook_data.size(), kZipCompression)) {
+                set_error(ErrorCode::ZipCompressionFailed,
+                          std::format("failed to write chart workbook: {}", c.workbook_archive_path), target_label);
+                return false;
+            }
+            written_files.insert(ascii_lower_key(c.workbook_archive_path));
         }
-        written_files.insert(ascii_lower_key(c.archive_path));
+        if (!c.workbook_rel_id.empty() && !c.workbook_target.empty()) {
+            const std::filesystem::path chart_path(c.archive_path);
+            const std::string chart_rels_path = std::format(
+                "{}/_rels/{}.rels",
+                path_to_utf8(chart_path.parent_path()),
+                path_to_utf8(chart_path.filename()));
+            if (!written_files.contains(ascii_lower_key(chart_rels_path))) {
+                const std::string chart_rels =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                    "<Relationship Id=\"" + c.workbook_rel_id +
+                    "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/package\" "
+                    "Target=\"" + escape_xml(c.workbook_target) + "\"/>"
+                    "</Relationships>";
+                if (!mz_zip_writer_add_mem(writer.ptr(), chart_rels_path.c_str(),
+                                           chart_rels.data(), chart_rels.size(), kZipCompression)) {
+                    set_error(ErrorCode::ZipCompressionFailed,
+                              std::format("failed to write chart relationships: {}", chart_rels_path), target_label);
+                    return false;
+                }
+                written_files.insert(ascii_lower_key(chart_rels_path));
+            }
+        }
     }
 
     if (m_has_footnotes_doc) {
@@ -492,15 +524,21 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             "  <w:abstractNum w:abstractNumId=\"1\">\n"
             "    <w:multiLevelType w:val=\"hybridMultilevel\"/>\n";
         for (int lvl = 0; lvl <= 8; ++lvl) {
+            std::string level_text;
+            for (int i = 0; i <= lvl; ++i) {
+                if (i > 0) level_text.push_back('.');
+                level_text += std::format("%{}", i + 1);
+            }
+            level_text.push_back('.');
             num_str += std::format(
                 "    <w:lvl w:ilvl=\"{}\">\n"
                 "      <w:start w:val=\"1\"/>\n"
                 "      <w:numFmt w:val=\"decimal\"/>\n"
-                "      <w:lvlText w:val=\"%{}.\"/>\n"
+                "      <w:lvlText w:val=\"{}\"/>\n"
                 "      <w:lvlJc w:val=\"left\"/>\n"
                 "      <w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr>\n"
                 "    </w:lvl>\n",
-                lvl, lvl + 1, 720 * (lvl + 1)
+                lvl, level_text, 720 * (lvl + 1)
             );
         }
         num_str +=
@@ -664,6 +702,12 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     for (const auto& m : m_media) {
         if (!m.extension.empty() && !m.content_type.empty()) {
             upsert_def(m.extension, m.content_type);
+        }
+    }
+    for (const auto& c : m_charts) {
+        if (!c.workbook_archive_path.empty()) {
+            upsert_def("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            break;
         }
     }
 
