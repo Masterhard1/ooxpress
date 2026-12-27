@@ -174,6 +174,26 @@ set(DOCXLITE_SOURCES
 
         src/document.cpp
 
+        src/document_load.cpp
+
+        src/document_resources.cpp
+
+        src/document_toc.cpp
+
+        src/document_styling.cpp
+
+        src/document_notes.cpp
+
+        src/document_template.cpp
+
+        src/document_content.cpp
+
+        src/document_charts.cpp
+
+        src/document_save.cpp
+
+        src/detail/document_impl.hpp
+
         src/detail/xml_utils.cpp
 
         src/detail/xml_utils.hpp

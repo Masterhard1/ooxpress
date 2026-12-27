@@ -1,0 +1,618 @@
+// Ресурсы OPC: purge_unused_resources (сборка мусора неиспользуемых частей),
+// владение rels и колонтитульными частями (Document::Impl).
+#include "detail/document_impl.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <mutex>
+#include <system_error>
+#include <unordered_set>
+#include <utility>
+
+namespace docxlite {
+
+using namespace detail;
+
+namespace {
+
+// Удаляет связь по Id из XML-документа Relationships
+void remove_rel_by_id(pugi::xml_document& rels_doc, std::string_view rel_id) {
+    if (pugi::xml_node rels = find_child_by_local_name(rels_doc, "Relationships")) {
+        for (pugi::xml_node r = rels.first_child(); r;) {
+            pugi::xml_node next = r.next_sibling();
+            if (local_name(r.name()) == "Relationship" && r.attribute("Id").as_string() == rel_id) {
+                rels.remove_child(r);
+            }
+            r = next;
+        }
+    }
+}
+
+} // namespace
+
+// Однопроходный итеративный сборщик неиспользуемых ресурсов OPC (без XPath и O(N^2))
+void Document::Impl::purge_unused_resources() {
+    if (!m_body) return;
+    // Неиспользуемые части колонтитулов уничтожаются вместе со своими таблицами
+    m_table_cache.clear();
+
+    StringSet referenced_hf_rids;
+    StringSet active_scoped_embeds;
+    StringSet active_scoped_charts;
+    StringSet active_scoped_links;
+    std::unordered_set<int> active_fn_ids;
+    std::unordered_set<int> active_en_ids;
+    std::unordered_set<int> active_cm_ids;
+
+    // 1. Один итеративный проход по основному документу
+    for_each_descendant(m_doc, [&](pugi::xml_node cur) {
+        std::string_view name = cur.name();
+        if (name == "w:headerReference" || name == "w:footerReference") {
+            if (pugi::xml_attribute attr = cur.attribute("r:id")) {
+                referenced_hf_rids.insert(attr.as_string());
+            }
+        } else if (name == "a:blip") {
+            if (pugi::xml_attribute attr = cur.attribute("r:embed")) {
+                active_scoped_embeds.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
+            }
+        } else if (name == "v:imagedata") {
+            pugi::xml_attribute attr = cur.attribute("r:id");
+            if (!attr) attr = cur.attribute("r:embed");
+            if (attr) {
+                active_scoped_embeds.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
+            }
+        } else if (name == "c:chart") {
+            if (pugi::xml_attribute attr = cur.attribute("r:id")) {
+                active_scoped_charts.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
+            }
+        } else if (name == "w:hyperlink") {
+            if (pugi::xml_attribute attr = cur.attribute("r:id")) {
+                active_scoped_links.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
+            }
+        } else if (name == "w:footnoteReference") {
+            if (pugi::xml_attribute attr = cur.attribute("w:id")) {
+                active_fn_ids.insert(attr.as_int());
+            }
+        } else if (name == "w:endnoteReference") {
+            if (pugi::xml_attribute attr = cur.attribute("w:id")) {
+                active_en_ids.insert(attr.as_int());
+            }
+        } else if (name == "w:commentReference") {
+            if (pugi::xml_attribute attr = cur.attribute("w:id")) {
+                active_cm_ids.insert(attr.as_int());
+            }
+        }
+    });
+
+    // 2. Удаляем неиспользуемые колонтитулы
+    std::vector<std::string> candidate_removed_hf_paths;
+    for (auto it = m_header_footers.begin(); it != m_header_footers.end();) {
+        if (!referenced_hf_rids.contains(it->rel_id)) {
+            candidate_removed_hf_paths.push_back(it->archive_path);
+            // Записи с разными rId могут разделять одну часть (общий xml_doc). Связи части,
+            // накопленные в удаляемой записи, передаём выживающей — иначе они потеряются при save
+            for (auto& other : m_header_footers) {
+                if (&other != &*it && other.xml_doc && other.xml_doc == it->xml_doc) {
+                    other.part_rels.insert(other.part_rels.end(),
+                                           std::make_move_iterator(it->part_rels.begin()),
+                                           std::make_move_iterator(it->part_rels.end()));
+                    break;
+                }
+            }
+            m_removed_archive_files.insert(
+                std::format("word/_rels/{}.rels", path_to_utf8(std::filesystem::path(it->filename).filename())));
+            if (m_has_rels_doc) {
+                remove_rel_by_id(m_rels_doc, it->rel_id);
+            }
+            if (m_has_content_types_doc) {
+                const std::string part_name = std::format("/{}", it->archive_path);
+                pugi::xml_node types = find_child_by_local_name(m_content_types_doc, "Types");
+                for (pugi::xml_node o = types.first_child(); o;) {
+                    pugi::xml_node next = o.next_sibling();
+                    if (local_name(o.name()) == "Override" &&
+                        ascii_iequals(part_name, o.attribute("PartName").as_string())) {
+                        types.remove_child(o);
+                    }
+                    o = next;
+                }
+            }
+            it = m_header_footers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    StringSet still_used_hf_paths;
+    for (const auto& hf : m_header_footers) still_used_hf_paths.insert(hf.archive_path);
+    for (const auto& cand : candidate_removed_hf_paths) {
+        if (!still_used_hf_paths.contains(cand)) {
+            m_removed_archive_files.insert(cand);
+        }
+    }
+
+    // 3. Удаляем осиротевшие сноски/концевые сноски/комментарии ДО сканирования медиа
+    // вторичных частей, чтобы медиафайлы удалённых сносок/комментариев не остались в архиве.
+    // Ссылки собираются по всем частям (документ, колонтитулы, сноски, комментарии):
+    // комментарий может быть заякорен в колонтитуле или в тексте сноски.
+    auto prune_orphaned_notes_and_comments = [&]() -> std::size_t {
+        active_fn_ids.clear();
+        active_en_ids.clear();
+        active_cm_ids.clear();
+
+        auto collect_note_refs = [&](pugi::xml_node root) {
+            if (!root) return;
+            for_each_descendant(root, [&](pugi::xml_node cur) {
+                std::string_view rname = cur.name();
+                if (rname == "w:footnoteReference") {
+                    if (pugi::xml_attribute attr = cur.attribute("w:id")) active_fn_ids.insert(attr.as_int());
+                } else if (rname == "w:endnoteReference") {
+                    if (pugi::xml_attribute attr = cur.attribute("w:id")) active_en_ids.insert(attr.as_int());
+                } else if (rname == "w:commentReference") {
+                    if (pugi::xml_attribute attr = cur.attribute("w:id")) active_cm_ids.insert(attr.as_int());
+                }
+            });
+        };
+
+        collect_note_refs(m_doc);
+        for (const auto& hf : m_header_footers) {
+            if (hf.xml_doc) collect_note_refs(*hf.xml_doc);
+        }
+        collect_note_refs(m_footnotes_doc);
+        collect_note_refs(m_endnotes_doc);
+        collect_note_refs(m_comments_doc);
+
+        std::size_t removed_count = 0;
+        if (m_has_footnotes_doc) {
+            pugi::xml_node fn_root = m_footnotes_doc.child("w:footnotes");
+            for (pugi::xml_node fn = fn_root.child("w:footnote"); fn;) {
+                pugi::xml_node next = fn.next_sibling("w:footnote");
+                const int id = fn.attribute("w:id").as_int(0);
+                if (id > 0 && !active_fn_ids.contains(id)) {
+                    fn_root.remove_child(fn);
+                    ++removed_count;
+                }
+                fn = next;
+            }
+        }
+        if (m_has_endnotes_doc) {
+            pugi::xml_node en_root = m_endnotes_doc.child("w:endnotes");
+            for (pugi::xml_node en = en_root.child("w:endnote"); en;) {
+                pugi::xml_node next = en.next_sibling("w:endnote");
+                const int id = en.attribute("w:id").as_int(0);
+                if (id > 0 && !active_en_ids.contains(id)) {
+                    en_root.remove_child(en);
+                    ++removed_count;
+                }
+                en = next;
+            }
+        }
+        if (m_has_comments_doc) {
+            pugi::xml_node cm_root = m_comments_doc.child("w:comments");
+            for (pugi::xml_node cm = cm_root.child("w:comment"); cm;) {
+                pugi::xml_node next = cm.next_sibling("w:comment");
+                const int id = cm.attribute("w:id").as_int(0);
+                if (!active_cm_ids.contains(id)) {
+                    cm_root.remove_child(cm);
+                    ++removed_count;
+                }
+                cm = next;
+            }
+        }
+        return removed_count;
+    };
+    // Повторяем до фикспоинта: удаление сноски может сделать осиротевшей ссылку внутри неё
+    for (int prune_pass = 0; prune_pass < 8 && prune_orphaned_notes_and_comments() > 0; ++prune_pass) {}
+
+    // 4. Собираем активные связи вторичных частей и чистим их part_rels + загруженные rels_doc
+    auto scan_secondary_part = [&](std::string_view part_path,
+                                   const pugi::xml_node& root,
+                                   std::vector<PartRelationship>& part_rels,
+                                   const std::shared_ptr<pugi::xml_document>& rels_doc) {
+        if (!root) return;
+        StringSet local_embeds, local_charts, local_links;
+        for_each_descendant(root, [&](pugi::xml_node cur) {
+            std::string_view name = cur.name();
+            if (name == "a:blip") {
+                if (pugi::xml_attribute attr = cur.attribute("r:embed")) {
+                    local_embeds.insert(attr.as_string());
+                }
+            } else if (name == "v:imagedata") {
+                pugi::xml_attribute attr = cur.attribute("r:id");
+                if (!attr) attr = cur.attribute("r:embed");
+                if (attr) local_embeds.insert(attr.as_string());
+            } else if (name == "c:chart") {
+                if (pugi::xml_attribute attr = cur.attribute("r:id")) {
+                    local_charts.insert(attr.as_string());
+                }
+            } else if (name == "w:hyperlink") {
+                if (pugi::xml_attribute attr = cur.attribute("r:id")) {
+                    local_links.insert(attr.as_string());
+                }
+            }
+        });
+
+        for (const auto& id : local_embeds) active_scoped_embeds.insert(make_scoped_rel_key(part_path, id));
+        for (const auto& id : local_charts) active_scoped_charts.insert(make_scoped_rel_key(part_path, id));
+        for (const auto& id : local_links)  active_scoped_links.insert(make_scoped_rel_key(part_path, id));
+
+        std::erase_if(part_rels, [&](const PartRelationship& pr) {
+            return !local_embeds.contains(pr.rel_id) &&
+                   !local_charts.contains(pr.rel_id) &&
+                   !local_links.contains(pr.rel_id);
+        });
+
+        // Удаляем осиротевшие image/chart/hyperlink связи из загруженного rels_doc части,
+        // чтобы не оставлять битые ссылки на удаленные медиафайлы
+        if (rels_doc) {
+            if (pugi::xml_node rels = find_child_by_local_name(*rels_doc, "Relationships")) {
+                for (pugi::xml_node r = rels.first_child(); r;) {
+                    pugi::xml_node next = r.next_sibling();
+                    if (local_name(r.name()) == "Relationship") {
+                        std::string_view rtype = r.attribute("Type").as_string();
+                        std::string_view rid = r.attribute("Id").as_string();
+                        if ((rtype.ends_with("/image") && !local_embeds.contains(rid)) ||
+                            (rtype.ends_with("/chart") && !local_charts.contains(rid)) ||
+                            (rtype.ends_with("/hyperlink") && !local_links.contains(rid))) {
+                            rels.remove_child(r);
+                        }
+                    }
+                    r = next;
+                }
+            }
+        }
+    };
+
+    for (auto& hf : m_header_footers) {
+        if (hf.xml_doc) {
+            scan_secondary_part(hf.archive_path, *hf.xml_doc, hf.part_rels, hf.rels_doc);
+        }
+    }
+    if (m_has_footnotes_doc) {
+        scan_secondary_part("word/footnotes.xml", m_footnotes_doc, m_footnotes_rels, m_footnotes_rels_doc);
+    }
+    if (m_has_endnotes_doc) {
+        scan_secondary_part("word/endnotes.xml", m_endnotes_doc, m_endnotes_rels, m_endnotes_rels_doc);
+    }
+    if (m_has_comments_doc) {
+        scan_secondary_part("word/comments.xml", m_comments_doc, m_comments_rels, m_comments_rels_doc);
+    }
+
+    // 5. Очистка неиспользуемых медиафайлов с учетом области видимости (owner_part, rel_id)
+    std::vector<std::string> removed_media_paths;
+    for (auto it = m_media.begin(); it != m_media.end();) {
+        const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
+        if (!active_scoped_embeds.contains(scoped_key)) {
+            removed_media_paths.push_back(it->archive_path);
+            if (m_has_rels_doc && !it->in_secondary_part) {
+                remove_rel_by_id(m_rels_doc, it->rel_id);
+            }
+            m_known_rels.erase(scoped_key);
+            it = m_media.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    StringSet still_used_media_paths;
+    still_used_media_paths.reserve(m_media.size());
+    for (const auto& m : m_media) still_used_media_paths.insert(m.archive_path);
+    for (const auto& path : removed_media_paths) {
+        if (!still_used_media_paths.contains(path)) {
+            m_removed_archive_files.insert(path);
+        }
+    }
+
+    // 6. Очистка неиспользуемых диаграмм
+    std::vector<std::string> removed_chart_paths;
+    for (auto it = m_charts.begin(); it != m_charts.end();) {
+        const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
+        if (!active_scoped_charts.contains(scoped_key)) {
+            removed_chart_paths.push_back(it->archive_path);
+            if (m_has_rels_doc && !it->in_secondary_part) {
+                remove_rel_by_id(m_rels_doc, it->rel_id);
+            }
+            m_known_rels.erase(scoped_key);
+            it = m_charts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    StringSet still_used_chart_paths;
+    still_used_chart_paths.reserve(m_charts.size());
+    for (const auto& c : m_charts) still_used_chart_paths.insert(c.archive_path);
+    for (const auto& path : removed_chart_paths) {
+        if (!still_used_chart_paths.contains(path)) {
+            m_removed_archive_files.insert(path);
+            if (m_has_content_types_doc) {
+                const std::string part_name = std::format("/{}", path);
+                pugi::xml_node types = find_child_by_local_name(m_content_types_doc, "Types");
+                for (pugi::xml_node o = types.first_child(); o;) {
+                    pugi::xml_node next = o.next_sibling();
+                    if (local_name(o.name()) == "Override" &&
+                        ascii_iequals(part_name, o.attribute("PartName").as_string())) {
+                        types.remove_child(o);
+                    }
+                    o = next;
+                }
+            }
+        }
+    }
+
+    // 7. Очистка неиспользуемых гиперссылок
+    for (auto it = m_hyperlinks.begin(); it != m_hyperlinks.end();) {
+        const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
+        if (!active_scoped_links.contains(scoped_key)) {
+            if (m_has_rels_doc && !it->in_secondary_part) {
+                remove_rel_by_id(m_rels_doc, it->rel_id);
+            }
+            m_known_rels.erase(scoped_key);
+            it = m_hyperlinks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // 8. Пересборка быстрых алиасов "rId" (ключи без "part_path|"): снятые scoped-ключи удалены
+    // выше, поэтому extract_image_data / extract_chart_data больше не разрешают удалённые связи
+    {
+        StringMap<std::string> rebuilt_aliases;
+        for (const auto& [key, target] : m_known_rels) {
+            const std::size_t sep = key.find('|');
+            if (sep == std::string::npos) continue;
+            if (key.compare(0, sep, kMainDocPart) == 0) {
+                rebuilt_aliases.insert_or_assign(key.substr(sep + 1), target);
+            } else {
+                rebuilt_aliases.emplace(key.substr(sep + 1), target);
+            }
+        }
+        for (const auto& [rid, target] : rebuilt_aliases) {
+            m_known_rels.insert_or_assign(rid, target);
+        }
+    }
+}
+
+Document::Impl::HeaderFooterEntry* Document::Impl::find_owner_header_footer(pugi::xml_node node) noexcept {
+    if (!node) return nullptr;
+    pugi::xml_node root = find_child_by_local_name(node.root(), "hdr");
+    if (!root) root = find_child_by_local_name(node.root(), "ftr");
+    if (!root) return nullptr;
+    for (auto& entry : m_header_footers) {
+        if (entry.xml_doc &&
+            (find_child_by_local_name(*entry.xml_doc, "hdr") == root ||
+             find_child_by_local_name(*entry.xml_doc, "ftr") == root)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+std::string Document::Impl::detect_owner_part(pugi::xml_node target_node) const {
+    if (!target_node) return std::string(kMainDocPart);
+    pugi::xml_node doc_root = target_node.root();
+    if (pugi::xml_node hf_root = find_child_by_local_name(doc_root, "hdr")) {
+        for (const auto& entry : m_header_footers) {
+            if (entry.xml_doc && find_child_by_local_name(*entry.xml_doc, "hdr") == hf_root) {
+                return entry.archive_path;
+            }
+        }
+    }
+    if (pugi::xml_node hf_root = find_child_by_local_name(doc_root, "ftr")) {
+        for (const auto& entry : m_header_footers) {
+            if (entry.xml_doc && find_child_by_local_name(*entry.xml_doc, "ftr") == hf_root) {
+                return entry.archive_path;
+            }
+        }
+    }
+    if (m_has_footnotes_doc && doc_root == m_footnotes_doc.root()) return "word/footnotes.xml";
+    if (m_has_endnotes_doc && doc_root == m_endnotes_doc.root())   return "word/endnotes.xml";
+    if (m_has_comments_doc && doc_root == m_comments_doc.root())   return "word/comments.xml";
+    return std::string(kMainDocPart);
+}
+
+bool Document::Impl::register_relationship_for_node(pugi::xml_node target_node,
+                                                    std::string_view rel_id,
+                                                    std::string_view type,
+                                                    std::string_view target,
+                                                    std::string_view target_mode,
+                                                    std::string& out_owner_part) {
+    out_owner_part = detect_owner_part(target_node);
+    m_known_rels[make_scoped_rel_key(out_owner_part, rel_id)] = std::string(target);
+    if (out_owner_part == kMainDocPart || !m_known_rels.contains(rel_id)) {
+        m_known_rels[std::string(rel_id)] = std::string(target);
+    }
+
+    PartRelationship pr{
+        .rel_id = std::string(rel_id),
+        .type = std::string(type),
+        .target = std::string(target),
+        .target_mode = std::string(target_mode)
+    };
+
+    if (auto* hf = find_owner_header_footer(target_node)) {
+        hf->part_rels.push_back(std::move(pr));
+        return true;
+    }
+
+    if (target_node) {
+        pugi::xml_node doc_root = target_node.root();
+        if (m_has_footnotes_doc && doc_root == m_footnotes_doc.root()) {
+            m_footnotes_rels.push_back(std::move(pr));
+            return true;
+        }
+        if (m_has_endnotes_doc && doc_root == m_endnotes_doc.root()) {
+            m_endnotes_rels.push_back(std::move(pr));
+            return true;
+        }
+        if (m_has_comments_doc && doc_root == m_comments_doc.root()) {
+            m_comments_rels.push_back(std::move(pr));
+            return true;
+        }
+    }
+    return false;
+}
+
+Header Document::Impl::get_or_create_header_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+
+    for (pugi::xml_node ref : sect.children("w:headerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            std::string_view r_id = ref.attribute("r:id").as_string();
+            for (auto& entry : m_header_footers) {
+                if (entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                    pugi::xml_node hdr = ensure_root_element(*entry.xml_doc, "w:hdr", "hdr");
+                    ensure_part_root_namespaces(hdr);
+                    return Header(to_handle(hdr), m_self->self_anchor());
+                }
+            }
+        }
+    }
+
+    const std::size_t uid = m_self->next_docpr_id();
+    HeaderFooterEntry entry;
+    entry.is_header = true;
+    entry.type = type;
+    entry.rel_id = std::format("rIdHdr{}", uid);
+    entry.filename = std::format("header{}.xml", uid);
+    entry.archive_path = std::format("word/{}", entry.filename);
+    entry.xml_doc = std::make_shared<pugi::xml_document>();
+
+    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node hdr = entry.xml_doc->append_child("w:hdr");
+    ensure_part_root_namespaces(hdr);
+
+    m_removed_archive_files.erase(entry.archive_path);
+    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+
+    pugi::xml_node ref = sect.append_child("w:headerReference");
+    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+    ensure_attr(ref, "w:type") = type_str;
+    sort_sect_pr(sect);
+
+    m_header_footers.push_back(std::move(entry));
+    return Header(to_handle(hdr), m_self->self_anchor());
+}
+
+Footer Document::Impl::get_or_create_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+
+    for (pugi::xml_node ref : sect.children("w:footerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            std::string_view r_id = ref.attribute("r:id").as_string();
+            for (auto& entry : m_header_footers) {
+                if (!entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                    pugi::xml_node ftr = ensure_root_element(*entry.xml_doc, "w:ftr", "ftr");
+                    ensure_part_root_namespaces(ftr);
+                    return Footer(to_handle(ftr), m_self->self_anchor());
+                }
+            }
+        }
+    }
+
+    const std::size_t uid = m_self->next_docpr_id();
+    HeaderFooterEntry entry;
+    entry.is_header = false;
+    entry.type = type;
+    entry.rel_id = std::format("rIdFtr{}", uid);
+    entry.filename = std::format("footer{}.xml", uid);
+    entry.archive_path = std::format("word/{}", entry.filename);
+    entry.xml_doc = std::make_shared<pugi::xml_document>();
+
+    pugi::xml_node decl = entry.xml_doc->prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node ftr = entry.xml_doc->append_child("w:ftr");
+    ensure_part_root_namespaces(ftr);
+
+    m_removed_archive_files.erase(entry.archive_path);
+    m_removed_archive_files.erase(std::format("word/_rels/{}.rels", entry.filename));
+
+    pugi::xml_node ref = sect.append_child("w:footerReference");
+    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+    ensure_attr(ref, "w:type") = type_str;
+    sort_sect_pr(sect);
+
+    m_header_footers.push_back(std::move(entry));
+    return Footer(to_handle(ftr), m_self->self_anchor());
+}
+
+bool Document::Impl::has_header_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    for (pugi::xml_node ref : sect.children("w:headerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) return true;
+    }
+    return false;
+}
+
+bool Document::Impl::has_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) const noexcept {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    for (pugi::xml_node ref : sect.children("w:footerReference")) {
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) return true;
+    }
+    return false;
+}
+
+bool Document::Impl::remove_header_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    bool removed = false;
+    for (pugi::xml_node ref = sect.child("w:headerReference"); ref;) {
+        pugi::xml_node next = ref.next_sibling("w:headerReference");
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            sect.remove_child(ref);
+            removed = true;
+        }
+        ref = next;
+    }
+    if (removed) {
+    }
+    return removed;
+}
+
+bool Document::Impl::remove_footer_for_sect(pugi::xml_node sect, HeaderFooterType type) {
+    if (!sect) return false;
+    const char* type_str = (type == HeaderFooterType::FirstPage)
+        ? "first"
+        : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
+    bool removed = false;
+    for (pugi::xml_node ref = sect.child("w:footerReference"); ref;) {
+        pugi::xml_node next = ref.next_sibling("w:footerReference");
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            sect.remove_child(ref);
+            removed = true;
+        }
+        ref = next;
+    }
+    if (removed) {
+    }
+    return removed;
+}
+
+} // namespace docxlite

@@ -1,0 +1,612 @@
+// Загрузка DOCX: Document::open / open_from_memory / create_empty и
+// Document::Impl::load_from_zip_reader (десериализация всех частей OPC).
+#include "detail/document_impl.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <mutex>
+#include <system_error>
+#include <unordered_set>
+#include <utility>
+
+namespace docxlite {
+
+using namespace detail;
+
+namespace {
+
+constexpr void advance_int_id_counter(int& counter, int observed) noexcept {
+    if (observed > 0 && observed < kMaxAcceptedIntId && observed >= counter) {
+        counter = observed + 1;
+    }
+}
+
+constexpr void advance_docpr_id_counter(std::size_t& counter, std::size_t observed) noexcept {
+    if (observed > 0 && observed <= kMaxAcceptedDocPrId && observed >= counter) {
+        counter = observed + 1;
+    }
+}
+
+[[nodiscard]] std::string to_word_relative_target(std::string_view resolved_archive_path) {
+    if (resolved_archive_path.starts_with("word/")) {
+        return std::string(resolved_archive_path.substr(5));
+    }
+    return std::format("../{}", resolved_archive_path);
+}
+
+} // namespace
+
+void Document::Impl::ensure_namespaces() {
+    pugi::xml_node root = ensure_root_element(m_doc, "w:document", "document");
+    ensure_part_root_namespaces(root);
+}
+
+void Document::Impl::ensure_body_initialized() {
+    if (!m_body) {
+        pugi::xml_node root = ensure_root_element(m_doc, "w:document", "document");
+        m_body = root.child("w:body");
+        if (!m_body) {
+            m_body = root.append_child("w:body");
+        }
+        ensure_namespaces();
+    }
+}
+
+void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string_view target, int sys_code) const {
+    std::lock_guard<std::mutex> lock(m_error_mutex);
+    m_last_error_info.code = code;
+    m_last_error_info.message = msg;
+    m_last_error_info.target_path = target;
+    m_last_error_info.system_code = sys_code;
+}
+
+void Document::Impl::reset_state() {
+    rotate_anchor();
+    set_error(ErrorCode::Success, "");
+    m_doc.reset();
+    m_body = pugi::xml_node{};
+    invalidate_dom_caches();
+    m_header_footers.clear();
+    m_footnotes_rels.clear();
+    m_endnotes_rels.clear();
+    m_comments_rels.clear();
+    m_footnotes_rels_doc.reset();
+    m_endnotes_rels_doc.reset();
+    m_comments_rels_doc.reset();
+    m_media.clear();
+    m_charts.clear();
+    m_hyperlinks.clear();
+    m_removed_archive_files.clear();
+    m_known_rels.clear();
+    m_rels_doc.reset();
+    m_has_rels_doc = false;
+    m_content_types_doc.reset();
+    m_has_content_types_doc = false;
+    m_settings_doc.reset();
+    m_has_settings_doc = false;
+    m_styles_doc.reset();
+    m_has_styles_doc = false;
+    m_footnotes_doc.reset();
+    m_has_footnotes_doc = false;
+    m_endnotes_doc.reset();
+    m_has_endnotes_doc = false;
+    m_comments_doc.reset();
+    m_has_comments_doc = false;
+    m_core_props_doc.reset();
+    m_has_core_props_doc = false;
+    m_app_props_doc.reset();
+    m_has_app_props_doc = false;
+    m_properties = DocProperties{};
+    m_update_fields_on_open = false;
+    m_numbering_doc.reset();
+    m_has_numbering_doc = false;
+    m_next_docpr_id = 100;
+    m_next_bookmark_id = 1;
+    m_next_footnote_id = 1;
+    m_next_endnote_id = 1;
+    m_next_comment_id = 1;
+    m_sat_docpr_hint = 100;
+    m_sat_bookmark_hint = 1;
+    m_sat_footnote_hint = 1;
+    m_sat_endnote_hint = 1;
+    m_sat_comment_hint = 1;
+    m_different_odd_even = false;
+}
+
+bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_view source_label) {
+    const mz_uint num_entries = mz_zip_reader_get_num_files(reader.ptr());
+    if (num_entries > m_security_limits.max_archive_entries) {
+        set_error(ErrorCode::DecompressionLimitExceeded,
+                  "Превышено максимально допустимое число файлов в ZIP-архиве",
+                  source_label);
+        return false;
+    }
+
+    auto extract_xml_part = [&](const char* archive_path, pugi::xml_document& target_doc, bool mandatory) -> bool {
+        int idx = mz_zip_reader_locate_file(reader.ptr(), archive_path, nullptr, 0);
+        if (idx < 0) {
+            if (mandatory) {
+                set_error(ErrorCode::MissingDocumentXml,
+                          std::format("В архиве отсутствует обязательный файл {}", archive_path),
+                          source_label);
+            }
+            return false;
+        }
+        std::size_t sz = 0;
+        ErrorCode err = ErrorCode::Success;
+        std::string err_msg;
+        ExtractedPartBuffer buf = reader.extract_part_safe(idx, m_security_limits, sz, err, err_msg);
+        if (!buf) {
+            set_error(err, err_msg, source_label);
+            return false;
+        }
+        pugi::xml_parse_result res = target_doc.load_buffer(
+            buf.get(), sz, pugi::parse_default | pugi::parse_declaration | pugi::parse_ws_pcdata_single);
+        if (!res) {
+            set_error(ErrorCode::XmlParseError, res.description(), source_label);
+            return false;
+        }
+        return true;
+    };
+
+    if (!extract_xml_part("word/document.xml", m_doc, /*mandatory=*/true)) {
+        return false;
+    }
+
+    pugi::xml_node doc_root = find_child_by_local_name(m_doc, "document");
+    m_body = doc_root ? find_child_by_local_name(doc_root, "body") : pugi::xml_node{};
+    invalidate_dom_caches();
+    if (!m_body) {
+        set_error(ErrorCode::InvalidDocumentStructure, "Тег w:document/w:body отсутствует", source_label);
+        return false;
+    }
+    ensure_namespaces();
+
+    auto try_load_optional_xml = [&](const char* path, pugi::xml_document& doc_out, bool& flag_out) -> bool {
+        int idx = mz_zip_reader_locate_file(reader.ptr(), path, nullptr, 0);
+        if (idx < 0) return true;
+        if (!extract_xml_part(path, doc_out, /*mandatory=*/false)) {
+            return false;
+        }
+        flag_out = true;
+        return true;
+    };
+
+    if (!try_load_optional_xml("[Content_Types].xml", m_content_types_doc, m_has_content_types_doc)) return false;
+    if (!try_load_optional_xml("word/settings.xml", m_settings_doc, m_has_settings_doc)) return false;
+    if (!try_load_optional_xml("word/styles.xml", m_styles_doc, m_has_styles_doc)) return false;
+    if (!try_load_optional_xml("word/numbering.xml", m_numbering_doc, m_has_numbering_doc)) return false;
+    if (!try_load_optional_xml("word/footnotes.xml", m_footnotes_doc, m_has_footnotes_doc)) return false;
+    if (!try_load_optional_xml("word/endnotes.xml", m_endnotes_doc, m_has_endnotes_doc)) return false;
+    if (!try_load_optional_xml("word/comments.xml", m_comments_doc, m_has_comments_doc)) return false;
+    if (!try_load_optional_xml("docProps/core.xml", m_core_props_doc, m_has_core_props_doc)) return false;
+    if (!try_load_optional_xml("docProps/app.xml", m_app_props_doc, m_has_app_props_doc)) return false;
+
+    // Загружаем .rels для сносок, концевых сносок и комментариев, чтобы сохранять их при Round-Trip
+    auto try_load_secondary_rels = [&](const char* rels_path,
+                                       std::string_view owner_part,
+                                       std::shared_ptr<pugi::xml_document>& out_doc) -> bool {
+        int idx = mz_zip_reader_locate_file(reader.ptr(), rels_path, nullptr, 0);
+        if (idx < 0) return true;
+        auto doc_ptr = std::make_shared<pugi::xml_document>();
+        if (!extract_xml_part(rels_path, *doc_ptr, /*mandatory=*/false)) {
+            return false;
+        }
+        pugi::xml_node rels_root = find_child_by_local_name(*doc_ptr, "Relationships");
+        for (pugi::xml_node r : rels_root.children()) {
+            if (local_name(r.name()) != "Relationship") continue;
+            std::string rid = r.attribute("Id").as_string();
+            std::string rtype = r.attribute("Type").as_string();
+            std::string rtarget = r.attribute("Target").as_string();
+            std::string rmode = r.attribute("TargetMode").as_string();
+
+            std::string resolved;
+            if (rmode != "External") {
+                if (!resolve_safe_opc_target(rtarget, "word", resolved)) {
+                    set_error(ErrorCode::SecurityViolation,
+                              std::format("Обнаружен небезопасный путь Target в связях {}: {}", rels_path, rtarget),
+                              source_label);
+                    return false;
+                }
+            }
+            const std::size_t rid_num = extract_max_numeric_id(rid);
+            advance_docpr_id_counter(m_next_docpr_id, rid_num);
+
+            m_known_rels[make_scoped_rel_key(owner_part, rid)] = rtarget;
+            if (!m_known_rels.contains(rid)) {
+                m_known_rels[rid] = rtarget;
+            }
+            if (rmode != "External" && rtype.ends_with("/image")) {
+                EmbeddedMedia m;
+                m.owner_part = std::string(owner_part);
+                m.rel_id = rid;
+                m.archive_path = resolved;
+                m.target_in_word = to_word_relative_target(resolved);
+                m.filename = path_to_utf8(std::filesystem::path(resolved).filename());
+                m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved).extension()));
+                m.content_type = mime_type_for_extension(m.extension);
+                m.is_lazy_in_source = true;
+                m.in_secondary_part = true;
+                m_media.push_back(std::move(m));
+            }
+        }
+        out_doc = std::move(doc_ptr);
+        return true;
+    };
+
+    if (m_has_footnotes_doc &&
+        !try_load_secondary_rels("word/_rels/footnotes.xml.rels", "word/footnotes.xml", m_footnotes_rels_doc)) {
+        return false;
+    }
+    if (m_has_endnotes_doc &&
+        !try_load_secondary_rels("word/_rels/endnotes.xml.rels", "word/endnotes.xml", m_endnotes_rels_doc)) {
+        return false;
+    }
+    if (m_has_comments_doc &&
+        !try_load_secondary_rels("word/_rels/comments.xml.rels", "word/comments.xml", m_comments_rels_doc)) {
+        return false;
+    }
+
+    if (m_has_settings_doc) {
+        if (pugi::xml_node settings_root = find_child_by_local_name(m_settings_doc, "settings")) {
+            if (check_openxml_toggle(find_child_by_local_name(settings_root, "evenAndOddHeaders"))) {
+                m_different_odd_even = true;
+            }
+            if (check_openxml_toggle(find_child_by_local_name(settings_root, "updateFields"))) {
+                m_update_fields_on_open = true;
+            }
+        }
+    }
+
+    if (m_has_core_props_doc) {
+        if (pugi::xml_node cp = find_child_by_local_name(m_core_props_doc, "coreProperties")) {
+            // Отсутствующие в исходном документе поля сбрасываются в пустое значение,
+            // чтобы при сохранении не затирать метаданные дефолтами "DocxLite".
+            if (pugi::xml_node n = find_child_by_local_name(cp, "title"))          m_properties.title = n.child_value();
+            else m_properties.title.clear();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "subject"))        m_properties.subject = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "creator"))        m_properties.author = n.child_value();
+            else m_properties.author.clear();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "keywords"))       m_properties.keywords = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "description"))    m_properties.description = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "lastModifiedBy")) m_properties.last_modified_by = n.child_value();
+            else m_properties.last_modified_by.clear();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "revision"))       m_properties.revision = n.text().as_int(1);
+            if (pugi::xml_node n = find_child_by_local_name(cp, "category"))       m_properties.category = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "created"))        m_properties.created_iso8601 = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(cp, "modified"))       m_properties.modified_iso8601 = n.child_value();
+        }
+    }
+
+    if (m_has_app_props_doc) {
+        if (pugi::xml_node ap = find_child_by_local_name(m_app_props_doc, "Properties")) {
+            if (pugi::xml_node n = find_child_by_local_name(ap, "Company"))     m_properties.company = n.child_value();
+            else m_properties.company.clear();
+            if (pugi::xml_node n = find_child_by_local_name(ap, "Application")) m_properties.application = n.child_value();
+            if (pugi::xml_node n = find_child_by_local_name(ap, "AppVersion"))  m_properties.app_version = n.child_value();
+        }
+    }
+
+    // Один итеративный проход по m_body вместо рекурсивных XPath для сбора ID закладок, docPr, sectPr и размеров диаграмм
+    StringMap<HeaderFooterType> hf_type_by_rid;
+    StringMap<std::pair<double, double>> chart_size_by_rid;
+
+    auto scan_ids_in_subtree = [&](pugi::xml_node root) {
+        for_each_descendant(root, [&](pugi::xml_node cur) {
+            std::string_view name = cur.name();
+            if (name == "w:bookmarkStart") {
+                const int bm_id = cur.attribute("w:id").as_int(0);
+                advance_int_id_counter(m_next_bookmark_id, bm_id);
+            } else if (name == "wp:docPr" || name == "pic:cNvPr") {
+                const std::size_t did = cur.attribute("id").as_ullong(0);
+                advance_docpr_id_counter(m_next_docpr_id, did);
+            } else if (name == "w:headerReference" || name == "w:footerReference") {
+                std::string_view rid = cur.attribute("r:id").as_string();
+                if (!rid.empty()) {
+                    std::string_view t = cur.attribute("w:type").as_string();
+                    HeaderFooterType hft = HeaderFooterType::Default;
+                    if (t == "first") hft = HeaderFooterType::FirstPage;
+                    else if (t == "even") hft = HeaderFooterType::EvenPages;
+                    hf_type_by_rid[std::string(rid)] = hft;
+                }
+            } else if (name == "c:chart") {
+                std::string_view rid = cur.attribute("r:id").as_string();
+                if (!rid.empty() && !chart_size_by_rid.contains(rid)) {
+                    pugi::xml_node parent_run = cur.parent();
+                    while (parent_run && std::strcmp(parent_run.name(), "w:r") != 0) {
+                        parent_run = parent_run.parent();
+                    }
+                    if (parent_run) {
+                        TextRun tr(to_handle(parent_run), m_self->self_anchor());
+                        ChartInfo ci = tr.chart_info();
+                        if (ci.width_px > 0.0 && ci.height_px > 0.0) {
+                            chart_size_by_rid[std::string(rid)] = {ci.width_px, ci.height_px};
+                        }
+                    }
+                }
+            }
+        });
+    };
+    scan_ids_in_subtree(m_body);
+
+    if (m_has_footnotes_doc) {
+        for (pugi::xml_node fn : m_footnotes_doc.child("w:footnotes").children("w:footnote")) {
+            const int id = fn.attribute("w:id").as_int(0);
+            advance_int_id_counter(m_next_footnote_id, id);
+        }
+        scan_ids_in_subtree(m_footnotes_doc);
+    }
+    if (m_has_endnotes_doc) {
+        for (pugi::xml_node en : m_endnotes_doc.child("w:endnotes").children("w:endnote")) {
+            const int id = en.attribute("w:id").as_int(0);
+            advance_int_id_counter(m_next_endnote_id, id);
+        }
+        scan_ids_in_subtree(m_endnotes_doc);
+    }
+    if (m_has_comments_doc) {
+        for (pugi::xml_node cm : m_comments_doc.child("w:comments").children("w:comment")) {
+            const int id = cm.attribute("w:id").as_int(0);
+            advance_int_id_counter(m_next_comment_id, id);
+        }
+        scan_ids_in_subtree(m_comments_doc);
+    }
+
+    if (!try_load_optional_xml("word/_rels/document.xml.rels", m_rels_doc, m_has_rels_doc)) return false;
+    if (m_has_rels_doc) {
+        pugi::xml_node rels_root = find_child_by_local_name(m_rels_doc, "Relationships");
+        for (pugi::xml_node rel : rels_root.children()) {
+            if (local_name(rel.name()) != "Relationship") continue;
+            std::string id = rel.attribute("Id").as_string();
+            std::string type = rel.attribute("Type").as_string();
+            std::string target = rel.attribute("Target").as_string();
+            std::string mode = rel.attribute("TargetMode").as_string();
+
+            std::string resolved_path;
+            if (mode != "External") {
+                if (!resolve_safe_opc_target(target, "word", resolved_path)) {
+                    set_error(ErrorCode::SecurityViolation,
+                              std::format("Обнаружен небезопасный путь Target в связях OPC: {}", target),
+                              source_label);
+                    return false;
+                }
+            }
+
+            m_known_rels[make_scoped_rel_key(kMainDocPart, id)] = target;
+            m_known_rels[id] = target;
+            const std::size_t id_num = extract_max_numeric_id(id);
+            advance_docpr_id_counter(m_next_docpr_id, id_num);
+            const std::size_t tgt_num = extract_max_numeric_id(target);
+            advance_docpr_id_counter(m_next_docpr_id, tgt_num);
+
+            if (mode == "External" && type.ends_with("/hyperlink")) {
+                m_hyperlinks.push_back({std::string(kMainDocPart), id, target, false});
+            } else if (mode != "External" && type.ends_with("/image")) {
+                EmbeddedMedia m;
+                m.owner_part = std::string(kMainDocPart);
+                m.rel_id = id;
+                m.archive_path = resolved_path;
+                m.target_in_word = to_word_relative_target(resolved_path);
+                m.filename = path_to_utf8(std::filesystem::path(resolved_path).filename());
+                m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved_path).extension()));
+                m.content_type = mime_type_for_extension(m.extension);
+                m.is_lazy_in_source = true;
+                m_media.push_back(std::move(m));
+            } else if (type.ends_with("/header") || type.ends_with("/footer")) {
+                HeaderFooterEntry hf;
+                hf.is_header = type.ends_with("/header");
+                hf.rel_id = id;
+                hf.archive_path = resolved_path;
+                hf.filename = to_word_relative_target(resolved_path);
+                if (auto it = hf_type_by_rid.find(id); it != hf_type_by_rid.end()) {
+                    hf.type = it->second;
+                }
+
+                // Несколько связей (с разными rId) легально могут указывать на одну и ту же часть
+                // колонтитула. Такая запись разделяет DOM и .rels с уже загруженной: правки через
+                // любую из связей видны остальным, а при сохранении часть пишется в архив один раз
+                // (повторяющиеся имена записей строгие ZIP-парсеры считают повреждением архива)
+                const HeaderFooterEntry* shared_entry = nullptr;
+                for (const auto& existing : m_header_footers) {
+                    if (existing.is_header == hf.is_header &&
+                        existing.archive_path == resolved_path && existing.xml_doc) {
+                        shared_entry = &existing;
+                        break;
+                    }
+                }
+
+                if (shared_entry) {
+                    hf.xml_doc = shared_entry->xml_doc;
+                    hf.rels_doc = shared_entry->rels_doc;
+                    m_header_footers.push_back(std::move(hf));
+                } else {
+                    hf.xml_doc = std::make_shared<pugi::xml_document>();
+                    int hf_idx = mz_zip_reader_locate_file(reader.ptr(), hf.archive_path.c_str(), nullptr, 0);
+                    if (hf_idx >= 0) {
+                        if (!extract_xml_part(hf.archive_path.c_str(), *hf.xml_doc, /*mandatory=*/false)) {
+                            return false;
+                        }
+                        const std::string hf_rels_path = std::format(
+                            "word/_rels/{}.rels",
+                            path_to_utf8(std::filesystem::path(hf.filename).filename()));
+                        if (!try_load_secondary_rels(hf_rels_path.c_str(), hf.archive_path, hf.rels_doc)) {
+                            return false;
+                        }
+                        scan_ids_in_subtree(*hf.xml_doc);
+                        m_header_footers.push_back(std::move(hf));
+                    }
+                }
+            } else if (type.ends_with("/chart")) {
+                EmbeddedChart ch;
+                ch.owner_part = std::string(kMainDocPart);
+                ch.rel_id = id;
+                ch.archive_path = resolved_path;
+                ch.target_in_word = to_word_relative_target(resolved_path);
+                int ch_idx = mz_zip_reader_locate_file(reader.ptr(), ch.archive_path.c_str(), nullptr, 0);
+                if (ch_idx >= 0) {
+                    std::size_t ch_sz = 0;
+                    ErrorCode err = ErrorCode::Success;
+                    std::string err_msg;
+                    ExtractedPartBuffer ch_buf = reader.extract_part_safe(ch_idx, m_security_limits, ch_sz, err, err_msg);
+                    if (!ch_buf) {
+                        set_error(err, err_msg, source_label);
+                        return false;
+                    }
+                    std::string_view raw_chart_xml(static_cast<const char*>(ch_buf.get()), ch_sz);
+                    if (is_valid_utf8_xml(raw_chart_xml)) {
+                        ch.xml_content.assign(raw_chart_xml);
+                    } else {
+                        ch.xml_content = sanitize_utf8_xml(raw_chart_xml);
+                    }
+                    if (auto it = chart_size_by_rid.find(id); it != chart_size_by_rid.end()) {
+                        ch.width_px = it->second.first;
+                        ch.height_px = it->second.second;
+                    }
+                    ch.parsed = parse_chart_xml(ch.xml_content);
+                    ch.parsed.width_px = ch.width_px;
+                    ch.parsed.height_px = ch.height_px;
+                    m_charts.push_back(std::move(ch));
+                }
+            }
+        }
+    }
+
+    ensure_min_drawing_id(m_next_docpr_id);
+    ensure_min_bookmark_id(m_next_bookmark_id);
+
+    set_error(ErrorCode::Success, "");
+    return true;
+}
+
+bool Document::open(const std::filesystem::path& file_path) {
+    if (!m_impl) return false;
+    m_impl->reset_state();
+    m_impl->m_source_path = file_path;
+    m_impl->m_source_memory_archive.clear();
+
+    const std::string path_u8 = path_to_utf8(file_path);
+    std::error_code fs_ec;
+    if (!std::filesystem::exists(file_path, fs_ec)) {
+        m_impl->set_error(ErrorCode::FileNotFound, "Файл не найден по указанному пути", path_u8, ENOENT);
+        return false;
+    }
+
+    ZipReaderGuard reader;
+    // errno мог остаться от предыдущих вызовов (например, от file_size внутри open_file,
+    // упавшего до fopen): без сброса FileAccessDenied ставился по чужому коду ошибки
+    errno = 0;
+    if (!reader.open_file(file_path)) {
+        // Файл, занятый другой программой (например, открытым в Word), даёт EACCES/EBUSY —
+        // это отказ доступа к файлу, а не повреждённый ZIP-архив.
+        const int open_errno = errno;
+        const bool access_problem = (open_errno == EACCES) ||
+                                    (open_errno == EAGAIN) ||
+                                    (open_errno == EWOULDBLOCK)
+#if defined(EBUSY)
+                                    || (open_errno == EBUSY)
+#endif
+            ;
+        if (access_problem) {
+            m_impl->set_error(ErrorCode::FileAccessDenied,
+                              "Не удалось открыть DOCX файл (доступ запрещен или файл занят другой программой)",
+                              path_u8,
+                              open_errno);
+            return false;
+        }
+        m_impl->set_error(ErrorCode::InvalidZipArchive,
+                          "Не удалось открыть DOCX архив (файл поврежден или заблокирован)",
+                          path_u8,
+                          open_errno);
+        return false;
+    }
+
+    return m_impl->load_from_zip_reader(reader, path_u8);
+}
+
+bool Document::open_from_memory(std::span<const std::byte> buffer) {
+    if (!m_impl) return false;
+    m_impl->reset_state();
+    m_impl->m_source_path.clear();
+    m_impl->m_source_memory_archive.assign(buffer.begin(), buffer.end());
+
+    if (buffer.empty()) {
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "Передан пустой буфер памяти для открытия DOCX", "<memory>");
+        return false;
+    }
+
+    ZipReaderGuard reader;
+    if (!reader.open_memory(m_impl->m_source_memory_archive)) {
+        m_impl->m_source_memory_archive.clear();
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "Не удалось инициализировать ZIP-архив из буфера памяти", "<memory>");
+        return false;
+    }
+
+    return m_impl->load_from_zip_reader(reader, "<memory>");
+}
+
+bool Document::open_from_memory(std::span<const std::uint8_t> buffer) {
+    return open_from_memory(std::as_bytes(buffer));
+}
+
+bool Document::open_from_memory(std::vector<std::byte>&& buffer) {
+    if (!m_impl) return false;
+    m_impl->reset_state();
+    m_impl->m_source_path.clear();
+    m_impl->m_source_memory_archive = std::move(buffer);
+
+    if (m_impl->m_source_memory_archive.empty()) {
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "Передан пустой буфер памяти для открытия DOCX", "<memory>");
+        return false;
+    }
+
+    ZipReaderGuard reader;
+    if (!reader.open_memory(m_impl->m_source_memory_archive)) {
+        m_impl->m_source_memory_archive.clear();
+        m_impl->set_error(ErrorCode::InvalidZipArchive, "Не удалось инициализировать ZIP-архив из буфера памяти", "<memory>");
+        return false;
+    }
+
+    return m_impl->load_from_zip_reader(reader, "<memory>");
+}
+
+void Document::create_empty() {
+    if (!m_impl) return;
+    m_impl->reset_state();
+    m_impl->m_source_path.clear();
+    m_impl->m_source_memory_archive.clear();
+
+    pugi::xml_node decl = m_impl->m_doc.prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node doc = m_impl->m_doc.append_child("w:document");
+    m_impl->m_body = doc.append_child("w:body");
+
+    pugi::xml_node sect = m_impl->m_body.append_child("w:sectPr");
+    pugi::xml_node sz = sect.append_child("w:pgSz");
+    ensure_attr(sz, "w:w") = "11906";
+    ensure_attr(sz, "w:h") = "16838";
+    ensure_attr(sz, "w:orient") = "portrait";
+
+    pugi::xml_node mar = sect.append_child("w:pgMar");
+    ensure_attr(mar, "w:top") = "1440";
+    ensure_attr(mar, "w:right") = "1440";
+    ensure_attr(mar, "w:bottom") = "1440";
+    ensure_attr(mar, "w:left") = "1440";
+    ensure_attr(mar, "w:header") = "720";
+    ensure_attr(mar, "w:footer") = "720";
+    ensure_attr(mar, "w:gutter") = "0";
+    m_impl->ensure_namespaces();
+    m_impl->set_error(ErrorCode::Success, "");
+}
+
+} // namespace docxlite

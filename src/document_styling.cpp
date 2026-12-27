@@ -1,0 +1,467 @@
+// Оформление: стили и нумерация списков, цвет страницы и водяные знаки.
+#include "detail/document_impl.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <mutex>
+#include <system_error>
+#include <unordered_set>
+#include <utility>
+
+namespace docxlite {
+
+using namespace detail;
+
+namespace {
+
+// Следующее значение int-счётчика ID без знакового переполнения (UB) на враждебном входе
+[[nodiscard]] constexpr int next_id_saturating(int current) noexcept {
+    return (current < std::numeric_limits<int>::max()) ? current + 1 : current;
+}
+
+// Первый элементный ребёнок root с одним из двух имён (пустой узел, если такого нет)
+[[nodiscard]] pugi::xml_node first_child_named(pugi::xml_node root, const char* a, const char* b) noexcept {
+    for (pugi::xml_node c : root.children()) {
+        if (std::strcmp(c.name(), a) == 0 || std::strcmp(c.name(), b) == 0) return c;
+    }
+    return pugi::xml_node{};
+}
+
+} // namespace
+
+void Document::Impl::ensure_styles_initialized() {
+    if (m_has_styles_doc && find_child_by_local_name(m_styles_doc, "styles")) return;
+    m_styles_doc.load_string(kDefaultStylesXml);
+    m_has_styles_doc = true;
+}
+
+int Document::Impl::ensure_builtin_list_numid(bool numbered) {
+    // Документ без word/numbering.xml: при сохранении будет сгенерирован дефолтный
+    // numbering.xml DocxLite с numId 1 = bullet и numId 2 = decimal — используем их.
+    if (!m_has_numbering_doc) return numbered ? 2 : 1;
+
+    pugi::xml_node numbering_root = find_child_by_local_name(m_numbering_doc, "numbering");
+    if (!numbering_root) {
+        numbering_root = ensure_root_element(m_numbering_doc, "w:numbering", "numbering");
+    }
+    ensure_attr(numbering_root, "xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    // Формат уровня 0 abstractNum-определения: "bullet" для маркированных, остальное — нумерованные
+    auto abstract_num_is_numbered = [&](pugi::xml_node abstract_num) -> bool {
+        for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
+            if (lvl.attribute("w:ilvl").as_int(0) != 0) continue;
+            return !(lvl.child("w:numFmt").attribute("w:val").as_string() == std::string_view("bullet"));
+        }
+        return false;
+    };
+
+    // 1) Ищем уже существующий numId, указывающий на определение нужного типа
+    for (pugi::xml_node num : numbering_root.children("w:num")) {
+        const int num_id = num.attribute("w:numId").as_int(0);
+        if (num_id <= 0) continue;
+        const std::string_view abstract_id = num.child("w:abstractNumId").attribute("w:val").as_string();
+        for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
+            if (abstract_num.attribute("w:abstractNumId").as_string() != abstract_id) continue;
+            if (abstract_num_is_numbered(abstract_num) == numbered) {
+                return num_id;
+            }
+            break;
+        }
+    }
+
+    // 2) Не нашли — добавляем новое определение в стиле дефолтного numbering.xml DocxLite
+    int max_abstract_id = 0;
+    int max_num_id = 0;
+    for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
+        max_abstract_id = std::max(max_abstract_id, next_id_saturating(abstract_num.attribute("w:abstractNumId").as_int(0)));
+    }
+    for (pugi::xml_node num : numbering_root.children("w:num")) {
+        max_num_id = std::max(max_num_id, next_id_saturating(num.attribute("w:numId").as_int(0)));
+    }
+
+    // По CT_Numbering дети корня идут строго в порядке numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?:
+    // новый <w:abstractNum> вставляется перед первым <w:num>, а не дописывается в конец корня
+    pugi::xml_node abstract_num;
+    if (pugi::xml_node anchor = first_child_named(numbering_root, "w:num", "w:numIdMacAtCleanup")) {
+        abstract_num = numbering_root.insert_child_before("w:abstractNum", anchor);
+    } else {
+        abstract_num = numbering_root.append_child("w:abstractNum");
+    }
+    ensure_attr(abstract_num, "w:abstractNumId").set_value(max_abstract_id);
+    ensure_attr(abstract_num.append_child("w:multiLevelType"), "w:val") = "hybridMultilevel";
+    for (int lvl = 0; lvl <= 8; ++lvl) {
+        pugi::xml_node lvl_node = abstract_num.append_child("w:lvl");
+        ensure_attr(lvl_node, "w:ilvl").set_value(lvl);
+        ensure_attr(lvl_node.append_child("w:start"), "w:val") = "1";
+        ensure_attr(lvl_node.append_child("w:numFmt"), "w:val") = numbered ? "decimal" : "bullet";
+        ensure_attr(lvl_node.append_child("w:lvlText"), "w:val") = numbered
+            ? std::format("%{}.", lvl + 1).c_str()
+            : "•";
+        ensure_attr(lvl_node.append_child("w:lvlJc"), "w:val") = "left";
+        pugi::xml_node lvl_pPr = lvl_node.append_child("w:pPr");
+        pugi::xml_node ind = ensure_child(lvl_pPr, "w:ind");
+        ensure_attr(ind, "w:left").set_value(720 * (lvl + 1));
+        ensure_attr(ind, "w:hanging").set_value(360);
+    }
+
+    // <w:num> ставится перед замыкающим <w:numIdMacAtCleanup/>, если он есть (тот же CT_Numbering)
+    pugi::xml_node num;
+    if (pugi::xml_node cleanup = numbering_root.child("w:numIdMacAtCleanup")) {
+        num = numbering_root.insert_child_before("w:num", cleanup);
+    } else {
+        num = numbering_root.append_child("w:num");
+    }
+    ensure_attr(num, "w:numId").set_value(max_num_id);
+    ensure_attr(num.append_child("w:abstractNumId"), "w:val").set_value(max_abstract_id);
+    return max_num_id;
+}
+
+void Document::set_default_font(std::string_view font_family, double font_size_pt, std::string_view color_hex) {
+    if (!m_impl) return;
+    m_impl->ensure_styles_initialized();
+    pugi::xml_node styles = ensure_root_element(m_impl->m_styles_doc, "w:styles", "styles");
+    pugi::xml_node docDefaults = styles.child("w:docDefaults");
+    if (!docDefaults) docDefaults = styles.prepend_child("w:docDefaults");
+    pugi::xml_node rPrDefault = ensure_child(docDefaults, "w:rPrDefault");
+    pugi::xml_node rPr = ensure_child(rPrDefault, "w:rPr");
+
+    if (!font_family.empty()) {
+        pugi::xml_node rFonts = ensure_child(rPr, "w:rFonts");
+        set_attr_utf8(rFonts, "w:ascii", font_family);
+        set_attr_utf8(rFonts, "w:hAnsi", font_family);
+        set_attr_utf8(rFonts, "w:eastAsia", font_family);
+        set_attr_utf8(rFonts, "w:cs", font_family);
+    }
+    if (font_size_pt > 0.0) {
+        const long long half_pts = safe_scale_round(font_size_pt, 2.0, 1LL, 3276LL);
+        ensure_attr(ensure_child(rPr, "w:sz"), "w:val").set_value(half_pts);
+        ensure_attr(ensure_child(rPr, "w:szCs"), "w:val").set_value(half_pts);
+    }
+    if (!color_hex.empty()) {
+        const std::string clean = sanitize_hex_color(color_hex, "auto");
+        ensure_attr(ensure_child(rPr, "w:color"), "w:val").set_value(clean.c_str());
+    }
+    sort_rPr(rPr);
+}
+
+TextStyle Document::default_font() const {
+    TextStyle ts;
+    if (!m_impl) return ts;
+    if (!m_impl->m_has_styles_doc) {
+        ts.font_family = "Calibri";
+        ts.font_size_pt = 11.0;
+        return ts;
+    }
+    pugi::xml_node styles = find_child_by_local_name(m_impl->m_styles_doc, "styles");
+    pugi::xml_node rPr = styles.child("w:docDefaults").child("w:rPrDefault").child("w:rPr");
+    if (!rPr) return ts;
+    if (pugi::xml_node rf = rPr.child("w:rFonts")) {
+        std::string_view ff = rf.attribute("w:ascii").as_string();
+        if (ff.empty()) ff = rf.attribute("w:hAnsi").as_string();
+        if (ff.empty()) ff = rf.attribute("w:cs").as_string();
+        ts.font_family = ff.empty() ? "Calibri" : std::string(ff);
+    }
+    if (pugi::xml_node sz = rPr.child("w:sz")) {
+        ts.font_size_pt = parse_double_invariant(sz.attribute("w:val").as_string("22"), 22.0) / 2.0;
+    }
+    if (pugi::xml_node col = rPr.child("w:color")) {
+        ts.color_hex = col.attribute("w:val").as_string();
+    }
+    return ts;
+}
+
+void Document::add_style(const StyleDefinition& style_def) {
+    if (!m_impl || style_def.style_id.empty()) return;
+    m_impl->ensure_styles_initialized();
+    pugi::xml_node styles = ensure_root_element(m_impl->m_styles_doc, "w:styles", "styles");
+
+    pugi::xml_node st_node;
+    for (pugi::xml_node s : styles.children("w:style")) {
+        if (s.attribute("w:styleId").as_string() == style_def.style_id) {
+            st_node = s;
+            break;
+        }
+    }
+    if (!st_node) {
+        st_node = styles.append_child("w:style");
+    }
+
+    ensure_attr(st_node, "w:type") = style_def.is_character_style ? "character" : "paragraph";
+    set_attr_utf8(st_node, "w:styleId", style_def.style_id);
+    ensure_attr(st_node, "w:customStyle") = "1";
+
+    // Полная пересборка содержимого: при обновлении существующего стиля старые дети
+    // (в том числе устаревший <w:rPr>) удаляются, а порядок XSD-схемы CT_Style
+    // (name → basedOn → qFormat → pPr → rPr) гарантируется порядком вставки.
+    st_node.remove_children();
+
+    const std::string display_name = style_def.name.empty() ? style_def.style_id : style_def.name;
+    set_attr_utf8(st_node.append_child("w:name"), "w:val", display_name);
+
+    // ECMA-376 §17.7.4.3: символьный стиль может основываться только на другом символьном
+    // стиле, поэтому basedOn="Normal" (абзацевый стиль) для него не записывается.
+    const bool based_on_valid = !style_def.based_on.empty() &&
+                                !(style_def.is_character_style && ascii_iequals(style_def.based_on, "Normal"));
+    if (based_on_valid) {
+        set_attr_utf8(st_node.append_child("w:basedOn"), "w:val", style_def.based_on);
+    }
+    st_node.append_child("w:qFormat");
+
+    if (!style_def.is_character_style) {
+        pugi::xml_node pPr = st_node.append_child("w:pPr");
+        ensure_attr(ensure_child(pPr, "w:jc"), "w:val") = alignment_to_jc_val(style_def.alignment);
+        pugi::xml_node sp = ensure_child(pPr, "w:spacing");
+        ensure_attr(sp, "w:before").set_value(pt_to_twip(style_def.space_before_pt));
+        ensure_attr(sp, "w:after").set_value(pt_to_twip(style_def.space_after_pt));
+        ensure_attr(sp, "w:line").set_value(safe_scale_round(style_def.line_spacing_multiplier, 240.0, 24LL, 31680LL));
+        ensure_attr(sp, "w:lineRule") = "auto";
+        sort_pPr(pPr);
+    }
+
+    pugi::xml_node dummy_r = st_node.append_child("w:r");
+    TextRun tr(to_handle(dummy_r), self_anchor());
+    tr.set_style(style_def.text_style);
+    if (pugi::xml_node generated_rPr = dummy_r.child("w:rPr")) {
+        st_node.append_copy(generated_rPr);
+    }
+    st_node.remove_child(dummy_r);
+}
+
+bool Document::has_style(std::string_view style_id) const {
+    if (!m_impl) return false;
+    if (!m_impl->m_has_styles_doc) {
+        return style_id == "Normal" ||
+               (style_id.starts_with("Heading") && style_id.size() == 8 && style_id[7] >= '1' && style_id[7] <= '6');
+    }
+    pugi::xml_node styles = find_child_by_local_name(m_impl->m_styles_doc, "styles");
+    for (pugi::xml_node s : styles.children("w:style")) {
+        if (s.attribute("w:styleId").as_string() == style_id) return true;
+    }
+    return false;
+}
+
+void Document::set_page_color(std::string_view hex_color) {
+    if (!m_impl) return;
+    m_impl->ensure_body_initialized();
+    pugi::xml_node root = find_child_by_local_name(m_impl->m_doc, "document");
+    if (!root) return;
+    pugi::xml_node bg = root.child("w:background");
+    if (!bg) bg = root.insert_child_before("w:background", root.child("w:body"));
+    const std::string clean = sanitize_hex_color(hex_color, "FFFFFF");
+    ensure_attr(bg, "w:color").set_value(clean.c_str());
+}
+
+std::string Document::page_color() const {
+    if (!m_impl || !m_impl->m_body) return "";
+    pugi::xml_node root = find_child_by_local_name(m_impl->m_doc, "document");
+    pugi::xml_node bg = root ? root.child("w:background") : pugi::xml_node{};
+    return bg ? bg.attribute("w:color").as_string() : "";
+}
+
+void Document::clear_page_color() {
+    if (!m_impl) return;
+    if (pugi::xml_node root = find_child_by_local_name(m_impl->m_doc, "document")) {
+        root.remove_child("w:background");
+    }
+}
+
+void Document::clear_watermark() {
+    if (!m_impl) return;
+    for (auto& entry : m_impl->m_header_footers) {
+        if (entry.is_header && entry.xml_doc) {
+            pugi::xml_node hdr_root = find_child_by_local_name(*entry.xml_doc, "hdr");
+            std::vector<pugi::xml_node> wm_shapes;
+            for_each_descendant(*entry.xml_doc, [&](pugi::xml_node cur) {
+                if (std::strcmp(cur.name(), "v:shape") == 0) {
+                    std::string_view id = cur.attribute("id").as_string();
+                    if (id.starts_with("PowerPlusWatermark")) {
+                        wm_shapes.push_back(cur);
+                    }
+                }
+            });
+
+            for (pugi::xml_node shape : wm_shapes) {
+                pugi::xml_node pict = shape.parent();
+                pugi::xml_node r = pict ? pict.parent() : pugi::xml_node();
+                pugi::xml_node p = r ? r.parent() : pugi::xml_node();
+                if (pict && std::strcmp(pict.name(), "w:pict") == 0) {
+                    pict.remove_child(shape);
+                    if (!pict.first_child()) {
+                        r.remove_child(pict);
+                        if (r && !r.first_child()) {
+                            p.remove_child(r);
+                            if (p && (!p.first_child() || (p.first_child() == p.child("w:pPr") && !p.first_child().next_sibling()))) {
+                                p.parent().remove_child(p);
+                            }
+                        }
+                    }
+                }
+            }
+            if (hdr_root && !hdr_root.child("w:p") && !hdr_root.child("w:tbl")) {
+                hdr_root.append_child("w:p");
+            }
+        }
+    }
+}
+
+bool Document::has_watermark() const {
+    if (!m_impl) return false;
+    for (const auto& entry : m_impl->m_header_footers) {
+        if (entry.is_header && entry.xml_doc) {
+            bool found = false;
+            for_each_descendant(*entry.xml_doc, [&](pugi::xml_node cur) noexcept -> bool {
+                if (std::strcmp(cur.name(), "v:shape") == 0) {
+                    std::string_view id = cur.attribute("id").as_string();
+                    if (id.starts_with("PowerPlusWatermark")) {
+                        found = true;
+                        return false;
+                    }
+                }
+                return true;
+            });
+            if (found) return true;
+        }
+    }
+    return false;
+}
+
+void Document::set_watermark(std::string_view text, std::string_view color_hex, WatermarkLayout layout) {
+    if (!m_impl) return;
+    WatermarkOptions opt;
+    opt.text = text;
+    opt.color_hex = color_hex;
+    opt.layout = layout;
+    set_watermark(opt);
+}
+
+void Document::set_watermark(const WatermarkOptions& opt) {
+    if (!m_impl) return;
+    clear_watermark();
+
+    const std::string safe_font = sanitize_css_font_family(opt.font_family);
+
+    auto inject_into_header = [&](Header h) {
+        Paragraph p = h.add_paragraph();
+        p.set_spacing(0.0, 0.0);
+
+        pugi::xml_node r = to_node(p.add_run().raw_handle());
+        ensure_child(r, "w:rPr").append_child("w:noProof");
+        pugi::xml_node pict = r.append_child("w:pict");
+
+        pugi::xml_node hdr_node = to_node(h.raw_handle());
+        bool has_shapetype = false;
+        for_each_descendant(hdr_node, [&](pugi::xml_node cur) noexcept -> bool {
+            if (std::strcmp(cur.name(), "v:shapetype") == 0 &&
+                std::strcmp(cur.attribute("id").as_string(), "_x0000_t136") == 0) {
+                has_shapetype = true;
+                return false;
+            }
+            return true;
+        });
+
+        if (!has_shapetype) {
+            pugi::xml_node shapetype = pict.append_child("v:shapetype");
+            ensure_attr(shapetype, "id") = "_x0000_t136";
+            ensure_attr(shapetype, "coordsize") = "21600,21600";
+            ensure_attr(shapetype, "o:spt") = "136";
+            ensure_attr(shapetype, "adj") = "10800";
+            ensure_attr(shapetype, "path") = "m@7,l@8,m@5,21600l@11,21600e";
+
+            pugi::xml_node formulas = shapetype.append_child("v:formulas");
+            const char* eqns[] = {
+                "sum #0 0 10800", "prod #0 2 1", "sum 21600 0 @1", "sum 0 0 @2", "sum 21600 0 @3",
+                "if @0 @3 0", "if @0 21600 @1", "if @0 0 @2", "if @0 @4 21600", "mid @5 @6",
+                "mid @8 @5", "mid @7 @8", "mid @6 @7", "sum @6 0 @5"
+            };
+            for (const char* eq : eqns) {
+                formulas.append_child("v:f").append_attribute("eqn") = eq;
+            }
+
+            pugi::xml_node path = shapetype.append_child("v:path");
+            path.append_attribute("textpathok") = "t";
+            path.append_attribute("o:connecttype") = "custom";
+            path.append_attribute("o:connectlocs") = "@9,0;@10,10800;@11,21600;@12,10800";
+            path.append_attribute("o:connectangles") = "270,180,90,0";
+
+            pugi::xml_node textpath_el = shapetype.append_child("v:textpath");
+            textpath_el.append_attribute("on") = "t";
+            textpath_el.append_attribute("fitpath") = "t";
+
+            pugi::xml_node handles = shapetype.append_child("v:handles");
+            pugi::xml_node vh = handles.append_child("v:h");
+            vh.append_attribute("position") = "#0,bottomRight";
+            vh.append_attribute("xrange") = "6629,14971";
+
+            pugi::xml_node lock = shapetype.append_child("o:lock");
+            lock.append_attribute("v:ext") = "edit";
+            lock.append_attribute("text") = "t";
+            lock.append_attribute("shapetype") = "t";
+        }
+
+        pugi::xml_node shape = pict.append_child("v:shape");
+        const std::string shape_id = std::format("PowerPlusWatermarkObject{}", next_docpr_id());
+        ensure_attr(shape, "id") = shape_id.c_str();
+        ensure_attr(shape, "o:spid") = "_x0000_s2049";
+        ensure_attr(shape, "type") = "#_x0000_t136";
+        ensure_attr(shape, "o:allowincell") = "f";
+        ensure_attr(shape, "stroked") = "f";
+
+        const double w_pt = std::isfinite(opt.width_pt) && opt.width_pt > 0.0 ? opt.width_pt : 480.0;
+        const double h_pt = std::isfinite(opt.height_pt) && opt.height_pt > 0.0 ? opt.height_pt : 120.0;
+        const std::string style_str = std::format(
+            "position:absolute;margin-left:0;margin-top:0;"
+            "width:{}pt;height:{}pt;"
+            "z-index:-251657216;"
+            "mso-position-horizontal:center;mso-position-horizontal-relative:margin;"
+            "mso-position-vertical:center;mso-position-vertical-relative:margin;{}",
+            w_pt,
+            h_pt,
+            opt.layout == WatermarkLayout::Diagonal ? "rotation:315;" : ""
+        );
+        ensure_attr(shape, "style") = style_str.c_str();
+
+        const std::string clean_col = sanitize_hex_color(opt.color_hex, "C0C0C0");
+        const std::string color = std::format("#{}", clean_col);
+        ensure_attr(shape, "fillcolor") = color.c_str();
+
+        pugi::xml_node fill = shape.append_child("v:fill");
+        const double op_val = std::isfinite(opt.opacity) ? opt.opacity : 0.5;
+        const int pct = std::clamp(static_cast<int>(std::round(op_val * 100.0)), 5, 100);
+        const std::string opacity_str = std::format("{}%", pct);
+        ensure_attr(fill, "opacity") = opacity_str.c_str();
+
+        pugi::xml_node textpath = shape.append_child("v:textpath");
+        const double fsize = (std::isfinite(opt.font_size_pt) && opt.font_size_pt > 0.0) ? opt.font_size_pt : 1.0;
+        const std::string tp_style = std::format("font-family:\"{}\";font-size:{}pt", safe_font, fsize);
+        ensure_attr(textpath, "style") = tp_style.c_str();
+        ensure_attr(textpath, "string") = opt.text.c_str();
+
+        pugi::xml_node wrap = shape.append_child("w10:wrap");
+        ensure_attr(wrap, "anchorx") = "margin";
+        ensure_attr(wrap, "anchory") = "margin";
+    };
+
+    // Водяной знак ставится в колонтитулы КАЖДОЙ секции: clear_watermark() чистит все
+    // секции, а вставка только в last_section() оставляла остальные секции без знака
+    // (визуально знак пропадал на всех страницах, кроме принадлежащих последней секции).
+    for (Section& sect : sections()) {
+        inject_into_header(sect.header(HeaderFooterType::Default));
+        if (sect.different_first_page() || sect.has_header(HeaderFooterType::FirstPage)) {
+            inject_into_header(sect.header(HeaderFooterType::FirstPage));
+        }
+        if (m_impl->m_different_odd_even || sect.has_header(HeaderFooterType::EvenPages)) {
+            inject_into_header(sect.header(HeaderFooterType::EvenPages));
+        }
+    }
+}
+
+} // namespace docxlite
