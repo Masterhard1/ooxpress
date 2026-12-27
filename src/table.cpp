@@ -514,7 +514,7 @@ std::vector<TableCell> TableRow::cells() const {
 TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TableCell{};
     // Check BEFORE creating <w:tc> and extending <w:tblGrid>: otherwise the method would return
-    // a valid empty cell when the text is rejected (CORRECTIONS.md, item 10)
+    // a valid empty cell when the text is rejected
     if (report_embedded_nul(text, m_doc_anchor)) return TableCell{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tc = node.append_child("w:tc");
@@ -801,7 +801,7 @@ void Table::set_style_id(std::string_view id) {
         tblPr.remove_child("w:tblStyle");
     } else {
         // set_attr_utf8 instead of raw set_value: guarantees valid UTF-8 and removes
-        // C0 characters (including an embedded '\0'), otherwise the attribute breaks the XML (CORRECTIONS.md, item 10)
+        // C0 characters (including an embedded '\0'), otherwise the attribute breaks the XML
         set_attr_utf8(ensure_child(tblPr, "w:tblStyle"), "w:val", id);
     }
     sort_tblPr(tblPr);

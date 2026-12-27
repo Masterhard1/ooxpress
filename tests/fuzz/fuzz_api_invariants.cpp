@@ -1,9 +1,9 @@
-// Public API invariants fuzzer (CORRECTIONS.md, items 2-6):
-//   - mode 0 (P1-A): boundary and hostile add_table sizes in all 4 overloads;
-//   - mode 1 (P1-B): arbitrary API calls on a moved-from Document;
-//   - mode 2 (P2-C): hostile IDs (INT_MAX, SIZE_MAX, UINT32_MAX, negative) on load + new ID generation;
-//   - mode 3 (P2-D): invalid UTF-8, surrogates, truncated sequences, C0 and NUL in all text/attribute inputs;
-//   - mode 4 (P2-E): add_image(path, ...) on nonexistent, empty, and valid files.
+// Public API invariants fuzzer:
+//   - mode 0: boundary and hostile add_table sizes in all 4 overloads;
+//   - mode 1: arbitrary API calls on a moved-from Document;
+//   - mode 2: hostile IDs (INT_MAX, SIZE_MAX, UINT32_MAX, negative) on load + new ID generation;
+//   - mode 3: invalid UTF-8, surrogates, truncated sequences, C0 and NUL in all text/attribute inputs;
+//   - mode 4: add_image(path, ...) on nonexistent, empty, and valid files.
 //
 // Runs in three modes:
 //   - with -DOOXPRESS_LIBFUZZER_BUILD=1 (Clang libFuzzer);
@@ -228,12 +228,12 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     ooxpress::Document doc;
     ooxpress::Table tbl = doc.add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
-        check(!tbl, "P1-A: invalid add_table sizes must be rejected");
+        check(!tbl, "invalid add_table sizes must be rejected");
         check(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument,
-              "P1-A: InvalidArgument error code on add_table rejection");
+              "InvalidArgument error code on add_table rejection");
     } else {
-        check(tbl.is_valid(), "P1-A: valid add_table sizes must be accepted");
-        check(tbl.row_count() == rows && tbl.column_count() == cols, "P1-A: table geometry");
+        check(tbl.is_valid(), "valid add_table sizes must be accepted");
+        check(tbl.row_count() == rows && tbl.column_count() == cols, "table geometry");
     }
 
     // Check nested overloads at the same boundaries
@@ -242,13 +242,13 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     ooxpress::Table hdr_tbl = doc.header().add_table(rows, cols);
     ooxpress::Table tb_tbl = doc.add_text_box().add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
-        check(!nested && !hdr_tbl && !tb_tbl, "P1-A: all add_table overloads reject oversized dimensions");
+        check(!nested && !hdr_tbl && !tb_tbl, "all add_table overloads reject oversized dimensions");
     }
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P1-A: save after add_table rejection");
+    check(doc.save_to_memory(out), "save after add_table rejection");
     ooxpress::Document reopened;
-    check(reopened.open_from_memory(out), "P1-A: reopen after add_table rejection");
+    check(reopened.open_from_memory(out), "reopen after add_table rejection");
 }
 
 void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
@@ -258,7 +258,7 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
 
     const std::uint8_t ops = size > 1 ? data[1] : 0xFF;
     const ooxpress::Document& ca = a;
-    check(a.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "P1-B: last_error_code moved-from");
+    check(a.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "last_error_code moved-from");
     (void)a.last_error();
     (void)a.last_error_info();
     (void)a.paragraphs();
@@ -275,9 +275,9 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     (void)ca.charts();
 
     std::vector<std::uint8_t> out;
-    check(!a.save_to_memory(out), "P1-B: save_to_memory on moved-from returns false");
-    check(!a.add_paragraph("never"), "P1-B: add_paragraph on moved-from is invalid");
-    check(!a.add_table(2, 2), "P1-B: add_table on moved-from is invalid");
+    check(!a.save_to_memory(out), "save_to_memory on moved-from returns false");
+    check(!a.add_paragraph("never"), "add_paragraph on moved-from is invalid");
+    check(!a.add_table(2, 2), "add_table on moved-from is invalid");
 
     if (ops & 0x01) { a.create_empty(); a.clear(); }
     if (ops & 0x02) { a.add_section_break(); a.add_page_break(); }
@@ -285,16 +285,16 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     if (ops & 0x08) { a.add_table_of_contents(); a.refresh_table_of_contents(); }
     if (ops & 0x10) { a.accept_all_revisions_and_strip_comments(); }
     if (ops & 0x20) { a = std::move(a); } // self-move-assign
-    if (ops & 0x40) { check(!a.add_image("no_such_file.png", 10.0, 10.0), "P1-B: add_image on moved-from"); }
+    if (ops & 0x40) { check(!a.add_image("no_such_file.png", 10.0, 10.0), "add_image on moved-from"); }
 
     // The destination b remained fully functional
-    check(b.paragraphs().size() == 1, "P1-B: move destination preserved content");
-    check(b.save_to_memory(out), "P1-B: move destination is saveable");
+    check(b.paragraphs().size() == 1, "move destination preserved content");
+    check(b.save_to_memory(out), "move destination is saveable");
 
     // Re-initialization of the moved-from object
     a = std::move(b);
-    check(a.paragraphs().size() == 1, "P1-B: reinitialization via move-assign");
-    check(b.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "P1-B: former destination became moved-from");
+    check(a.paragraphs().size() == 1, "reinitialization via move-assign");
+    check(b.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "former destination became moved-from");
 }
 
 void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
@@ -357,17 +357,17 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
     for (int i = 0; i < count; ++i) {
         ooxpress::Paragraph p = doc.add_paragraph("item");
         const int nid = doc.add_bookmark(p, std::format("nbm_{}", i));
-        check(nid > 0, "P2-C: new bookmark id is positive");
-        check(used_bm.insert(nid).second, "P2-C: new bookmark id is unique");
+        check(nid > 0, "new bookmark id is positive");
+        check(used_bm.insert(nid).second, "new bookmark id is unique");
         check(doc.add_image_from_memory(p, kMinimalPng, sizeof(kMinimalPng), "png", 10.0, 10.0),
-              "P2-C: add_image_from_memory after hostile docPr id");
-        check(doc.add_text_box().is_valid(), "P2-C: add_text_box after hostile docPr id");
+              "add_image_from_memory after hostile docPr id");
+        check(doc.add_text_box().is_valid(), "add_text_box after hostile docPr id");
     }
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P2-C: save after ID generation");
+    check(doc.save_to_memory(out), "save after ID generation");
     ooxpress::Document reopened;
-    check(reopened.open_from_memory(out), "P2-C: reopen after ID generation");
+    check(reopened.open_from_memory(out), "reopen after ID generation");
 }
 
 void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
@@ -390,7 +390,7 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     const int bm_id = doc.add_bookmark(p, std::string_view(payload));
     if (bm_id > 0) {
         for (const auto& bm : doc.bookmarks()) {
-            check(is_strict_valid_utf8(bm.name), "P2-D: bookmark name is valid UTF-8");
+            check(is_strict_valid_utf8(bm.name), "bookmark name is valid UTF-8");
         }
     }
     (void)doc.add_hyperlink(p, std::string_view(payload), std::string_view(payload), {}, std::string_view(payload));
@@ -400,8 +400,8 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     props.title = payload;
     props.author = payload;
     doc.set_properties(props);
-    check(is_strict_valid_utf8(doc.properties().title), "P2-D: properties.title is valid UTF-8");
-    check(is_strict_valid_utf8(doc.properties().author), "P2-D: properties.author is valid UTF-8");
+    check(is_strict_valid_utf8(doc.properties().title), "properties.title is valid UTF-8");
+    check(is_strict_valid_utf8(doc.properties().author), "properties.author is valid UTF-8");
 
     (void)doc.add_comment(p, std::string_view(payload), std::string_view(payload), std::string_view(payload));
     (void)doc.add_footnote(p, std::string_view(payload));
@@ -420,11 +420,11 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     doc.header().add_paragraph().add_run(std::string_view(payload));
 
     std::vector<std::uint8_t> out;
-    check(doc.save_to_memory(out), "P2-D: save_to_memory after invalid UTF-8");
+    check(doc.save_to_memory(out), "save_to_memory after invalid UTF-8");
     if (!out.empty()) {
         ooxpress::Document reopened;
-        check(reopened.open_from_memory(out), "P2-D: reopen after UTF-8 sanitization");
-        check(is_strict_valid_utf8(reopened.get_text()), "P2-D: get_text is valid UTF-8");
+        check(reopened.open_from_memory(out), "reopen after UTF-8 sanitization");
+        check(is_strict_valid_utf8(reopened.get_text()), "get_text is valid UTF-8");
     }
 }
 
@@ -464,12 +464,12 @@ void fuzz_add_image_paths(const std::uint8_t* data, std::size_t size) {
     const std::size_t before = doc.paragraphs().size();
     ooxpress::Paragraph p = doc.add_image(target, 64.0, 64.0);
     if (expect_valid) {
-        check(p.is_valid(), "P2-E: valid file -> valid Paragraph");
-        check(doc.paragraphs().size() == before + 1, "P2-E: valid file added exactly 1 paragraph");
+        check(p.is_valid(), "valid file -> valid Paragraph");
+        check(doc.paragraphs().size() == before + 1, "valid file added exactly 1 paragraph");
     } else {
-        check(!p, "P2-E: missing/empty file -> invalid Paragraph");
-        check(doc.last_error_code() == ooxpress::ErrorCode::MediaReadFailed, "P2-E: MediaReadFailed");
-        check(doc.paragraphs().size() == before, "P2-E: no extra empty paragraph on read error");
+        check(!p, "missing/empty file -> invalid Paragraph");
+        check(doc.last_error_code() == ooxpress::ErrorCode::MediaReadFailed, "MediaReadFailed");
+        check(doc.paragraphs().size() == before, "no extra empty paragraph on read error");
     }
 }
 

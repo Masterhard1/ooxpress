@@ -1,13 +1,6 @@
-// Regression tests for fixes of the 5th audit round (CORRECTIONS.md, items 9-11):
-//   - Item 9: last_error_code() reads an atomic copy without locking — concurrent
-//     writers/readers produce no data race (formally checked by TSan, here —
-//     stress consistency of values and absence of failures);
-//   - Item 10: text with an embedded '\0' is rejected BEFORE DOM mutations and ID allocation in all
-//     methods: add_footnote/endnote/comment/hyperlink, add_bookmarked_run, add_shape,
-//     TableRow::add_cell, Equation (all inputs), set_watermark; Table::set_style_id writes
-//     the attribute via set_attr_utf8;
-//   - Item 11: Threads::Threads/find_dependency and FULL paths of pkg-config — build-system
-//     checks (install + find_package + absolute LIBDIR), outside this file.
+// Regression tests for lock-free last_error_code() reads under concurrent writers, rejection of
+// embedded NUL before DOM mutations and ID allocation across all text-accepting APIs, and
+// Table::set_style_id attribute sanitization.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 #include "ooxpress_miniz_prefix.h"
@@ -39,7 +32,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 std::string_view nul_text() { return std::string_view("a\0b", 3); }
 
-// ——— Item 9: concurrent last_error_code() and error recording ———
+// ——— concurrent last_error_code() and error recording ———
 
 void run_last_error_code_concurrency() {
     std::printf("-- last_error_code: concurrent writers/readers stay consistent\n");
@@ -94,7 +87,7 @@ std::size_t child_count(const ooxpress::Paragraph& p) {
     return n;
 }
 
-// ——— Item 10: NUL is rejected before DOM mutations and ID allocation ———
+// ——— NUL is rejected before DOM mutations and ID allocation ———
 
 void run_nul_rejected_before_mutation() {
     std::printf("-- embedded NUL rejected before DOM mutation and id allocation\n");

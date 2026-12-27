@@ -25,7 +25,7 @@ int main() {
     static_assert(sizeof(detail::XmlNodeHandle) == sizeof(void*), "XmlNodeHandle must be pointer-sized");
     static_assert(sizeof(detail::DocumentAnchor) == sizeof(void*), "DocumentAnchor must be pointer-sized");
     // Wrappers store the node handle, the owner anchor, and the captured DOM epoch (uint64) —
-    // for is_valid() after structural removals (see CORRECTIONS.md, item 7)
+    // for is_valid() checks after structural removals
     static_assert(sizeof(TextRun) == 2 * sizeof(void*) + sizeof(std::uint64_t),
                   "TextRun must hold XmlNodeHandle + DocumentAnchor + dom epoch");
     static_assert(sizeof(Paragraph) == 2 * sizeof(void*) + sizeof(std::uint64_t),

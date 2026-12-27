@@ -46,7 +46,7 @@
 
 namespace ooxpress {
 
-// Vendored pugixml lives in ooxpress_pugi; inside detail the name pugi is an alias (CORRECTIONS.md item 8)
+// Vendored pugixml lives in ooxpress_pugi; inside detail the name pugi is an alias
 namespace pugi = ooxpress_pugi::pugi;
 class Document;
 } // namespace ooxpress

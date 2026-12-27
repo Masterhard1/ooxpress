@@ -262,7 +262,7 @@ struct Document::Impl {
     // Duplicate atomic last-error code: last_error_code() is a noexcept getter
     // that reads the value without locking (including when m_error_mutex is held by a writing
     // thread). Reading the non-atomic m_last_error_info.code in that situation would be
-    // a data race per [intro.races] (CORRECTIONS.md, item 9)
+    // a data race per [intro.races]
     mutable std::atomic<ErrorCode> m_last_error_code{ErrorCode::Success};
 
     pugi::xml_document m_rels_doc;

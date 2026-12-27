@@ -152,8 +152,8 @@
 #	define PUGIXML_CHAR char
 #endif
 
-// Vendored pugixml изолируется во внешнем namespace ooxpress_pugi: символы не конфликтуют
-// с pugixml приложения при статической линковке (CORRECTIONS.md, пункт 8).
+// Vendored pugixml is isolated in the outer namespace ooxpress_pugi so its symbols do not
+// conflict with an application's own pugixml during static linking.
 namespace ooxpress_pugi {
 namespace pugi
 {

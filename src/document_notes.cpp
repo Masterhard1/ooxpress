@@ -145,7 +145,7 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
         return -1;
     }
     // Check BEFORE DOM mutations and ID allocation: otherwise the method partially modifies the DOM and returns
-    // a valid id when the text is rejected (CORRECTIONS.md, item 10)
+    // a valid id when the text is rejected
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_footnotes_initialized();
     const int id = next_footnote_id();

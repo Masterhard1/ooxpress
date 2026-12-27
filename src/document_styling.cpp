@@ -487,7 +487,7 @@ void Document::set_watermark(std::string_view text, std::string_view color_hex, 
 void Document::set_watermark(const WatermarkOptions& opt) {
     if (!m_impl) return;
     // Check BEFORE clear_watermark() and watermark construction: v:textpath/@string is written
-    // via c_str() and would be silently truncated at an embedded '\0' (CORRECTIONS.md, item 10)
+    // via c_str() and would be silently truncated at an embedded '\0'
     if (report_embedded_nul(opt.text, m_impl->m_active_anchor)) return;
     clear_watermark();
 

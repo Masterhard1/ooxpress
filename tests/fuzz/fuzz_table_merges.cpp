@@ -1,6 +1,6 @@
-// Table mutation fuzzer with invariants (CORRECTIONS.md, block D):
+// Table mutation fuzzer with invariants:
 //  - after an arbitrary sequence of merge/insert/remove, no orphaned
-//    <w:vMerge/> remains (invariants A3/B2: every Continue has a start above it);
+//    <w:vMerge/> remains (every Continue has a start above it);
 //  - the document is serialized (save_to_memory) and reopens preserving the row count.
 // main() takes a corpus file path in argv[1].
 #include <ooxpress/ooxpress.hpp>

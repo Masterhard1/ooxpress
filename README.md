@@ -592,8 +592,8 @@ ooxpress/
 │   │                           # document_charts.cpp, document_save.cpp
 │   └── detail/                 # Приватное ядро: XSD-сортировщики, потоковые RAII-ZIP обертки
 │                               # и document_impl.hpp (PIMPL Document::Impl, только для document_*.cpp)
-├── tests/                      # Модульные и регрессионные тесты (test_corrections.cpp,
-│                               # test_audit_fixes.cpp, test_windows_header.cpp) и фаззинг-цели (tests/fuzz/)
+├── tests/                      # Модульные и регрессионные тесты (test_regressions_1..6.cpp,
+│                               # test_windows_header.cpp и др.) и фаззинг-цели (tests/fuzz/)
 ├── vendor/                     # Встроенные зависимости: pugixml и miniz
 ├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
 ├── CHANGELOG.md                # История изменений (0.1.0-alpha)

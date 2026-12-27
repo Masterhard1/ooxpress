@@ -67,7 +67,7 @@ void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string
     m_last_error_info.message = msg;
     m_last_error_info.target_path = target;
     m_last_error_info.system_code = sys_code;
-    // Atomic copy for non-blocking reads in last_error_code() (CORRECTIONS.md, item 9)
+    // Atomic copy for non-blocking reads in last_error_code()
     m_last_error_code.store(code, std::memory_order_release);
 }
 

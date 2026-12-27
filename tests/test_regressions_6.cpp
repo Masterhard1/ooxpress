@@ -1,8 +1,8 @@
-// Regression tests for fixes of the second audit round (CORRECTIONS.md, commit d177c9b).
-// Each block is marked with the number of the fix (A1..A7, B1..B10, C*, D*) it guards against regression.
+// Regression tests for mail merge, lists, table merges, image/chart handling, wrapper
+// invalidation, ID counter saturation and related fixes.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+// the shim renames all miniz symbols to ooxpress_*
 #include "ooxpress_miniz_prefix.h"
 
 #include <algorithm>
@@ -398,7 +398,7 @@ int main() {
     using ooxpress::VerticalMergeType;
 
     // =========================================================================
-    // A1 (P1-1): Document::add_paragraph — insertion before the trailing sectPr in O(1); sectPr cache
+    // Document::add_paragraph — insertion before the trailing sectPr in O(1); sectPr cache
     // =========================================================================
     {
         ooxpress::Document doc;
@@ -550,7 +550,7 @@ int main() {
     }
 
     // =========================================================================
-    // A2 (P1-2, P1-3): C0 control characters and an embedded NUL in text
+    // C0 control characters and an embedded NUL in text
     // =========================================================================
     {
         ooxpress::Document doc;
@@ -715,7 +715,7 @@ int main() {
     }
 
     // =========================================================================
-    // A3 (P1-4): merge_cells_horizontal does not leave orphaned vMerge Continue cells
+    // merge_cells_horizontal does not leave orphaned vMerge Continue cells
     // =========================================================================
     {
         // Vertical merge of column 1 in rows 0..2; in row 1 both cells are merged horizontally
@@ -788,7 +788,7 @@ int main() {
     }
 
     // =========================================================================
-    // A4 (P1-5): merge_cells_vertical(..., SIZE_MAX) returns false instead of throwing
+    // merge_cells_vertical(..., SIZE_MAX) returns false instead of throwing
     // =========================================================================
     {
         const std::size_t max_size = std::numeric_limits<std::size_t>::max();
@@ -842,7 +842,7 @@ int main() {
     }
 
     // =========================================================================
-    // A5 (P1-6): abstractNum / num ordering in numbering.xml (CT_Numbering)
+    // abstractNum / num ordering in numbering.xml (CT_Numbering)
     // =========================================================================
     // numbering.xml of the opened document has no definition of the required type: the new definition
     // is inserted before the first w:num, and the new w:num — before the closing numIdMacAtCleanup
@@ -872,7 +872,7 @@ int main() {
         TEST_CHECK(reopened.paragraphs()[0].list_type() == ooxpress::ListType::Numbered);
         TEST_CHECK(reopened.paragraphs()[1].list_type() == ooxpress::ListType::Bulleted);
     }
-    // Audit scenario: bulleted -> save -> open -> numbered. Both types are already defined
+    // Scenario: bulleted -> save -> open -> numbered. Both types are already defined
     // in the default numbering.xml, the element order is not violated
     {
         std::vector<std::uint8_t> first;
@@ -901,7 +901,7 @@ int main() {
     }
 
     // =========================================================================
-    // A6 (P1-7): several relationships to one header/footer part — no duplicate ZIP entries
+    // several relationships to one header/footer part — no duplicate ZIP entries
     // =========================================================================
     {
         const std::vector<std::uint8_t> archive = build_shared_header_docx("rId4", "rId5");
@@ -975,7 +975,7 @@ int main() {
     }
 
     // =========================================================================
-    // A7 (P1-8): the metadata structure is named DocProperties (conflict with the windows.h macro);
+    // the metadata structure is named DocProperties (conflict with the windows.h macro);
     // the conflict check itself with windows.h included is in test_windows_header
     // =========================================================================
     {
@@ -998,7 +998,7 @@ int main() {
     }
 
     // =========================================================================
-    // B1 (P2-9): own output with a high compression ratio reopens with default limits
+    // own output with a high compression ratio reopens with default limits
     // =========================================================================
     {
         for (const std::size_t repeat : {std::size_t{100000}, std::size_t{1000000}}) {
@@ -1022,7 +1022,7 @@ int main() {
     }
 
     // =========================================================================
-    // B2 (P2-13): filling a large table and remove_row without quadratic behavior; vMerge correctness
+    // filling a large table and remove_row without quadratic behavior; vMerge correctness
     // =========================================================================
     {
         // 36 000 cells: used to take 717 ms in Release (quadratic column lookup on every cell(r,c))
@@ -1089,7 +1089,7 @@ int main() {
     }
 
     // =========================================================================
-    // B3 (P2-10): orientation by w>h when the w:orient attribute is absent
+    // orientation by w>h when the w:orient attribute is absent
     // =========================================================================
     {
         const auto landscape_without_orient = minimal_document_xml(
@@ -1134,7 +1134,7 @@ int main() {
     }
 
     // =========================================================================
-    // B4 (P2-18): insert_row creates a missing <w:tblGrid>
+    // insert_row creates a missing <w:tblGrid>
     // =========================================================================
     {
         const std::string table_without_grid =
@@ -1167,7 +1167,7 @@ int main() {
     }
 
     // =========================================================================
-    // B5 (P2-11): the footnote/comment contract is documented; a footnote on a cell paragraph
+    // the footnote/comment contract is documented; a footnote on a cell paragraph
     // works and is cleaned up by purge_unused_resources after removing the table (fix #5 of the first round)
     // =========================================================================
     {
@@ -1217,7 +1217,7 @@ int main() {
     }
 
     // =========================================================================
-    // B6 (P2-12): remove_row of the only row leaves one empty row (documented)
+    // remove_row of the only row leaves one empty row (documented)
     // =========================================================================
     {
         ooxpress::Document doc;
@@ -1240,7 +1240,7 @@ int main() {
     }
 
     // =========================================================================
-    // B9 (P2-16): charts()/extract_chart_data() without re-parsing — data survives a roundtrip
+    // charts()/extract_chart_data() without re-parsing — data survives a roundtrip
     // =========================================================================
     {
         ooxpress::Document doc;
@@ -1327,7 +1327,7 @@ int main() {
     }
 
     // =========================================================================
-    // Block C (P3-fast): ID counter saturation on hostile input, m_known_rels cleanup in purge,
+    // ID counter saturation on hostile input, m_known_rels cleanup in purge,
     // w:char sanitization at <w:sym>, column width at cols >= 26
     // =========================================================================
     {
@@ -1407,10 +1407,10 @@ int main() {
     }
 
     if (g_failures == 0) {
-        const char* ok = "[PASS] test_audit_fixes passed successfully.\n";
+        const char* ok = "[PASS] test_regressions_6 passed successfully.\n";
         std::fwrite(ok, 1, std::strlen(ok), stdout);
         return 0;
     }
-    std::fprintf(stderr, "[FAIL] test_audit_fixes: %d failures\n", g_failures);
+    std::fprintf(stderr, "[FAIL] test_regressions_6: %d failures\n", g_failures);
     return 1;
 }

@@ -592,8 +592,8 @@ ooxpress/
 │   │                           # document_charts.cpp, document_save.cpp
 │   └── detail/                 # Private core: XSD sorters, streaming RAII ZIP guards, and
 │                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
-├── tests/                      # Unit tests, regression suites (test_corrections.cpp,
-│                               # test_audit_fixes.cpp, test_windows_header.cpp), and fuzzing targets (tests/fuzz/)
+├── tests/                      # Unit tests, regression suites (test_regressions_1..6.cpp,
+│                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
 ├── CHANGELOG.md                # Change history (0.1.0-alpha)

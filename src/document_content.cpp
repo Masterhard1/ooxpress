@@ -34,7 +34,7 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
         return TextRun{};
     }
     // Check BEFORE DOM mutations, ID allocation, and relationship registration: otherwise the method
-    // leaves an orphaned relationship and partially modifies the DOM when the text is rejected (CORRECTIONS.md, item 10)
+    // leaves an orphaned relationship and partially modifies the DOM when the text is rejected
     if (report_embedded_nul(text, m_impl->m_active_anchor) ||
         report_embedded_nul(url, m_impl->m_active_anchor)) {
         return TextRun{};

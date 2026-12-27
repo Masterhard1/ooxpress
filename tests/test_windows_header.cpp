@@ -3,7 +3,7 @@
 //
 // winspool.h from windows.h defines the macro DocumentProperties -> DocumentPropertiesA,
 // because of which using the metadata structure with the old name failed to
-// link. The structure was renamed to DocProperties (CORRECTIONS.md, A7 / P1-8).
+// link. The structure was renamed to DocProperties.
 //
 // WIN32_LEAN_AND_MEAN is deliberately NOT defined: winspool.h is included by windows.h only without it
 // (at least in MinGW-w64), otherwise the test would not reproduce the conflict.

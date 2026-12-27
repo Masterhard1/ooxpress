@@ -47,7 +47,7 @@
 #include <sys/stat.h>
 #endif
 
-// Vendored pugixml изолируется во внешнем namespace ooxpress_pugi (CORRECTIONS.md, пункт 8)
+// Vendored pugixml is isolated in the outer namespace ooxpress_pugi
 namespace ooxpress_pugi {
 
 #ifdef _MSC_VER

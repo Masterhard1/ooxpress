@@ -1,15 +1,9 @@
-// Regression tests for fixes of the 2nd audit round (CORRECTIONS.md, items 2-9):
-//   - Item 2 (P1-A): upper bounds of add_table(rows, cols) at all entry points;
-//   - Item 3 (P1-B): safety of a moved-from Document;
-//   - Item 4 (P2-C): ID counters protected from sticking at MAX and unsigned wp:docPr/@id write;
-//   - Item 5 (P2-D): validation and sanitization of invalid UTF-8 in XML text and attributes;
-//   - Item 6 (P2-E): returning an invalid Paragraph from add_image(path, ...) on a read error;
-//   - Item 7 (P2-F): serial insert_row / remove_row / add_row — row list cache;
-//   - Item 8 (P2-G): Table::cell(r, c) — row cell index instead of a linear scan;
-//   - Item 9 (P3): clamping of page and margin geometry when writing w:pgSz / w:pgMar.
+// Regression tests for API limits, moved-from Document safety, ID counters, UTF-8
+// sanitization, image error handling, table row/cell caches, page geometry clamping
+// and error reporting.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+// the shim renames all miniz symbols to ooxpress_*
 #include "ooxpress_miniz_prefix.h"
 
 #include <charconv>
@@ -268,7 +262,7 @@ int main() {
     using namespace ooxpress;
 
     // =========================================================================
-    // Item 2 (P1-A): upper bounds of add_table(rows, cols) at all entry points
+    // upper bounds of add_table(rows, cols) at all entry points
     // =========================================================================
     {
         Document doc;
@@ -343,7 +337,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 3 (P1-B): safety of a moved-from Document
+    // safety of a moved-from Document
     // =========================================================================
     {
         Document src;
@@ -527,7 +521,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 4 (P2-C): ID counters protected from sticking at MAX + unsigned docPr
+    // ID counters protected from sticking at MAX + unsigned docPr
     // =========================================================================
     {
         const std::string footnotes_xml =
@@ -687,7 +681,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 5 (P2-D): validation and sanitization of invalid UTF-8 on all paths
+    // validation and sanitization of invalid UTF-8 on all paths
     // =========================================================================
     {
         // Surrogate U+D800 (ED A0 80), surrogate U+DFFF (ED BF BF), truncated (C2, E2 82, F0 9F 98),
@@ -796,7 +790,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 6 (P2-E): Paragraph add_image(path, w, h, align) on a read error
+    // Paragraph add_image(path, w, h, align) on a read error
     // =========================================================================
     {
         const std::filesystem::path tmp_dir =
@@ -855,7 +849,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 7 (P2-F): serial insert_row / remove_row / add_row — row list cache
+    // serial insert_row / remove_row / add_row — row list cache
     // =========================================================================
     {
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
@@ -1155,7 +1149,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 8 (P2-G): Table::cell(r, c) — row cell index instead of a linear scan
+    // Table::cell(r, c) — row cell index instead of a linear scan
     // =========================================================================
     {
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
@@ -1345,7 +1339,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 9 (P3): clamping of page and margin geometry when writing
+    // clamping of page and margin geometry when writing
     // =========================================================================
     {
         const double kInf = std::numeric_limits<double>::infinity();
@@ -1462,7 +1456,7 @@ int main() {
     }
 
     // =========================================================================
-    // Item 10 (P3): exact save/open error texts
+    // exact save/open error texts
     // =========================================================================
     {
         // 1) open(directory) — a separate NotAFile code instead of a "corrupted archive"
@@ -1508,10 +1502,10 @@ int main() {
     }
 
     if (g_failures == 0) {
-        const char* ok = "[PASS] test_corrections_round2 passed successfully.\n";
+        const char* ok = "[PASS] test_regressions_2 passed successfully.\n";
         std::fwrite(ok, 1, std::strlen(ok), stdout);
         return 0;
     }
-    std::fprintf(stderr, "[FAIL] test_corrections_round2: %d failures\n", g_failures);
+    std::fprintf(stderr, "[FAIL] test_regressions_2: %d failures\n", g_failures);
     return 1;
 }

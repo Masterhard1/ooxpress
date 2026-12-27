@@ -12,7 +12,7 @@ if(NOT COMMAND find_dependency)
 endif()
 
 # ooxpress links with Threads::Threads (PRIVATE): static libraries propagate
-# the dependency to the consumer, so Threads must be found (CORRECTIONS.md, item 11)
+# the dependency to the consumer, so Threads must be found
 if(NOT COMMAND find_dependency)
   message(FATAL_ERROR "ooxpress: find_dependency() is not available in this CMake")
 endif()

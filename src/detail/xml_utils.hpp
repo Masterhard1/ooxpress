@@ -21,7 +21,7 @@
 namespace ooxpress::detail {
 
 // Vendored pugixml lives in ooxpress_pugi (see vendor/pugixml/pugixml.hpp); inside
-// ooxpress::detail the name pugi is an alias to the isolated namespace (CORRECTIONS.md, item 8)
+// ooxpress::detail the name pugi is an alias to the isolated namespace
 namespace pugi = ooxpress_pugi::pugi;
 
 // Maximum XML tree traversal depth to protect against Stack Overflow DoS

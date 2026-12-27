@@ -751,7 +751,7 @@ void Paragraph::set_list(ListType type, int level) {
 TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     if (!is_valid()) return TextRun{};
     // Check BEFORE ID allocation and drawing construction: otherwise the method would leave a partial
-    // shape without text when the text is rejected (CORRECTIONS.md, item 10)
+    // shape without text when the text is rejected
     if (report_embedded_nul(shape.text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
@@ -1130,7 +1130,7 @@ TextRun Paragraph::add_bookmarked_run(std::string_view bookmark_name,
                                       int bookmark_id) {
     if (!is_valid()) return TextRun{};
     // Check BEFORE ID allocation and bookmark addition: otherwise the method would leave an empty
-    // bookmark when the text is rejected (CORRECTIONS.md, item 10)
+    // bookmark when the text is rejected
     if (report_embedded_nul(text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     Document* doc = document();

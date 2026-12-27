@@ -14,7 +14,7 @@ namespace {
 
 // Writes a math run <m:r><m:t> preserving edge whitespace (xml:space="preserve").
 // Text with an embedded NUL is rejected entirely: no <m:r> is created, the calling method reports
-// the error (CORRECTIONS.md, item 10)
+// the error
 void append_math_run(pugi::xml_node container, std::string_view text, const DocumentAnchor& anchor) {
     if (text.find('\0') != std::string_view::npos) {
         if (Document* doc = anchor.owner()) {

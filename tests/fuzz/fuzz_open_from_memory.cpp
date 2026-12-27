@@ -1,7 +1,7 @@
-// open_from_memory fuzzer with a roundtrip invariant (CORRECTIONS.md, block D):
+// open_from_memory fuzzer with a roundtrip invariant:
 // input — arbitrary/corrupted bytes; a document successfully opened and re-saved
-// by the library must reopen (invariant B1: own output is accepted).
-// main() takes a corpus file path in argv[1] (inputs are no longer hardcoded).
+// by the library must reopen (own output is accepted).
+// main() takes a corpus file path in argv[1].
 #include <ooxpress/ooxpress.hpp>
 
 #include <cstddef>

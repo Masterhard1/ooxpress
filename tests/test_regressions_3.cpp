@@ -1,12 +1,9 @@
-// Regression tests for fixes of the 3rd audit round (CORRECTIONS.md, items 1-3):
-//   - Item 1: struct/class TableStructureCache mismatch and signed MZ_DEFAULT_COMPRESSION —
-//     compile-time checks, covered by a build with OOXPRESS_STRICT_WARNINGS=ON (/W4 /WX);
-//   - Item 2: case-insensitivity of OPC paths on save — leak of word/Comments.xml after
-//     accept_all_revisions_and_strip_comments() and duplicate parts differing only in case;
-//   - Item 3: defaults of OOXPRESS_BUILD_TESTS/EXAMPLES/BENCHMARKS = PROJECT_IS_TOP_LEVEL,
-//     the Conan recipe, and LICENSE — build-system checks, outside this file.
+// Regression tests for OPC case-insensitive part handling and comment/revision sanitization:
+//   - word/Comments.xml (any case) must not leak after accept_all_revisions_and_strip_comments(),
+//     and saved packages must not contain duplicate parts differing only in case;
+//   - uppercase/mixed-case OPC part names and relationship resolution.
 #include "ooxpress/ooxpress.hpp"
-// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+// the shim renames all miniz symbols to ooxpress_*
 #include "ooxpress_miniz_prefix.h"
 
 #include <cctype>
@@ -85,7 +82,7 @@ std::string comments_xml_upper(std::string_view note_text) {
     return std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:comments {}>"
-        "<w:comment w:id=\"11\" w:author=\"Audit\" w:initials=\"AU\" w:date=\"2026-01-01T00:00:00Z\">"
+        "<w:comment w:id=\"11\" w:author=\"Reviewer\" w:initials=\"AU\" w:date=\"2026-01-01T00:00:00Z\">"
         "<w:p><w:r><w:t>{}</w:t></w:r></w:p>"
         "</w:comment>"
         "</w:comments>",
@@ -232,12 +229,12 @@ std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
 
-// ——— Item 2, scenario 1: sanitization does not leave word/Comments.xml (any case) ———
+// ——— Scenario 1: sanitization does not leave word/Comments.xml (any case) ———
 
 void run_sanitize_does_not_leak_uppercase_comments_part() {
     std::printf("-- sanitize does not leak uppercase word/Comments.xml\n");
     auto entries = base_entries();
-    entries.emplace_back("word/Comments.xml", comments_xml_upper("SecretAudit note"));
+    entries.emplace_back("word/Comments.xml", comments_xml_upper("Secret note"));
 
     const auto archive = build_docx(entries);
     TEST_CHECK(!archive.empty());
@@ -257,16 +254,16 @@ void run_sanitize_does_not_leak_uppercase_comments_part() {
     // Content of removed comments did not leak into any part of the cleaned archive
     for (const auto& [name, content] : list_all_parts(out)) {
         std::string_view sv(content);
-        TEST_CHECK(sv.find("SecretAudit note") == std::string_view::npos);
+        TEST_CHECK(sv.find("Secret note") == std::string_view::npos);
     }
 }
 
-// ——— Item 2, scenario 2: the word/comments.xml entry does not duplicate a source part ———
+// ——— Scenario 2: the word/comments.xml entry does not duplicate a source part ———
 
 void run_api_comment_writes_single_part() {
     std::printf("-- uppercase source comments part is not duplicated alongside saved comments\n");
     auto entries = base_entries(/*reference_comment=*/true);
-    entries.emplace_back("word/Comments.xml", comments_xml_upper("SecretAudit note"));
+    entries.emplace_back("word/Comments.xml", comments_xml_upper("Secret note"));
 
     const auto archive = build_docx(entries);
     TEST_CHECK(!archive.empty());
@@ -287,11 +284,11 @@ void run_api_comment_writes_single_part() {
     TEST_CHECK(!has_case_only_duplicates(out_entries));
 
     const std::string comments = extract_part(out, "word/comments.xml");
-    TEST_CHECK(comments.find("SecretAudit note") != std::string::npos);
+    TEST_CHECK(comments.find("Secret note") != std::string::npos);
     TEST_CHECK(comments.find("PublicReview note") != std::string::npos);
 }
 
-// ——— Item 2, scenario 3: the source part word/Styles.xml is not duplicated ———
+// ——— Scenario 3: the source part word/Styles.xml is not duplicated ———
 
 void run_uppercase_styles_part_not_duplicated() {
     std::printf("-- uppercase source word/Styles.xml part is not duplicated\n");

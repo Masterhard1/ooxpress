@@ -1,9 +1,9 @@
-// CORRECTIONS.md, пункт 8: ODR-изоляция vendored miniz при статической линковке.
-// Все экспортируемые символы miniz переименовываются префиксом ooxpress_ на уровне
-// препроцессора: определения в vendor/miniz/miniz.c и все вызовы внутри ooxpress
-// проходят через этот заголовок, поэтому в объектных файлах libooxpress нет
-// глобальных mz_* / tinfl_* / tdefl_* / miniz_* — приложение со своим miniz линкуется
-// без конфликтов (multiple definition / LNK2005).
+// ODR isolation of vendored miniz for static linking.
+// All exported miniz symbols are renamed with the ooxpress_ prefix at the preprocessor
+// level: definitions in vendor/miniz/miniz.c and all calls inside ooxpress go through
+// this header, so object files of libooxpress contain no global mz_* / tinfl_* / tdefl_* /
+// miniz_* symbols — an application using its own miniz links without conflicts
+// (multiple definition / LNK2005).
 #ifndef OOXPRESS_MINIZ_PREFIX_H
 #define OOXPRESS_MINIZ_PREFIX_H
 

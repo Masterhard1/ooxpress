@@ -1,14 +1,6 @@
-// Regression tests for fixes of the 4th audit round (CORRECTIONS.md, items 4-8):
-//   - Item 4: Second-Order Template Injection in table Mail Merge (fallback keys)
-//     and in DrawingML/VML (single-pass matching over non-overlapping positions);
-//   - Item 5: cross-document Paragraph — all Document methods return an error
-//     and do not mutate another DOM;
-//   - Item 6: the uid counter accounts for the numeric Target index of secondary .rels; charts
-//     of headers/footers survive a round-trip; header .rels in a subdirectory are found;
-//   - Item 7: nested table of >= 8 rows + set_text — no UAF; is_valid() of wrappers over
-//     removed nodes is false, other wrappers remain valid;
-//   - Item 8: ODR isolation of pugixml/miniz — link checks (see the tmp consumer project),
-//     not tested here.
+// Regression tests for template substitution safety, cross-document Paragraph checks,
+// secondary part relationships (images, charts, header .rels in subdirectories) and
+// wrapper invalidation after structural DOM removals.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 #include "ooxpress_miniz_prefix.h"
@@ -164,7 +156,7 @@ std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
 
-// ——— Item 4a: Mail Merge fallback keys are not re-run over substituted values ———
+// ——— Mail Merge fallback keys are not re-run over substituted values ———
 
 void run_mail_merge_no_second_order() {
     std::printf("-- mail merge: no second-order injection via fallback keys\n");
@@ -194,7 +186,7 @@ void run_mail_merge_no_second_order() {
     TEST_CHECK(domain_text.find("INJECTED") != std::string::npos);
 }
 
-// ——— Item 4b: DrawingML/VML — single-pass matching, a value is not expanded again ———
+// ——— DrawingML/VML — single-pass matching, a value is not expanded again ———
 
 void run_drawing_vml_no_second_order() {
     std::printf("-- drawing/vml: single-pass replacement, no chained expansion\n");
@@ -236,7 +228,7 @@ void run_drawing_vml_no_second_order() {
     TEST_CHECK(tp_text == "watermark:value-with-{{k2}}");
 }
 
-// ——— Item 5: a cross-document Paragraph is rejected, the foreign DOM is not mutated ———
+// ——— a cross-document Paragraph is rejected, the foreign DOM is not mutated ———
 
 void run_cross_document_paragraph_rejected() {
     std::printf("-- cross-document paragraph is rejected with InvalidArgument\n");
@@ -268,7 +260,7 @@ void run_cross_document_paragraph_rejected() {
     TEST_CHECK(!save_to_u8(doc2).empty());
 }
 
-// ——— Item 6: header in a subdirectory, uid by Target, secondary part chart ———
+// ——— header in a subdirectory, uid by Target, secondary part chart ———
 
 void run_secondary_parts_load_save() {
     std::printf("-- subdir header rels, uid from Target index, chart round-trip\n");
@@ -396,7 +388,7 @@ void run_secondary_parts_load_save() {
     TEST_CHECK(out_header.find("SubDirHeader") != std::string::npos);
 }
 
-// ——— Item 7a: nested table of >= 8 rows + set_text — no UAF, cache reset ———
+// ——— nested table of >= 8 rows + set_text — no UAF, cache reset ———
 
 void run_nested_table_set_text_no_uaf() {
     std::printf("-- nested table >=8 rows + cell set_text: no UAF, cache invalidated\n");
@@ -421,7 +413,7 @@ void run_nested_table_set_text_no_uaf() {
     TEST_CHECK(doc.paragraphs().front().text() == "before");
 }
 
-// ——— Item 7b: is_valid() of wrappers over removed nodes is false, other wrappers are valid ———
+// ——— is_valid() of wrappers over removed nodes is false, other wrappers are valid ———
 
 void run_wrapper_validity_after_removals() {
     std::printf("-- wrapper validity: removed nodes invalid, unrelated wrappers valid\n");

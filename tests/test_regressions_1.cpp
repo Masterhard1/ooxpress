@@ -1,8 +1,8 @@
-// Regression tests for fixes from CORRECTIONS.md.
-// Each block is marked with the number of the fix it guards against regression.
+// Regression tests for core library fixes (tables, text handling, round-trip, error paths).
+// Each block is marked with the behavior it guards against regression.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+// the shim renames all miniz symbols to ooxpress_*
 #include "ooxpress_miniz_prefix.h"
 
 #if defined(_WIN32)
@@ -1064,7 +1064,7 @@ int main() {
 #if defined(_WIN32)
     {
         const std::filesystem::path locked =
-            std::filesystem::temp_directory_path() / "ooxpress_corrections_locked.docx";
+            std::filesystem::temp_directory_path() / "ooxpress_locked_file.docx";
         {
             std::ofstream f(locked, std::ios::binary);
             f << "PK\x03\x04stub-not-a-real-zip";
@@ -1093,10 +1093,10 @@ int main() {
 #endif
 
     if (g_failures == 0) {
-        const char* ok = "[PASS] test_corrections passed successfully.\n";
+        const char* ok = "[PASS] test_regressions_1 passed successfully.\n";
         std::fwrite(ok, 1, std::strlen(ok), stdout);
         return 0;
     }
-    std::fprintf(stderr, "[FAIL] test_corrections: %d failures\n", g_failures);
+    std::fprintf(stderr, "[FAIL] test_regressions_1: %d failures\n", g_failures);
     return 1;
 }

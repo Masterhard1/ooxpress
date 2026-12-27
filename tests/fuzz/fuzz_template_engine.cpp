@@ -1,6 +1,6 @@
-// Template engine fuzzer with serialization (CORRECTIONS.md, block D): after render_template
-// the document must save and reopen (roundtrip invariant of the 1st-round fixes
-// for table Mail Merge and the current round for text normalization).
+// Template engine fuzzer with serialization: after render_template
+// the document must save and reopen, preserving table Mail Merge substitutions
+// and normalized text runs.
 // main() takes a corpus file path in argv[1].
 #include <ooxpress/ooxpress.hpp>
 

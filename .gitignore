@@ -19,16 +19,7 @@ Thumbs.db
 *.swp
 *.log
 
-# Audit: report, stress tests, audit builds, and temporary artifacts
-ОТЧЕТ.md
-audit_stress/
-build-audit-*/
-scratch_audit/
-tmp_audit/
+# Generated documents and scratch files
 *.docx
 *.tmp
 .tmp_*
-_fake.png
-_rich_roundtrip.docx
-asan_check*
-ubsan_check*

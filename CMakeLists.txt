@@ -93,8 +93,8 @@ endif()
 
 
 # The library uses std::shared_mutex / std::mutex: on Linux toolchains with old glibc
-# static linking requires thread flags — Threads::Threads is linked PRIVATE (CORRECTIONS.md,
-# item 11), so find_package is needed always, not only when building tests
+# static linking requires thread flags — Threads::Threads is linked PRIVATE,
+# so find_package is needed always, not only when building tests
 find_package(Threads REQUIRED)
 
 if(OOXPRESS_BUILD_TESTS)
@@ -605,17 +605,17 @@ if(OOXPRESS_BUILD_TESTS)
 
             test_opc_isolation
 
-            test_corrections
+            test_regressions_1
 
-            test_corrections_round2
+            test_regressions_2
 
-            test_corrections_round3
+            test_regressions_3
 
-            test_corrections_round4
+            test_regressions_4
 
-            test_corrections_round5
+            test_regressions_5
 
-            test_audit_fixes
+            test_regressions_6
 
     )
 
