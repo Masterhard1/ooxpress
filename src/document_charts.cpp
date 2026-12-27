@@ -1,4 +1,4 @@
-// Диаграммы и простые объекты: add_chart/charts/extract_chart_data,
+// Charts and simple objects: add_chart/charts/extract_chart_data,
 // add_text_box/add_equation/add_symbol/add_shape.
 #include "detail/document_impl.hpp"
 
@@ -24,8 +24,8 @@ using namespace detail;
 
 bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     if (!m_impl || !target_paragraph) return false;
-    // Диаграмма и её связь живут в этом документе: чужой абзац-якорь вставил бы
-    // ссылку на несуществующую часть в DOM чужого документа
+    // The chart and its relationship live in this document: a foreign anchor paragraph would insert
+    // a reference to a nonexistent part into another document's DOM
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return false;
@@ -64,7 +64,7 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     } else if (chart.type == ChartType::Line) {
         xml += "      <c:lineChart>\n        <c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>\n";
     } else {
-        // По dml-chart.xsd (CT_PieChart): c:varyColors идет ДО c:ser, а c:firstSliceAng — строго ПОСЛЕ всех c:ser
+        // Per dml-chart.xsd (CT_PieChart): c:varyColors goes BEFORE c:ser, and c:firstSliceAng goes strictly AFTER all c:ser
         xml += "      <c:pieChart>\n        <c:varyColors val=\"1\"/>\n";
     }
 
@@ -214,8 +214,8 @@ std::vector<ChartInfo> Document::charts() const {
 
 ChartData Document::extract_chart_data(std::string_view rel_id_or_archive_path) const {
     if (!m_impl) return ChartData{};
-    // Данные парсились один раз при создании записи (load_from_zip_reader / add_chart) —
-    // здесь только поиск записи и копирование готового результата
+    // Data was parsed once when the record was created (load_from_zip_reader / add_chart) —
+    // here there is only the record lookup and copying of the ready result
     if (const Impl::EmbeddedChart* c = m_impl->find_chart(rel_id_or_archive_path)) {
         ChartData cd = c->parsed;
         cd.width_px = c->width_px;

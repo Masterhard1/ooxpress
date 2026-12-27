@@ -1,5 +1,5 @@
-// Титульная страница и оглавление: add_cover_page / add_table_of_contents /
-// refresh_table_of_contents и Document::Impl::refresh_tables_of_contents.
+// Cover page and table of contents: add_cover_page / add_table_of_contents /
+// refresh_table_of_contents and Document::Impl::refresh_tables_of_contents.
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -47,9 +47,9 @@ void Document::add_cover_page(const CoverPageData& data) {
             }
             auto p_info = add_paragraph();
             p_info.set_spacing(120.0, 4.0);
-            if (!data.author.empty()) p_info.add_run(std::format("Автор: {}\n", data.author), {.bold = true});
-            if (!data.organization.empty()) p_info.add_run(std::format("Организация: {}\n", data.organization));
-            if (!data.date.empty()) p_info.add_run(std::format("Дата: {}", data.date));
+            if (!data.author.empty()) p_info.add_run(std::format("Author: {}\n", data.author), {.bold = true});
+            if (!data.organization.empty()) p_info.add_run(std::format("Organization: {}\n", data.organization));
+            if (!data.date.empty()) p_info.add_run(std::format("Date: {}", data.date));
             break;
         }
         case CoverPageStyle::Corporate: {
@@ -72,12 +72,12 @@ void Document::add_cover_page(const CoverPageData& data) {
                 p_abs.set_spacing(0.0, 30.0);
             }
             Table tbl = add_table(3, 2);
-            tbl.cell(0, 0).set_text("Автор:", {.bold = true});
+            tbl.cell(0, 0).set_text("Author:", {.bold = true});
             tbl.cell(0, 1).set_text(data.author);
-            tbl.cell(1, 0).set_text("Дата выпуска:", {.bold = true});
+            tbl.cell(1, 0).set_text("Release date:", {.bold = true});
             tbl.cell(1, 1).set_text(data.date);
-            tbl.cell(2, 0).set_text("Статус:", {.bold = true});
-            tbl.cell(2, 1).set_text("Утверждено");
+            tbl.cell(2, 0).set_text("Status:", {.bold = true});
+            tbl.cell(2, 1).set_text("Approved");
             break;
         }
         case CoverPageStyle::Elegant: {
@@ -132,8 +132,8 @@ void Document::add_cover_page(const CoverPageData& data) {
             if (!data.author.empty() || !data.date.empty()) {
                 auto p_meta = add_paragraph();
                 p_meta.set_spacing(60.0, 0.0);
-                if (!data.author.empty()) p_meta.add_run(std::format("Разработчик: {}\n", data.author), {.bold = true});
-                if (!data.date.empty()) p_meta.add_run(std::format("Редакция от: {}", data.date));
+                if (!data.author.empty()) p_meta.add_run(std::format("Developer: {}\n", data.author), {.bold = true});
+                if (!data.date.empty()) p_meta.add_run(std::format("Revision of: {}", data.date));
             }
             break;
         }
@@ -170,8 +170,8 @@ void Document::add_table_of_contents(std::string_view title, int max_level, cons
     m_impl->ensure_body_initialized();
     const int clamped_level = std::clamp(max_level, 1, 9);
 
-    // TOC как поле Word: без <w:updateFields w:val="true"/> в settings.xml Word
-    // не пересчитает оглавление при открытии (см. документацию Document.hpp).
+    // TOC as a Word field: without <w:updateFields w:val="true"/> in settings.xml, Word
+    // will not recalculate the table of contents on open (see the Document.hpp documentation).
     m_impl->m_update_fields_on_open = true;
 
     pugi::xml_node sect = m_impl->sect_pr();
@@ -210,7 +210,7 @@ void Document::add_table_of_contents(std::string_view title, int max_level, cons
 
     pugi::xml_node r_placeholder = toc_p.append_child("w:r");
     TextRun placeholder_run(to_handle(r_placeholder), self_anchor());
-    placeholder_run.set_text("Оглавление будет автоматически сформировано при открытии документа.");
+    placeholder_run.set_text("The table of contents will be generated automatically when the document is opened.");
     placeholder_run.set_italic(true);
     placeholder_run.set_color("595959");
 
@@ -244,16 +244,16 @@ void Document::Impl::refresh_tables_of_contents() {
     std::vector<CollectedHeading> headings;
 
     int current_page = 1;
-    // Отложенный учёт разрывов разделов (ECMA-376 §17.6.22): w:type внутри pPr/w:sectPr
-    // описывает, как НАЧИНАЕТСЯ секция, которую этот sectPr ЗАКРЫВАЕТ. Граница секции —
-    // конец её последнего абзаца, поэтому прирост страницы относится к СЛЕДУЮЩЕЙ секции
-    // и определяется ЕЁ собственным sectPr (следующим по документу). Заголовки текущей
-    // секции буферизуются и корректируются, когда встречается её собственный sectPr.
+    // Deferred accounting of section breaks (ECMA-376 §17.6.22): w:type inside pPr/w:sectPr
+    // describes how the section that this sectPr CLOSES STARTS. The section boundary is
+    // the end of its last paragraph, so the page increase belongs to the NEXT section
+    // and is determined by ITS own sectPr (the next one in the document). Headings of the current
+    // section are buffered and adjusted when its own sectPr is encountered.
     std::vector<std::size_t> pending_heading_indices;
     bool first_section = true;
     auto apply_section_start_type = [&](std::string_view sect_type) {
         if (first_section) {
-            // У первой секции нет предыдущей — её w:type ни на что не влияет
+            // The first section has no predecessor — its w:type has no effect
             first_section = false;
         } else if (sect_type != "continuous") {
             for (const std::size_t idx : pending_heading_indices) {
@@ -279,8 +279,8 @@ void Document::Impl::refresh_tables_of_contents() {
                     htext.pop_back();
                 }
                 if (!htext.empty()) {
-                    // Служебные закладки (например, _GoBack) не годятся для гиперссылки TOC:
-                    // предпочитаем закладки _Toc*, иначе первую неслужебную.
+                    // Service bookmarks (e.g. _GoBack) are not suitable for a TOC hyperlink:
+                    // prefer _Toc* bookmarks, otherwise the first non-service one.
                     std::string anchor;
                     std::string fallback_anchor;
                     for (pugi::xml_node bm : child.children("w:bookmarkStart")) {
@@ -329,12 +329,12 @@ void Document::Impl::refresh_tables_of_contents() {
                 apply_section_start_type(sect.child("w:type").attribute("w:val").as_string("nextPage"));
             }
         } else if (cname == "w:sectPr") {
-            // Завершающая sectPr уровня body закрывает последнюю секцию документа
+            // The trailing body-level sectPr closes the last section of the document
             apply_section_start_type(child.child("w:type").attribute("w:val").as_string("nextPage"));
         }
     }
 
-    // Вычисляем реальную ширину текстовой области для правого таба номеров страниц
+    // Compute the real text area width for the right tab of page numbers
     auto compute_tab_pos_twips = [&](pugi::xml_node sdt_node) -> long long {
         pugi::xml_node sect;
         for (pugi::xml_node sib = sdt_node.next_sibling(); sib; sib = sib.next_sibling()) {
@@ -408,8 +408,8 @@ void Document::Impl::refresh_tables_of_contents() {
         }
 
         if (filtered.empty()) {
-            // Заголовков под запрошенный уровень нет: вместо устаревших записей
-            // оставляем поле TOC с заглушкой, чтобы Word мог пересчитать его при открытии.
+            // No headings for the requested level: instead of stale entries,
+            // leave the TOC field with a placeholder so that Word can recalculate it on open.
             pugi::xml_node p = sdtContent.append_child("w:p");
             pugi::xml_node r_begin = p.append_child("w:r");
             ensure_attr(r_begin.append_child("w:fldChar"), "w:fldCharType") = "begin";
@@ -423,7 +423,7 @@ void Document::Impl::refresh_tables_of_contents() {
             ensure_attr(r_sep.append_child("w:fldChar"), "w:fldCharType") = "separate";
 
             TextRun placeholder_run(to_handle(p.append_child("w:r")), m_self->self_anchor());
-            placeholder_run.set_text("Заголовки соответствующего уровня не найдены.");
+            placeholder_run.set_text("No headings of the requested level were found.");
             placeholder_run.set_italic(true);
             placeholder_run.set_color("595959");
 

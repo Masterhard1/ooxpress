@@ -1,5 +1,5 @@
-// Шаблонизатор: replace_text/replace_all, табличный Mail-Merge и render_template
-// (подстановка {{...}}-плейсхолдеров, включая DrawingML/VML).
+// Template engine: replace_text/replace_all, table Mail-Merge, and render_template
+// (substitution of {{...}} placeholders, including DrawingML/VML).
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -24,10 +24,10 @@ using namespace detail;
 
 namespace {
 
-// Однопроходная замена списка плейсхолдеров в строке: все вхождения собираются по позициям
-// ИСХОДНОЙ строки (как в Paragraph::replace_all), а собранная строка формируется за один
-// проход. Подставленные значения никогда не сканируются повторно — second-order раскрытие
-// «значение {{k1}} содержит {{k2}}» невозможно независимо от порядка пар
+// Single-pass replacement of a placeholder list in a string: all occurrences are collected by positions
+// of the ORIGINAL string (as in Paragraph::replace_all), and the resulting string is built in one
+// pass. Substituted values are never scanned again — second-order expansion of
+// "value {{k1}} contains {{k2}}" is impossible regardless of the pair order
 [[nodiscard]] std::size_t replace_all_pairs_in_string(
     std::string& str,
     std::span<const std::pair<std::string_view, std::string_view>> pairs) {
@@ -42,8 +42,8 @@ namespace {
     for (std::size_t pi = 0; pi < pairs.size(); ++pi) {
         const auto& [ph, repl] = pairs[pi];
         if (ph.empty()) continue;
-        // Замена со встроенным NUL не выполняется (плейсхолдер остаётся на месте) — та же
-        // семантика, что и в Paragraph::replace_all
+        // A replacement with an embedded NUL is not performed (the placeholder stays in place) — the same
+        // semantics as in Paragraph::replace_all
         if (repl.find('\0') != std::string_view::npos) continue;
         std::size_t search_pos = 0;
         while ((search_pos = str.find(ph, search_pos)) != std::string::npos) {
@@ -64,7 +64,7 @@ namespace {
     std::size_t copy_pos = 0;
     std::size_t count = 0;
     for (const auto& m : matches) {
-        if (m.pos < current_end) continue; // пересекается с уже принятым матчем
+        if (m.pos < current_end) continue; // overlaps an already accepted match
         result.append(str, copy_pos, m.pos - copy_pos);
         result.append(pairs[m.pair_index].second);
         copy_pos = m.pos + m.length;
@@ -76,7 +76,7 @@ namespace {
     return count;
 }
 
-// Безопасная итеративная замена плейсхолдеров в DrawingML (<a:t>) и VML (<v:textpath string="..."/>) без XPath
+// Safe iterative placeholder replacement in DrawingML (<a:t>) and VML (<v:textpath string="..."/>) without XPath
 [[nodiscard]] bool is_inside_cloned_row(pugi::xml_node node,
                                         const std::unordered_set<const void*>& cloned_rows) noexcept {
     if (cloned_rows.empty()) return false;
@@ -133,14 +133,14 @@ namespace {
     return result;
 }
 
-// Перегенерирует уникальные ID в клонированной строке таблицы: wp:docPr/@id, pic:cNvPr/@id
-// и пары w:bookmarkStart/w:bookmarkEnd. Без этого все копии строки содержат одинаковые ID
-// drawing-объектов и закладок, и Word считает документ повреждённым.
+// Regenerates unique IDs in a cloned table row: wp:docPr/@id, pic:cNvPr/@id
+// and w:bookmarkStart/w:bookmarkEnd pairs. Without this, all copies of the row contain identical IDs
+// of drawing objects and bookmarks, and Word treats the document as corrupted.
 void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& anchor) {
     if (!tr) return;
     Document* doc = detail::anchor_get_owner(anchor.raw_block());
 
-    // Старый id закладки -> новый (для согласованного обновления bookmarkEnd)
+    // Old bookmark id -> new (for consistent bookmarkEnd update)
     std::unordered_map<std::string, std::string> bookmark_id_map;
 
     for_each_descendant(tr, [&](pugi::xml_node cur) {
@@ -213,12 +213,12 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     if (!open_tag.empty()) tag_cleanup_pairs.emplace_back(open_tag, "");
     if (!close_tag.empty()) tag_cleanup_pairs.emplace_back(close_tag, "");
 
-    // Основные и fallback-подстановки передаются ЕДИНЫМ списком в один вызов replace_all:
-    // матчинг идёт по позициям исходного текста (Paragraph::replace_all и
-    // replace_all_pairs_in_string), поэтому значение, подставленное для одного ключа,
-    // не сканируется повторно — second-order injection («{{email}}» = «ceo@domain.com»,
-    // «@domain» = «INJECTED» => «ceoINJECTED.com») невозможна. В абзаце могут соседствовать
-    // и {{key}}, и $key — срабатывание одного не отменяет другое, оба матчатся независимо
+    // Primary and fallback substitutions are passed as a SINGLE list to one replace_all call:
+    // matching is done by positions in the original text (Paragraph::replace_all and
+    // replace_all_pairs_in_string), so a value substituted for one key is
+    // not scanned again — second-order injection ("{{email}}" = "ceo@domain.com",
+    // "@domain" = "INJECTED" => "ceoINJECTED.com") is impossible. In a paragraph, both {{key}}
+    // and $key may coexist — one firing does not cancel the other, both are matched independently
     std::vector<std::pair<std::string_view, std::string_view>> substitution_pairs;
     substitution_pairs.reserve(primary_pairs.size() + fallback_prefix_pairs.size());
     substitution_pairs.insert(substitution_pairs.end(), primary_pairs.begin(), primary_pairs.end());
@@ -234,8 +234,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
                 count += para.replace_all(substitution_pairs);
             }
         }
-        // Данные строки подставляются и в текст DrawingML/VML (надписи, WordArt),
-        // который не является содержимым абзацев.
+        // Row data is substituted into DrawingML/VML text (labels, WordArt) as well,
+        // which is not paragraph content.
         if (!substitution_pairs.empty()) {
             count += replace_in_drawing_and_vml(tr, substitution_pairs);
         }
@@ -255,7 +255,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     return count;
 }
 
-// Безопасный рекурсивный обход таблиц без кеширования удаляемых вложенных <w:tbl> (защита от Heap UAF)
+// Safe recursive table traversal without caching removed nested <w:tbl> (Heap UAF protection)
 [[nodiscard]] std::size_t process_table_mail_merge_in_node(
     pugi::xml_node node,
     std::string_view open_tag,
@@ -323,7 +323,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
             }
 
             for (pugi::xml_node tmpl_tr : template_rows) {
-                // Tombstone удаляемых строк шаблона: обёртки на их узлы становятся невалидными
+                // Tombstone of removed template rows: wrappers on their nodes become invalid
                 anchor_retire_subtree(anchor.raw_block(), tmpl_tr);
                 tbl.remove_child(tmpl_tr);
             }
@@ -347,7 +347,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
         }
     }
 
-    // Рекурсивно спускаемся в дочерние узлы уже после модификации строк текущей таблицы
+    // Recursively descend into child nodes only after modifying the rows of the current table
     for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
         total_cloned_rows += process_table_mail_merge_in_node(
             child, open_tag, close_tag, rows_data, global_fallbacks, out_cloned_rows, anchor, depth + 1);
@@ -416,7 +416,7 @@ std::size_t Document::replace_all(const std::unordered_map<std::string, std::str
 std::size_t Document::merge_table_rows(std::string_view block_name,
                                        std::span<const TemplateRowData> rows_data) {
     if (!m_impl || block_name.empty()) return 0;
-    // Табличный Merge клонирует и удаляет <w:tr> напрямую в DOM — кэш структуры таблиц устаревает
+    // Table Merge clones and removes <w:tr> directly in the DOM — the table structure cache becomes stale
     m_impl->m_table_cache.clear();
 
     std::string clean_name(block_name);
@@ -442,8 +442,8 @@ std::size_t Document::merge_table_rows(std::string_view block_name,
                 *entry.xml_doc, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor());
         }
     }
-    // Строки шаблона удалены из DOM: сбрасываем кэш структуры таблиц и инкрементируем
-    // эпоху DOM (обёртки на удалённые строки/ячейки становятся висячими)
+    // Template rows have been removed from the DOM: reset the table structure cache and increment
+    // the DOM epoch (wrappers on removed rows/cells become dangling)
     m_impl->invalidate_dom_caches();
     return total_cloned;
 }
@@ -452,13 +452,13 @@ std::size_t Document::render_template(
     const std::unordered_map<std::string, std::string>& global_replacements,
     const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks) {
     if (!m_impl) return 0;
-    // Табличные блоки клонируют и удаляют <w:tr> напрямую в DOM — кэш структуры таблиц устаревает
+    // Table blocks clone and remove <w:tr> directly in the DOM — the table structure cache becomes stale
     m_impl->m_table_cache.clear();
     std::size_t total_ops = 0;
     std::unordered_set<const void*> cloned_rows;
 
-    // 1. Клонируем табличные блоки с одновременной однопроходной подстановкой полей строки и глобальных полей
-    // (предотвращает Second-Order Template Injection, когда данные строки содержат текст вида {{global_key}})
+    // 1. Clone table blocks with simultaneous single-pass substitution of row fields and global fields
+    // (prevents Second-Order Template Injection when row data contains text like {{global_key}})
     for (const auto& [block_name, rows] : table_blocks) {
         if (block_name.empty()) continue;
         std::string clean_name(block_name);
@@ -484,11 +484,11 @@ std::size_t Document::render_template(
         }
     }
 
-    // Строки шаблона удалены из DOM: сбрасываем кэш структуры таблиц и инкрементируем
-    // эпоху DOM (обёртки на удалённые строки/ячейки становятся висячими)
+    // Template rows have been removed from the DOM: reset the table structure cache and increment
+    // the DOM epoch (wrappers on removed rows/cells become dangling)
     m_impl->invalidate_dom_caches();
 
-    // 2. Выполняем глобальную замену во всех остальных узлах документа, пропуская уже заполненные клонированные строки
+    // 2. Perform global replacement in all other document nodes, skipping already filled cloned rows
     if (!global_replacements.empty()) {
         std::vector<std::pair<std::string_view, std::string_view>> pairs;
         pairs.reserve(global_replacements.size());
@@ -503,8 +503,8 @@ std::size_t Document::render_template(
                         total_ops += Paragraph(to_handle(p_node), self_anchor()).replace_all(pairs);
                     }
                 }
-                // Клонированные строки уже заполнены данными строки — глобальная замена
-                // в их DrawingML/VML не выполняется (защита от Second-Order Template Injection).
+                // Cloned rows are already filled with row data — global replacement
+                // in their DrawingML/VML is not performed (Second-Order Template Injection protection).
                 total_ops += replace_in_drawing_and_vml(root, pairs, &cloned_rows);
             };
 

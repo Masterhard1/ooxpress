@@ -1,4 +1,4 @@
-// Содержимое: гиперссылки, закладки и изображения (вставка и извлечение).
+// Content: hyperlinks, bookmarks, and images (insertion and extraction).
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -27,14 +27,14 @@ TextRun Document::add_hyperlink(Paragraph target_paragraph,
                                 const TextStyle& style,
                                 std::string_view tooltip) {
     if (!m_impl || !target_paragraph) return TextRun{};
-    // Связь регистрируется в rels этого документа: чужой абзац-якорь вставил бы
-    // в чужой DOM ссылку на несуществующую здесь связь
+    // The relationship is registered in this document's rels: a foreign anchor paragraph would insert
+    // a reference to a relationship that does not exist here into another DOM
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return TextRun{};
     }
-    // Проверка ДО мутаций DOM, выделения ID и регистрации связи: иначе метод оставит
-    // осиротевшую связь и частично изменит DOM при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    // Check BEFORE DOM mutations, ID allocation, and relationship registration: otherwise the method
+    // leaves an orphaned relationship and partially modifies the DOM when the text is rejected (CORRECTIONS.md, item 10)
     if (report_embedded_nul(text, m_impl->m_active_anchor) ||
         report_embedded_nul(url, m_impl->m_active_anchor)) {
         return TextRun{};
@@ -98,7 +98,7 @@ Paragraph Document::add_internal_hyperlink(std::string_view text,
 
 int Document::add_bookmark(Paragraph target_paragraph, std::string_view bookmark_name) {
     if (!m_impl || !target_paragraph) return -1;
-    // Закладка вставляется в DOM абзаца-якоря: чужой абзац скрыто мутировал бы чужой документ
+    // The bookmark is inserted into the anchor paragraph's DOM: a foreign paragraph would silently mutate another document
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
@@ -208,8 +208,8 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
         m_impl->set_error(ErrorCode::InvalidArgument, "invalid image data or target paragraph for image insertion");
         return false;
     }
-    // Картинка и её связь записываются в этот документ: чужой абзац-якорь вставил бы
-    // в чужой DOM ссылку на несуществующую здесь картинку
+    // The image and its relationship are written to this document: a foreign anchor paragraph would insert
+    // a reference to an image that does not exist here into another DOM
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return false;
@@ -307,10 +307,10 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
     if (!m_impl) return {};
     std::string resolved_archive_path;
 
-    // rel_id уникален только внутри своей части OPC (document.xml, footnotes.xml, ...):
-    // «rId1» может указывать на разные картинки в document.xml.rels и footnotes.xml.rels,
-    // а footnotes.xml.rels загружается раньше. Приоритет — связи document.xml;
-    // archive_path и target_in_word глобально уникальны и матчатся напрямую.
+    // rel_id is unique only within its OPC part (document.xml, footnotes.xml, ...):
+    // "rId1" may point to different images in document.xml.rels and footnotes.xml.rels,
+    // and footnotes.xml.rels is loaded earlier. Priority — the document.xml relationships;
+    // archive_path and target_in_word are globally unique and are matched directly.
     const auto* preferred = static_cast<const Impl::EmbeddedMedia*>(nullptr);
     const auto* candidate = static_cast<const Impl::EmbeddedMedia*>(nullptr);
     for (const auto& m : m_impl->m_media) {

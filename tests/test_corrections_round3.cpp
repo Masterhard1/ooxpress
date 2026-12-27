@@ -1,12 +1,12 @@
-// Регрессионные тесты на исправления 3-го раунда аудита (CORRECTIONS.md, пункты 1-3):
-//   - Пункт 1: несоответствие struct/class TableStructureCache и знаковый MZ_DEFAULT_COMPRESSION —
-//     проверки времени компиляции, покрываются сборкой с DOCXLITE_STRICT_WARNINGS=ON (/W4 /WX);
-//   - Пункт 2: регистронезависимость OPC-путей при save — утечка word/Comments.xml после
-//     accept_all_revisions_and_strip_comments() и дубликаты частей, различающиеся только регистром;
-//   - Пункт 3: дефолты DOCXLITE_BUILD_TESTS/EXAMPLES/BENCHMARKS = PROJECT_IS_TOP_LEVEL,
-//     рецепт Conan и LICENSE — проверки системы сборки, вне этого файла.
+// Regression tests for fixes of the 3rd audit round (CORRECTIONS.md, items 1-3):
+//   - Item 1: struct/class TableStructureCache mismatch and signed MZ_DEFAULT_COMPRESSION —
+//     compile-time checks, covered by a build with DOCXLITE_STRICT_WARNINGS=ON (/W4 /WX);
+//   - Item 2: case-insensitivity of OPC paths on save — leak of word/Comments.xml after
+//     accept_all_revisions_and_strip_comments() and duplicate parts differing only in case;
+//   - Item 3: defaults of DOCXLITE_BUILD_TESTS/EXAMPLES/BENCHMARKS = PROJECT_IS_TOP_LEVEL,
+//     the Conan recipe, and LICENSE — build-system checks, outside this file.
 #include "docxlite/docxlite.hpp"
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 
 #include <cctype>
@@ -52,8 +52,8 @@ std::string minimal_root_rels() {
 }
 
 std::string minimal_document_xml(bool reference_comment = false) {
-    // reference_comment=true добавляет якорь комментария w:id="11" — без него purge_unused_resources
-    // при save удаляет осиротевший комментарий из word/comments.xml (штатное поведение библиотеки)
+    // reference_comment=true adds a comment anchor w:id="11" — without it purge_unused_resources
+    // on save removes the orphaned comment from word/comments.xml (normal library behavior)
     const char* anchor = reference_comment
         ? "<w:commentRangeStart w:id=\"11\"/>"
           "<w:r><w:t>Hello</w:t></w:r>"
@@ -78,9 +78,9 @@ std::string content_types_xml(std::string_view extra = {}) {
         extra);
 }
 
-// Часть комментариев с именем в верхнем регистре: OPC-пути регистронезависимы, поэтому Word
-// считает её полноценным word/comments.xml, а mz_zip_reader_locate_file(flags=0) находит её
-// при поиске "word/comments.xml"
+// The comments part with an uppercase name: OPC paths are case-insensitive, so Word
+// treats it as a full word/comments.xml, and mz_zip_reader_locate_file(flags=0) finds it
+// when searching for "word/comments.xml"
 std::string comments_xml_upper(std::string_view note_text) {
     return std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -198,7 +198,7 @@ bool ci_equals(std::string_view a, std::string_view b) noexcept {
     return true;
 }
 
-// Сколько записей архива совпадает с name без учёта регистра
+// How many archive entries match name case-insensitively
 std::size_t count_entries_ci(const std::vector<std::string>& entries, std::string_view name) {
     std::size_t n = 0;
     for (const auto& e : entries) {
@@ -207,7 +207,7 @@ std::size_t count_entries_ci(const std::vector<std::string>& entries, std::strin
     return n;
 }
 
-// Есть ли в архиве две различные записи, совпадающие без учёта регистра (дубликаты OPC-частей)
+// Whether the archive contains two distinct entries matching case-insensitively (duplicate OPC parts)
 bool has_case_only_duplicates(const std::vector<std::string>& entries) {
     for (std::size_t i = 0; i < entries.size(); ++i) {
         for (std::size_t j = i + 1; j < entries.size(); ++j) {
@@ -217,8 +217,8 @@ bool has_case_only_duplicates(const std::vector<std::string>& entries) {
     return false;
 }
 
-// Части исходника, которые save обязан переписать сам, — их имена в тестовых архивах
-// совпадают с литералами save, поэтому копирование-остаток на них не влияет
+// Source parts that save must rewrite itself — their names in the test archives
+// match the save literals, so the leftover copying does not affect them
 std::vector<std::pair<std::string, std::string>> base_entries(bool reference_comment = false) {
     return {
         {"[Content_Types].xml", content_types_xml()},
@@ -232,7 +232,7 @@ std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
 
-// ——— Пункт 2, сценарий 1: санитизация не оставляет word/Comments.xml (любой регистр) ———
+// ——— Item 2, scenario 1: sanitization does not leave word/Comments.xml (any case) ———
 
 void run_sanitize_does_not_leak_uppercase_comments_part() {
     std::printf("-- sanitize does not leak uppercase word/Comments.xml\n");
@@ -244,7 +244,7 @@ void run_sanitize_does_not_leak_uppercase_comments_part() {
 
     docxlite::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
-    TEST_CHECK(!doc.comments().empty()); // часть найдена и загружена (регистронезависимый поиск)
+    TEST_CHECK(!doc.comments().empty()); // part found and loaded (case-insensitive lookup)
 
     doc.accept_all_revisions_and_strip_comments();
 
@@ -254,14 +254,14 @@ void run_sanitize_does_not_leak_uppercase_comments_part() {
     const auto out_entries = list_entries(out);
     TEST_CHECK(count_entries_ci(out_entries, "word/comments.xml") == 0);
 
-    // Контент удалённых комментариев не просочился ни в одну часть очищенного архива
+    // Content of removed comments did not leak into any part of the cleaned archive
     for (const auto& [name, content] : list_all_parts(out)) {
         std::string_view sv(content);
         TEST_CHECK(sv.find("SecretAudit note") == std::string_view::npos);
     }
 }
 
-// ——— Пункт 2, сценарий 2: запись word/comments.xml не дублирует часть исходника ———
+// ——— Item 2, scenario 2: the word/comments.xml entry does not duplicate a source part ———
 
 void run_api_comment_writes_single_part() {
     std::printf("-- uppercase source comments part is not duplicated alongside saved comments\n");
@@ -273,7 +273,7 @@ void run_api_comment_writes_single_part() {
 
     docxlite::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
-    TEST_CHECK(doc.comments().size() == 1); // комментарий исходника загружен
+    TEST_CHECK(doc.comments().size() == 1); // source comment loaded
 
     const auto paras = doc.paragraphs();
     TEST_CHECK(!paras.empty());
@@ -291,7 +291,7 @@ void run_api_comment_writes_single_part() {
     TEST_CHECK(comments.find("PublicReview note") != std::string::npos);
 }
 
-// ——— Пункт 2, сценарий 3: part word/Styles.xml исходника не задваивается ———
+// ——— Item 2, scenario 3: the source part word/Styles.xml is not duplicated ———
 
 void run_uppercase_styles_part_not_duplicated() {
     std::printf("-- uppercase source word/Styles.xml part is not duplicated\n");

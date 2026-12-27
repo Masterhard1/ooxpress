@@ -5,7 +5,7 @@
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
@@ -92,7 +92,7 @@ std::vector<std::byte> build_custom_zip(const char* rel_target,
 } // namespace
 
 int main() {
-    // 0. Проверка отсутствия Heap Use-After-Free у всех оберток (включая TextRun) после разрушения ~Document()
+    // 0. Check that all wrappers (including TextRun) have no Heap Use-After-Free after ~Document()
     {
         docxlite::Paragraph dangling_para;
         docxlite::TextRun dangling_run;
@@ -101,7 +101,7 @@ int main() {
         {
             docxlite::Document temp_doc;
             temp_doc.create_empty();
-            dangling_para = temp_doc.add_paragraph("Временный абзац");
+            dangling_para = temp_doc.add_paragraph("Temporary paragraph");
             dangling_run = dangling_para.runs().front();
             dangling_table = temp_doc.add_table(1, 1);
             dangling_section = temp_doc.last_section();
@@ -110,7 +110,7 @@ int main() {
             TEST_CHECK(dangling_table.is_valid());
             TEST_CHECK(dangling_section.is_valid());
         }
-        // temp_doc уничтожен — все дескрипторы обязаны безопасно вернуть is_valid() == false
+        // temp_doc is destroyed — all handles must safely return is_valid() == false
         TEST_CHECK(!dangling_para.is_valid());
         TEST_CHECK(!dangling_run.is_valid());
         TEST_CHECK(!dangling_table.is_valid());
@@ -120,13 +120,13 @@ int main() {
         TEST_CHECK(dangling_table.row_count() == 0);
     }
 
-    // 1. Тестирование Bidirectional DOM, стилей, сносок, ревизий, таблиц и изоляции секций
+    // 1. Testing Bidirectional DOM, styles, footnotes, revisions, tables, and section isolation
     std::vector<std::byte> mem_archive_step1;
     {
         docxlite::Document doc;
         doc.create_empty();
 
-        // Проверка защиты от нулевых размеров таблицы и матрицы OMML
+        // Check protection against zero-size tables and OMML matrices
         auto bad_tbl = doc.add_table(0, 2);
         TEST_CHECK(!bad_tbl.is_valid());
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
@@ -143,27 +143,27 @@ int main() {
         });
         TEST_CHECK(doc.has_style("GOSTQuote"));
 
-        auto p1 = doc.add_paragraph("Абзац 1");
+        auto p1 = doc.add_paragraph("Paragraph 1");
         p1.set_alignment(docxlite::Alignment::Center);
         p1.set_style_id("GOSTQuote");
-        auto p2 = doc.add_paragraph("Абзац 2");
-        auto p0 = doc.insert_paragraph_before(p1, "Абзац 0 (вставлен перед 1)", {.bold = true, .color_hex = "C00000"});
-        auto p1_5 = doc.insert_paragraph_after(p1, "Абзац 1.5 (вставлен после 1)");
+        auto p2 = doc.add_paragraph("Paragraph 2");
+        auto p0 = doc.insert_paragraph_before(p1, "Paragraph 0 (inserted before 1)", {.bold = true, .color_hex = "C00000"});
+        auto p1_5 = doc.insert_paragraph_after(p1, "Paragraph 1.5 (inserted after 1)");
         (void)p0;
         (void)p1_5;
         TEST_CHECK(doc.remove_paragraph(p2));
 
-        const int fn_id = p1.add_footnote("Текст постраничной сноски");
-        const int en_id = p1.add_endnote("Текст концевой сноски");
-        const int cm_id = p1.add_comment("Замечание рецензента", "Архитектор", "АР");
+        const int fn_id = p1.add_footnote("Footnote text");
+        const int en_id = p1.add_endnote("Endnote text");
+        const int cm_id = p1.add_comment("Reviewer comment", "Architect", "AR");
         TEST_CHECK(fn_id == 1);
         TEST_CHECK(en_id == 1);
         TEST_CHECK(cm_id == 1);
 
         pugi::xml_node ins_node = p1.raw_node().append_child("w:ins");
-        ins_node.append_child("w:r").append_child("w:t").text().set(" [Добавлено в ревизии]");
+        ins_node.append_child("w:r").append_child("w:t").text().set(" [Added in revision]");
         pugi::xml_node del_node = p1.raw_node().append_child("w:del");
-        del_node.append_child("w:r").append_child("w:delText").text().set(" [Удаленный текст]");
+        del_node.append_child("w:r").append_child("w:delText").text().set(" [Deleted text]");
 
         auto tbl = doc.add_table(3, 2);
         tbl.set_column_widths({150.0, 200.0});
@@ -179,28 +179,28 @@ int main() {
         TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
 
         auto p_img = doc.add_paragraph();
-        // Проверка санитизации расширения изображения (Path Traversal в extension должен отбрасываться)
+        // Check image extension sanitization (Path Traversal in extension must be dropped)
         TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "../../png", 32.0, 32.0));
 
-        // Изображение внутри верхнего колонтитула первой секции
+        // Image inside the header of the first section
         auto hdr = doc.header();
-        auto hdr_p = hdr.add_paragraph("Колонтитул секции 1: ");
+        auto hdr_p = hdr.add_paragraph("Section 1 header: ");
         TEST_CHECK(doc.add_image_from_memory(hdr_p, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
 
-        // Разрыв раздела: колонтитул второй секции должен быть изолирован от первой
+        // Section break: the header of the second section must be isolated from the first
         doc.add_section_break(docxlite::PageOrientation::Landscape);
         auto hdr2 = doc.header();
-        hdr2.add_paragraph("Колонтитул секции 2");
+        hdr2.add_paragraph("Section 2 header");
         TEST_CHECK(doc.sections().size() == 2);
-        TEST_CHECK(doc.section(0).header().text().find("Колонтитул секции 1") != std::string::npos);
-        TEST_CHECK(doc.section(0).header().text().find("Колонтитул секции 2") == std::string::npos);
-        TEST_CHECK(doc.section(1).header().text().find("Колонтитул секции 2") != std::string::npos);
+        TEST_CHECK(doc.section(0).header().text().find("Section 1 header") != std::string::npos);
+        TEST_CHECK(doc.section(0).header().text().find("Section 2 header") == std::string::npos);
+        TEST_CHECK(doc.section(1).header().text().find("Section 2 header") != std::string::npos);
 
         TEST_CHECK(doc.save_to_memory(mem_archive_step1));
         TEST_CHECK(!mem_archive_step1.empty());
     }
 
-    // 2. Открытие из оперативной памяти, интроспекция геттеров, санитизация ревизий и пересохранение в память
+    // 2. Open from RAM, getter introspection, revision sanitization, and re-save to memory
     std::vector<std::byte> mem_archive_step2;
     {
         docxlite::Document doc;
@@ -212,8 +212,8 @@ int main() {
         TEST_CHECK(doc.has_style("GOSTQuote"));
 
         auto paras = doc.paragraphs();
-        TEST_CHECK(paras.size() == 5); // 4 абзаца + пустой абзац разрыва раздела
-        TEST_CHECK(paras[0].get_text() == "Абзац 0 (вставлен перед 1)");
+        TEST_CHECK(paras.size() == 5); // 4 paragraphs + an empty paragraph of the section break
+        TEST_CHECK(paras[0].get_text() == "Paragraph 0 (inserted before 1)");
         TEST_CHECK(paras[0].runs().front().get_style().bold);
         TEST_CHECK(paras[0].runs().front().get_style().color_hex == "C00000");
         TEST_CHECK(paras[1].get_alignment() == docxlite::Alignment::Center);
@@ -221,22 +221,22 @@ int main() {
 
         auto fns = doc.footnotes();
         TEST_CHECK(fns.size() == 1);
-        TEST_CHECK(fns[0].text == "Текст постраничной сноски");
+        TEST_CHECK(fns[0].text == "Footnote text");
 
         auto ens = doc.endnotes();
         TEST_CHECK(ens.size() == 1);
-        TEST_CHECK(ens[0].text == "Текст концевой сноски");
+        TEST_CHECK(ens[0].text == "Endnote text");
 
         auto cms = doc.comments();
         TEST_CHECK(cms.size() == 1);
-        TEST_CHECK(cms[0].author == "Архитектор");
-        TEST_CHECK(cms[0].text == "Замечание рецензента");
+        TEST_CHECK(cms[0].author == "Architect");
+        TEST_CHECK(cms[0].text == "Reviewer comment");
         TEST_CHECK(!cms[0].date_iso8601.empty());
 
         doc.accept_all_revisions_and_strip_comments();
         TEST_CHECK(doc.comments().empty());
-        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Добавлено в ревизии]") != std::string::npos);
-        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Удаленный текст]") == std::string::npos);
+        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Added in revision]") != std::string::npos);
+        TEST_CHECK(doc.paragraphs()[1].get_text().find("[Deleted text]") == std::string::npos);
 
         auto tbl = doc.tables().front();
         auto bad_cell = tbl.cell(99, 99);
@@ -249,7 +249,7 @@ int main() {
         TEST_CHECK(!mem_archive_step2.empty());
     }
 
-    // 3. Проверка сохранности ленивого медиа-стриминга после цепочки RAM -> RAM -> RAM (включая картинку в колонтитуле секции 0)
+    // 3. Check lazy media streaming is preserved after a RAM -> RAM -> RAM chain (including the image in the section 0 header)
     {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(mem_archive_step2));
@@ -279,9 +279,9 @@ int main() {
         TEST_CHECK(hdr_img_verified);
     }
 
-    // 4. Security Hardening: разрешение легальных ../ внутри архива, блокировка выхода за корень, ZIP-бомб и глубокой вложенности
+    // 4. Security Hardening: allow legitimate ../ inside the archive, block root escapes, ZIP bombs, and deep nesting
     {
-        // Легальная относительная связь из word/_rels/document.xml.rels -> ../customXml/item1.xml (нормализуется в customXml/item1.xml)
+        // Legitimate relative relationship from word/_rels/document.xml.rels -> ../customXml/item1.xml (normalized to customXml/item1.xml)
         auto legal_rel_zip = build_custom_zip(
             "../customXml/item1.xml",
             32,
@@ -290,7 +290,7 @@ int main() {
         TEST_CHECK(doc.open_from_memory(legal_rel_zip));
     }
     {
-        // Выход за пределы корня ZIP-архива (word/ + ../../etc/passwd -> escape) должен блокироваться
+        // Escaping the ZIP archive root (word/ + ../../etc/passwd -> escape) must be blocked
         auto traversal_zip = build_custom_zip("../../etc/passwd", 32);
         docxlite::Document doc;
         TEST_CHECK(!doc.open_from_memory(traversal_zip));
@@ -309,7 +309,7 @@ int main() {
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::DecompressionLimitExceeded);
     }
     {
-        // Сверхглубокая вложенность тегов (500 уровней <w:ins>) не должна вызывать переполнение стека
+        // Ultra-deep tag nesting (500 levels of <w:ins>) must not cause a stack overflow
         docxlite::Document doc;
         doc.create_empty();
         auto p = doc.add_paragraph();

@@ -1,8 +1,8 @@
-// Фаззер табличных мутаций с инвариантами (CORRECTIONS.md, блок D):
-//  - после произвольной последовательности merge/insert/remove не остаётся осиротевших
-//    <w:vMerge/> (инварианты A3/B2: у каждого Continue есть начало выше);
-//  - документ сериализуется (save_to_memory) и переоткрывается с сохранением числа строк.
-// main() принимает путь к корпусному файлу в argv[1].
+// Table mutation fuzzer with invariants (CORRECTIONS.md, block D):
+//  - after an arbitrary sequence of merge/insert/remove, no orphaned
+//    <w:vMerge/> remains (invariants A3/B2: every Continue has a start above it);
+//  - the document is serialized (save_to_memory) and reopens preserving the row count.
+// main() takes a corpus file path in argv[1].
 #include <docxlite/docxlite.hpp>
 
 #include <cstddef>
@@ -24,8 +24,8 @@ void check(bool ok, const char* what) {
     }
 }
 
-// Осиротевшее продолжение вертикального слияния: <w:vMerge/> (Continue), над которым в той же
-// стартовой логической колонке ячейка не входит в вертикальное слияние
+// Orphaned vertical merge continuation: <w:vMerge/> (Continue) with no vertically merged cell
+// in the same start logical column above it
 void check_no_orphan_vmerge(docxlite::Table& tbl) {
     const std::size_t rows = tbl.row_count();
     const std::size_t cols = tbl.column_count();
@@ -83,10 +83,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
     }
 
-    // Инварианты слияний после произвольных мутаций
+    // Merge invariants after arbitrary mutations
     check_no_orphan_vmerge(tbl);
 
-    // Сериализация после мутаций + roundtrip с сохранением геометрии
+    // Serialization after mutations + roundtrip preserving the geometry
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "save_to_memory after mutations");
     if (!out.empty()) {
@@ -103,7 +103,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
 #ifndef DOCXLITE_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
-    // Без аргументов — зашитый образец (smoke-тест ctest); с argv[1] — чтение корпусного файла
+    // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {

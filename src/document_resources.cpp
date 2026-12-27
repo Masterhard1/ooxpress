@@ -1,5 +1,5 @@
-// Ресурсы OPC: purge_unused_resources (сборка мусора неиспользуемых частей),
-// владение rels и колонтитульными частями (Document::Impl).
+// OPC resources: purge_unused_resources (garbage collection of unused parts),
+// ownership of rels and header/footer parts (Document::Impl).
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -24,7 +24,7 @@ using namespace detail;
 
 namespace {
 
-// Удаляет связь по Id из XML-документа Relationships
+// Removes the relationship with the given Id from the XML Relationships document
 void remove_rel_by_id(pugi::xml_document& rels_doc, std::string_view rel_id) {
     if (pugi::xml_node rels = find_child_by_local_name(rels_doc, "Relationships")) {
         for (pugi::xml_node r = rels.first_child(); r;) {
@@ -39,10 +39,10 @@ void remove_rel_by_id(pugi::xml_document& rels_doc, std::string_view rel_id) {
 
 } // namespace
 
-// Однопроходный итеративный сборщик неиспользуемых ресурсов OPC (без XPath и O(N^2))
+// Single-pass iterative garbage collector for unused OPC resources (no XPath, no O(N^2))
 void Document::Impl::purge_unused_resources() {
     if (!m_body) return;
-    // Неиспользуемые части колонтитулов уничтожаются вместе со своими таблицами
+    // Unused header/footer parts are destroyed together with their tables
     m_table_cache.clear();
 
     StringSet referenced_hf_rids;
@@ -53,7 +53,7 @@ void Document::Impl::purge_unused_resources() {
     std::unordered_set<int> active_en_ids;
     std::unordered_set<int> active_cm_ids;
 
-    // 1. Один итеративный проход по основному документу
+    // 1. One iterative pass over the main document
     for_each_descendant(m_doc, [&](pugi::xml_node cur) {
         std::string_view name = cur.name();
         if (name == "w:headerReference" || name == "w:footerReference") {
@@ -93,13 +93,13 @@ void Document::Impl::purge_unused_resources() {
         }
     });
 
-    // 2. Удаляем неиспользуемые колонтитулы
+    // 2. Remove unused headers and footers
     std::vector<std::string> candidate_removed_hf_paths;
     for (auto it = m_header_footers.begin(); it != m_header_footers.end();) {
         if (!referenced_hf_rids.contains(it->rel_id)) {
             candidate_removed_hf_paths.push_back(it->archive_path);
-            // Записи с разными rId могут разделять одну часть (общий xml_doc). Связи части,
-            // накопленные в удаляемой записи, передаём выживающей — иначе они потеряются при save
+            // Records with different rIds may share one part (a common xml_doc). Part relationships
+            // accumulated in the record being removed are transferred to the surviving one — otherwise they are lost on save
             for (auto& other : m_header_footers) {
                 if (&other != &*it && other.xml_doc && other.xml_doc == it->xml_doc) {
                     other.part_rels.insert(other.part_rels.end(),
@@ -108,7 +108,7 @@ void Document::Impl::purge_unused_resources() {
                     break;
                 }
             }
-            // Путь .rels — из фактического каталога части (колонтитулы в подкаталогах):
+            // The .rels path is derived from the actual part directory (headers/footers in subdirectories):
             // word/headers/header1.xml -> word/headers/_rels/header1.xml.rels
             const std::filesystem::path removed_hf_fs_path(it->archive_path);
             m_removed_archive_files.insert(ascii_lower_key(std::format(
@@ -146,10 +146,10 @@ void Document::Impl::purge_unused_resources() {
         }
     }
 
-    // 3. Удаляем осиротевшие сноски/концевые сноски/комментарии ДО сканирования медиа
-    // вторичных частей, чтобы медиафайлы удалённых сносок/комментариев не остались в архиве.
-    // Ссылки собираются по всем частям (документ, колонтитулы, сноски, комментарии):
-    // комментарий может быть заякорен в колонтитуле или в тексте сноски.
+    // 3. Remove orphaned footnotes/endnotes/comments BEFORE scanning secondary-part media,
+    // so that media files of removed footnotes/comments are not left in the archive.
+    // References are collected across all parts (document, headers/footers, footnotes, comments):
+    // a comment may be anchored in a header/footer or in footnote text.
     auto prune_orphaned_notes_and_comments = [&]() -> std::size_t {
         active_fn_ids.clear();
         active_en_ids.clear();
@@ -216,10 +216,10 @@ void Document::Impl::purge_unused_resources() {
         }
         return removed_count;
     };
-    // Повторяем до фикспоинта: удаление сноски может сделать осиротевшей ссылку внутри неё
+    // Repeat to a fixpoint: removing a footnote may orphan a reference inside it
     for (int prune_pass = 0; prune_pass < 8 && prune_orphaned_notes_and_comments() > 0; ++prune_pass) {}
 
-    // 4. Собираем активные связи вторичных частей и чистим их part_rels + загруженные rels_doc
+    // 4. Collect active relationships of secondary parts and clean their part_rels + loaded rels_doc
     auto scan_secondary_part = [&](std::string_view part_path,
                                    const pugi::xml_node& root,
                                    std::vector<PartRelationship>& part_rels,
@@ -257,8 +257,8 @@ void Document::Impl::purge_unused_resources() {
                    !local_links.contains(pr.rel_id);
         });
 
-        // Удаляем осиротевшие image/chart/hyperlink связи из загруженного rels_doc части,
-        // чтобы не оставлять битые ссылки на удаленные медиафайлы
+        // Remove orphaned image/chart/hyperlink relationships from the part's loaded rels_doc,
+        // so as not to leave broken references to removed media files
         if (rels_doc) {
             if (pugi::xml_node rels = find_child_by_local_name(*rels_doc, "Relationships")) {
                 for (pugi::xml_node r = rels.first_child(); r;) {
@@ -293,7 +293,7 @@ void Document::Impl::purge_unused_resources() {
         scan_secondary_part("word/comments.xml", m_comments_doc, m_comments_rels, m_comments_rels_doc);
     }
 
-    // 5. Очистка неиспользуемых медиафайлов с учетом области видимости (owner_part, rel_id)
+    // 5. Clean up unused media files with scope awareness (owner_part, rel_id)
     std::vector<std::string> removed_media_paths;
     for (auto it = m_media.begin(); it != m_media.end();) {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
@@ -318,7 +318,7 @@ void Document::Impl::purge_unused_resources() {
         }
     }
 
-    // 6. Очистка неиспользуемых диаграмм
+    // 6. Clean up unused charts
     std::vector<std::string> removed_chart_paths;
     for (auto it = m_charts.begin(); it != m_charts.end();) {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
@@ -355,7 +355,7 @@ void Document::Impl::purge_unused_resources() {
         }
     }
 
-    // 7. Очистка неиспользуемых гиперссылок
+    // 7. Clean up unused hyperlinks
     for (auto it = m_hyperlinks.begin(); it != m_hyperlinks.end();) {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
         if (!active_scoped_links.contains(scoped_key)) {
@@ -369,8 +369,8 @@ void Document::Impl::purge_unused_resources() {
         }
     }
 
-    // 8. Пересборка быстрых алиасов "rId" (ключи без "part_path|"): снятые scoped-ключи удалены
-    // выше, поэтому extract_image_data / extract_chart_data больше не разрешают удалённые связи
+    // 8. Rebuild the fast "rId" aliases (keys without "part_path|"): the removed scoped keys were deleted
+    // above, so extract_image_data / extract_chart_data no longer resolve removed relationships
     {
         StringMap<std::string> rebuilt_aliases;
         for (const auto& [key, target] : m_known_rels) {

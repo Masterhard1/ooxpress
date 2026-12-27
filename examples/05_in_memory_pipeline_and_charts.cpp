@@ -9,7 +9,7 @@
 
 namespace {
 
-// Генерирует валидный 16x16 PNG-индикатор с заливкой #1F4E79 и честными контрольными суммами CRC32/Adler32
+// Generates a valid 16x16 PNG indicator filled with #1F4E79 and correct CRC32/Adler32 checksums
 std::vector<std::uint8_t> make_solid_png_16x16(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
     auto append_be32 = [](std::vector<std::uint8_t>& out, std::uint32_t v) {
         out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
@@ -61,7 +61,7 @@ std::vector<std::uint8_t> make_solid_png_16x16(std::uint8_t r, std::uint8_t g, s
         }
     }
 
-    // Zlib-контейнер с одним несжатым DEFLATE-блоком (stored)
+    // Zlib container with one uncompressed DEFLATE block (stored)
     std::vector<std::uint8_t> zlib_data;
     zlib_data.push_back(0x78);
     zlib_data.push_back(0x01);
@@ -96,7 +96,7 @@ int main() {
     const std::vector<std::uint8_t> status_icon_png = make_solid_png_16x16(0x1F, 0x4E, 0x79);
     std::vector<std::byte> in_memory_docx;
 
-    // 1. Генерация отчета целиком в оперативной памяти (типичный сценарий HTTP-микросервиса)
+    // 1. Generate the report entirely in RAM (a typical HTTP microservice scenario)
     {
         docxlite::Document doc;
         doc.create_empty();
@@ -110,25 +110,25 @@ int main() {
         auto hdr_p = hdr.add_paragraph("Telemetry Service  ");
         doc.add_image_from_memory(hdr_p, status_icon_png.data(), status_icon_png.size(), "png", 14.0, 14.0);
 
-        auto h1 = doc.add_paragraph("Отчет телеметрии (Zero-Disk RAM Pipeline)");
+        auto h1 = doc.add_paragraph("Telemetry report (Zero-Disk RAM Pipeline)");
         h1.set_heading_level(1);
 
-        auto p_logo = doc.add_paragraph("Встроенный индикатор статуса из буфера памяти: ");
+        auto p_logo = doc.add_paragraph("Embedded status indicator from the memory buffer: ");
         doc.add_image_from_memory(p_logo, status_icon_png.data(), status_icon_png.size(), "png", 16.0, 16.0);
 
-        // Круговая диаграмма (ECMA-376 CT_PieChart)
+        // Pie chart (ECMA-376 CT_PieChart)
         docxlite::ChartData pie;
-        pie.title = "Распределение времени обработки запроса (%)";
+        pie.title = "Request processing time distribution (%)";
         pie.type = docxlite::ChartType::Pie;
-        pie.categories = {"Сериализация XML", "ZIP DEFLATE", "Сетевой I/O"};
-        pie.series.push_back({.name = "Доля", .values = {42.0, 38.0, 20.0}});
+        pie.categories = {"XML serialization", "ZIP DEFLATE", "Network I/O"};
+        pie.series.push_back({.name = "Share", .values = {42.0, 38.0, 20.0}});
         doc.add_chart(pie, docxlite::Alignment::Center);
 
-        // Линейный график
+        // Line chart
         docxlite::ChartData line;
-        line.title = "Средняя задержка генерации (мс)";
+        line.title = "Average generation latency (ms)";
         line.type = docxlite::ChartType::Line;
-        line.categories = {"Пн", "Вт", "Ср", "Чт", "Пт"};
+        line.categories = {"Mon", "Tue", "Wed", "Thu", "Fri"};
         line.series.push_back({.name = "p50", .values = {3.2, 3.0, 2.9, 3.1, 2.8}});
         line.series.push_back({.name = "p99", .values = {11.4, 10.8, 10.2, 11.0, 9.7}});
         doc.add_chart(line, docxlite::Alignment::Center);
@@ -140,7 +140,7 @@ int main() {
         }
     }
 
-    // 2. Открытие из RAM с жесткими SecurityLimits, интроспекция и финальная выгрузка в файл
+    // 2. Open from RAM with strict SecurityLimits, introspect, and finally export to a file
     {
         docxlite::Document reader;
         reader.set_security_limits({

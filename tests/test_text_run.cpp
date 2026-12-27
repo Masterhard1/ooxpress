@@ -48,7 +48,7 @@ int main() {
 
     auto p = doc.add_paragraph();
 
-    // 1. Проверка установки свойств в произвольном порядке, символьного стиля <w:rStyle> и строгой сортировки sort_rPr (CT_RPr)
+    // 1. Check setting properties in arbitrary order, the character style <w:rStyle>, and strict sort_rPr ordering (CT_RPr)
     auto run = p.add_run("Formatted Run");
     run.set_vertical_align(docxlite::VerticalAlign::Superscript);
     run.set_background("EFEFEF");
@@ -75,7 +75,7 @@ int main() {
     TEST_CHECK(run.highlight() == "yellow");
     TEST_CHECK(run.background() == "EFEFEF");
 
-    // Невалидное имя цвета маркера должно очищать <w:highlight>, не генерируя битый XML
+    // An invalid highlight color name must clear <w:highlight> without generating broken XML
     run.set_highlight("not_a_valid_word_color");
     TEST_CHECK(run.highlight().empty());
     TEST_CHECK(!run.raw_node().child("w:rPr").child("w:highlight"));
@@ -94,14 +94,14 @@ int main() {
         prev_rank = current_rank;
     }
 
-    // Проверяем, что вызов set_style({}) сохраняет сторонние неуправляемые дочерние узлы в <w:rPr> (например, <w:lang>)
+    // Verify that set_style({}) keeps third-party unmanaged child nodes in <w:rPr> (e.g. <w:lang>)
     rPr.append_child("w:lang").append_attribute("w:val") = "ru-RU";
     run.set_style({});
     TEST_CHECK(static_cast<bool>(run.raw_node().child("w:rPr").child("w:lang")));
     TEST_CHECK(!run.is_bold());
     TEST_CHECK(run.style_id().empty());
 
-    // 2. Проверка xml:space="preserve", переносов строк '\r\n' -> <w:br/> и табуляций '\t' -> <w:tab/>
+    // 2. Check xml:space="preserve", line breaks '\r\n' -> <w:br/>, and tabs '\t' -> <w:tab/>
     auto run_spaces = p.add_run("  leading\tand  double spaces\r\nand second line ");
     pugi::xml_node first_t = run_spaces.raw_node().child("w:t");
     TEST_CHECK(static_cast<bool>(first_t));
@@ -110,24 +110,24 @@ int main() {
     TEST_CHECK(static_cast<bool>(run_spaces.raw_node().child("w:br")));
     TEST_CHECK(run_spaces.text() == "  leading\tand  double spaces\nand second line ");
 
-    // 3. Проверка цветов темы Office, сброса themeColor при set_color(), set_theme_color(None) и символов <w:sym>
+    // 3. Check Office theme colors, themeColor reset on set_color(), set_theme_color(None), and <w:sym> symbols
     auto run_theme = p.add_run("Accent Text");
     run_theme.set_theme_color(docxlite::ThemeColor::Accent1, "BF", "80");
     TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::Accent1);
 
-    // Сброс через ThemeColor::None должен убирать w:themeColor
+    // Resetting via ThemeColor::None must remove w:themeColor
     run_theme.set_theme_color(docxlite::ThemeColor::None);
     TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
     TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeColor"));
 
-    // Установка явного RGB цвета поверх themeColor должна очищать w:themeColor/themeShade/themeTint
+    // Setting an explicit RGB color on top of themeColor must clear w:themeColor/themeShade/themeTint
     run_theme.set_theme_color(docxlite::ThemeColor::Accent2, "AA", "");
     run_theme.set_color("#f0a");
     TEST_CHECK(run_theme.color() == "FF00AA");
     TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
     TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeShade"));
 
-    // 4. Проверка фолбэка font_family() на w:hAnsi, когда w:ascii отсутствует (типично для кириллицы)
+    // 4. Check the font_family() fallback to w:hAnsi when w:ascii is absent (typical for Cyrillic)
     auto run_cyr = p.add_run("Кириллица");
     pugi::xml_node raw_cyr = run_cyr.raw_node();
     pugi::xml_node cyr_fonts = raw_cyr.prepend_child("w:rPr").append_child("w:rFonts");
@@ -140,7 +140,7 @@ int main() {
     TEST_CHECK(run_sym.symbol_font() == "Wingdings");
     TEST_CHECK(run_sym.symbol_char() == "F0FC");
 
-    // 5. Проверка замены текста в Paragraph, проходящей через <w:br/> и <w:tab/>
+    // 5. Check text replacement in Paragraph passing through <w:br/> and <w:tab/>
     auto p_ctrl = doc.add_paragraph();
     p_ctrl.add_run("Alpha\nBeta\tGamma");
     TEST_CHECK(p_ctrl.replace_text("Alpha\nBeta\t", "Replaced:") == 1);

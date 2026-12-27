@@ -1,7 +1,7 @@
-// Внутренний (не устанавливаемый вместе с библиотекой) заголовок DocxLite.
-// Полное определение Document::Impl (PIMPL) и сквозные helpers, общие для TU document_*.cpp.
-// На публичный ABI не влияет: снаружи Document остаётся непрозрачным unique_ptr<Impl>,
-// а определение Impl не покидает src/ и не попадает в публичные заголовки.
+// Internal DocxLite header (not installed with the library).
+// Full definition of Document::Impl (PIMPL) and shared helpers for the document_*.cpp TUs.
+// Does not affect the public ABI: from the outside Document remains an opaque unique_ptr<Impl>,
+// and the Impl definition never leaves src/ and never appears in public headers.
 #pragma once
 
 #include "docxlite/document.hpp"
@@ -27,7 +27,7 @@
 
 namespace docxlite::detail {
 
-// ==== Сквозные константы и helpers (ранее — anonymous namespace document.cpp); нужны нескольким TU ====
+// ==== Shared constants and helpers (previously an anonymous namespace in document.cpp); needed by several TUs ====
 
 inline constexpr std::string_view kMainDocPart = "word/document.xml";
 
@@ -117,17 +117,17 @@ inline const char* const kDefaultStylesXml =
     return max_val;
 }
 
-// Разумные максимумы для принимаемых из файла ID (2^31 - 2):
-// - знаковые счётчики (закладки, сноски, концевые сноски, комментарии) не загоняются в насыщение
-//   враждебным w:id="2147483647", а при исчерпании диапазона ищут свободный ID по DOM;
-// - счётчик docPr/rId (ST_DrawingElementId = xsd:unsignedInt <= UINT32_MAX) не загоняется
-//   враждебным id="18446744073709551615" и не выходит за пределы unsignedInt
+// Sane maxima for IDs accepted from a file (2^31 - 2):
+// - signed counters (bookmarks, footnotes, endnotes, comments) are not driven to saturation
+//   by a hostile w:id="2147483647", and when the range is exhausted a free ID is searched in the DOM;
+// - the docPr/rId counter (ST_DrawingElementId = xsd:unsignedInt <= UINT32_MAX) is not driven
+//   by a hostile id="18446744073709551615" and does not exceed unsignedInt
 inline constexpr int kMaxAcceptedIntId = std::numeric_limits<int>::max() - 1;
 inline constexpr std::size_t kMaxAcceptedDocPrId = static_cast<std::size_t>(kMaxAcceptedIntId);
 inline constexpr std::size_t kMaxDocPrId = static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
 
-// Разбирает XML диаграммы (c:chartSpace) в ChartData: заголовок, тип, категории и серии.
-// Итеративный обход без рекурсивного XPath (защита от Stack Overflow); невалидный XML даёт пустой ChartData
+// Parses chart XML (c:chartSpace) into ChartData: title, type, categories, and series.
+// Iterative traversal without recursive XPath (Stack Overflow protection); invalid XML yields an empty ChartData
 [[nodiscard]] inline ChartData parse_chart_xml(const std::string& xml) {
     ChartData cd;
     pugi::xml_document doc;
@@ -215,7 +215,7 @@ inline void ensure_part_root_namespaces(pugi::xml_node root) {
     add_ns("xmlns:c", "http://schemas.openxmlformats.org/drawingml/2006/chart");
 }
 
-// Итеративный сбор всех абзацев <w:p> внутри корневого узла (замена рекурсивного XPath ".//w:p")
+// Iterative collection of all <w:p> paragraphs inside the root node (replaces recursive XPath ".//w:p")
 [[nodiscard]] inline std::vector<pugi::xml_node> collect_descendant_paragraphs(pugi::xml_node root) {
     std::vector<pugi::xml_node> paras;
     if (!root) return paras;
@@ -233,7 +233,7 @@ namespace docxlite {
 
 using namespace detail;
 
-// ==== Document::Impl — PIMPL документа ====
+// ==== Document::Impl — document PIMPL ====
 
 struct Document::Impl {
     Document* m_self = nullptr;
@@ -241,16 +241,16 @@ struct Document::Impl {
 
     pugi::xml_document m_doc;
     pugi::xml_node m_body;
-    // Кэш завершающей <w:sectPr> — прямого потомка <w:body> (по CT_Body всегда последний ребёнок).
-    // Без него линейный поиск sectPr при каждой вставке абзаца даёт O(N^2) на больших документах.
-    // Заполняется только в не-const методах (const-геттеры ничего не пишут); сбрасывается при
-    // перезагрузке DOM и в любых мутациях списка прямых детей body.
+    // Cache of the trailing <w:sectPr> — a direct child of <w:body> (per CT_Body it is always the last child).
+    // Without it, the linear search for sectPr on every paragraph insertion gives O(N^2) on large documents.
+    // Populated only in non-const methods (const getters do not write anything); reset when the DOM
+    // is reloaded and on any mutation of the body's direct child list.
     pugi::xml_node m_sect_pr;
     bool m_sect_pr_cached = false;
-    // Кэш структуры таблиц (список <w:tr> + индекс ячеек) для Table::cell/insert_row/remove_row.
-    // Содержит указатели на узлы DOM: сбрасывается вместе с кэшем sectPr при перезагрузке DOM
-    // и в любых мутациях, удаляющих или перемещающих узлы вне Table::insert_row/remove_row
-    // (инварианты — в detail/table_cache.hpp)
+    // Table structure cache (list of <w:tr> + cell index) for Table::cell/insert_row/remove_row.
+    // Holds pointers to DOM nodes: reset together with the sectPr cache on DOM reload
+    // and on any mutation that removes or moves nodes outside Table::insert_row/remove_row
+    // (invariants — see detail/table_cache.hpp)
     detail::TableStructureCache m_table_cache;
     std::filesystem::path m_source_path;
     std::vector<std::byte> m_source_memory_archive;
@@ -259,10 +259,10 @@ struct Document::Impl {
     mutable std::mutex m_error_mutex;
     mutable std::mutex m_io_mutex;
     mutable ErrorInfo m_last_error_info;
-    // Дублирующий атомарный код последней ошибки: last_error_code() — noexcept-геттер,
-    // читающий значение без блокировки (в том числе когда m_error_mutex занят пишущим
-    // потоком). Чтение неатомарного m_last_error_info.code в этой ситуации было бы
-    // гонкой данных по [intro.races] (CORRECTIONS.md, пункт 9)
+    // Duplicate atomic last-error code: last_error_code() is a noexcept getter
+    // that reads the value without locking (including when m_error_mutex is held by a writing
+    // thread). Reading the non-atomic m_last_error_info.code in that situation would be
+    // a data race per [intro.races] (CORRECTIONS.md, item 9)
     mutable std::atomic<ErrorCode> m_last_error_code{ErrorCode::Success};
 
     pugi::xml_document m_rels_doc;
@@ -317,9 +317,9 @@ struct Document::Impl {
         std::string target_in_word;
         std::string archive_path;
         std::string xml_content;
-        // Разобранные данные диаграммы. xml_content создаётся при загрузке / add_chart() и больше
-        // не меняется, поэтому парсинг выполняется один раз; charts() и extract_chart_data() —
-        // чистое чтение без повторного load_string и без записи в кэш из const-методов
+        // Parsed chart data. xml_content is created on load / add_chart() and never
+        // changes afterwards, so parsing is done once; charts() and extract_chart_data() are
+        // pure reads without a repeated load_string and without writing to the cache from const methods
         ChartData parsed;
         double width_px = 480.0;
         double height_px = 280.0;
@@ -358,17 +358,17 @@ struct Document::Impl {
     std::vector<PartRelationship> m_footnotes_rels;
     std::vector<PartRelationship> m_endnotes_rels;
     std::vector<PartRelationship> m_comments_rels;
-    // Части исходного архива, запрещённые к копированию при save. OPC-имена регистронезависимы
-    // (ECMA-376 Part 2), поэтому ключи хранятся и сверяются через ascii_lower_key(...)
+    // Parts of the source archive forbidden to copy on save. OPC names are case-insensitive
+    // (ECMA-376 Part 2), so keys are stored and compared via ascii_lower_key(...)
     StringSet m_removed_archive_files;
-    // Ключи в m_known_rels: "part_path|rId" и (для быстрого поиска из main doc) "rId"
+    // Keys in m_known_rels: "part_path|rId" and (for fast lookup from the main doc) "rId"
     StringMap<std::string> m_known_rels;
     std::size_t m_next_docpr_id = 100;
     int m_next_bookmark_id = 1;
     int m_next_footnote_id = 1;
     int m_next_endnote_id = 1;
     int m_next_comment_id = 1;
-    // Подсказки для линейного поиска свободного ID при насыщении счётчика
+    // Hints for the linear search of a free ID when the counter is saturated
     mutable std::size_t m_sat_docpr_hint = 100;
     mutable int m_sat_bookmark_hint = 1;
     mutable int m_sat_footnote_hint = 1;
@@ -376,7 +376,7 @@ struct Document::Impl {
     mutable int m_sat_comment_hint = 1;
     bool m_different_odd_even = false;
 
-    // Итеративный сбор всех занятых положительных int-ID по элементу/атрибуту во всех частях документа
+    // Iterative collection of all used positive int IDs by element/attribute across all document parts
     void collect_used_int_ids(const char* element_name,
                               const char* attr_name,
                               std::unordered_set<int>& out) const {
@@ -398,7 +398,7 @@ struct Document::Impl {
         if (m_has_comments_doc) scan_root(m_comments_doc);
     }
 
-    // Возвращает наименьший свободный положительный int-ID (< INT_MAX) без исключений (для noexcept API)
+    // Returns the smallest free positive int ID (< INT_MAX) without exceptions (for noexcept API)
     [[nodiscard]] int allocate_free_int_id(int& sat_hint,
                                            const char* element_name,
                                            const char* attr_name) const noexcept {
@@ -425,7 +425,7 @@ struct Document::Impl {
         }
     }
 
-    // Возвращает наименьший свободный docPr/rId ID в диапазоне [100, UINT32_MAX] без исключений
+    // Returns the smallest free docPr/rId ID in the range [100, UINT32_MAX] without exceptions
     [[nodiscard]] std::size_t allocate_free_docpr_id() const noexcept {
         try {
             std::unordered_set<std::size_t> used;
@@ -499,7 +499,7 @@ struct Document::Impl {
         }
     }
 
-    // Запись диаграммы по rel_id, archive_path или target_in_word (nullptr — не найдена)
+    // Chart record by rel_id, archive_path, or target_in_word (nullptr — not found)
     [[nodiscard]] const EmbeddedChart* find_chart(std::string_view key) const noexcept {
         for (const auto& c : m_charts) {
             if (c.rel_id == key || c.archive_path == key || c.target_in_word == key) return &c;
@@ -507,8 +507,8 @@ struct Document::Impl {
         return nullptr;
     }
 
-    // Поиск завершающей sectPr с конца списка детей body (O(1) на типичном документе).
-    // Не пишет кэш — безопасен для const-методов и noexcept-геттеров
+    // Lookup of the trailing sectPr from the end of the body children list (O(1) on a typical document).
+    // Does not write the cache — safe for const methods and noexcept getters
     [[nodiscard]] pugi::xml_node find_sect_pr() const noexcept {
         if (m_sect_pr_cached) return m_sect_pr;
         for (pugi::xml_node c = m_body.last_child(); c; c = c.previous_sibling()) {
@@ -517,7 +517,7 @@ struct Document::Impl {
         return pugi::xml_node{};
     }
 
-    // То же с заполнением кэша (в том числе результата «sectPr отсутствует»)
+    // Same with cache filling (including the "sectPr missing" result)
     [[nodiscard]] pugi::xml_node sect_pr() noexcept {
         if (!m_sect_pr_cached) {
             m_sect_pr = find_sect_pr();
@@ -526,7 +526,7 @@ struct Document::Impl {
         return m_sect_pr;
     }
 
-    // Гарантирует наличие завершающей sectPr: при отсутствии добавляет её в конец body
+    // Guarantees that the trailing sectPr exists: if absent, appends it to the end of body
     [[nodiscard]] pugi::xml_node ensure_sect_pr() {
         if (pugi::xml_node cached = sect_pr()) return cached;
         m_sect_pr = m_body.append_child("w:sectPr");
@@ -534,16 +534,16 @@ struct Document::Impl {
         return m_sect_pr;
     }
 
-    // Обязателен после любого удаления/перезагрузки узлов body: иначе кэш укажет на разрушенный узел
+    // Mandatory after any removal/reload of body nodes: otherwise the cache points to a destroyed node
     void invalidate_sect_pr_cache() noexcept {
         m_sect_pr = pugi::xml_node{};
         m_sect_pr_cached = false;
     }
 
-    // Обязателен после любого удаления/перемещения/перезагрузки узлов DOM вне
-    // Table::insert_row/remove_row (тело документа, колонтитулы, Mail Merge): кэш структуры
-    // таблиц хранит указатели на узлы <w:tbl>/<w:tr>/<w:tc>. Tombstone-реестр удалённых узлов
-    // ведётся отдельно (anchor_retire_subtree) в точках структурных удалений
+    // Mandatory after any removal/move/reload of DOM nodes outside
+    // Table::insert_row/remove_row (document body, headers/footers, Mail Merge): the table structure
+    // cache holds pointers to <w:tbl>/<w:tr>/<w:tc> nodes. The tombstone registry of retired nodes
+    // is maintained separately (anchor_retire_subtree) at the structural removal points
     void invalidate_dom_caches() noexcept {
         invalidate_sect_pr_cache();
         m_table_cache.clear();
@@ -553,7 +553,7 @@ struct Document::Impl {
     void ensure_namespaces();
     void ensure_body_initialized();
     void ensure_styles_initialized();
-    // Возвращает numId существующего (или нового) определения списка нужного типа в word/numbering.xml
+    // Returns the numId of an existing (or new) list definition of the required type in word/numbering.xml
     int ensure_builtin_list_numid(bool numbered);
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();

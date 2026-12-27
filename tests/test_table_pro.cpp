@@ -41,7 +41,7 @@ int main() {
     TEST_CHECK(std::abs(widths[0] - 120.0) < 0.1);
     TEST_CHECK(std::abs(widths[3] - 140.0) < 0.1);
 
-    // Настройка заголовочной строки
+    // Header row setup
     auto row0 = tbl.rows()[0];
     row0.set_header(true);
     row0.set_cant_split(true);
@@ -51,18 +51,18 @@ int main() {
     TEST_CHECK(std::abs(row0.height() - 24.0) < 0.1);
     TEST_CHECK(row0.height_rule() == docxlite::RowHeightRule::Exact);
 
-    // Горизонтальное объединение колонок 1 и 2 в строке 0
-    tbl.cell(0, 0).set_text("Категория");
-    tbl.cell(0, 1).set_text("Полугодие I и II");
-    tbl.cell(0, 3).set_text("Итог");
+    // Horizontal merge of columns 1 and 2 in row 0
+    tbl.cell(0, 0).set_text("Category");
+    tbl.cell(0, 1).set_text("Half-year I and II");
+    tbl.cell(0, 3).set_text("Total");
     TEST_CHECK(tbl.merge_cells_horizontal(0, 1, 2));
 
     TEST_CHECK(tbl.cell(0, 1).grid_span() == 2);
     TEST_CHECK(std::abs(tbl.cell(0, 1).width() - 200.0) < 0.1);
-    TEST_CHECK(tbl.cell(0, 3).text() == "Итог\n");
+    TEST_CHECK(tbl.cell(0, 3).text() == "Total\n");
 
-    // Прямоугольное объединение 2x2 (строки 1..2, колонки 1..2)
-    tbl.cell(1, 1).set_text("Блок 2x2");
+    // Rectangular 2x2 merge (rows 1..2, columns 1..2)
+    tbl.cell(1, 1).set_text("2x2 block");
     tbl.cell(1, 1).set_background_color("#D9E1F2", docxlite::ThemeColor::Accent1);
     tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
     tbl.cell(1, 1).set_no_wrap(true);
@@ -75,42 +75,42 @@ int main() {
     TEST_CHECK(tbl.cell(1, 1).vertical_alignment() == docxlite::CellVerticalAlign::Center);
     TEST_CHECK(tbl.cell(1, 1).no_wrap());
 
-    // Вставка строки в середину прямоугольного блока (строки 1..2, колонки 1..2) должна наследовать и vMerge, и gridSpan
+    // Inserting a row into the middle of a rectangular block (rows 1..2, columns 1..2) must inherit both vMerge and gridSpan
     tbl.insert_row(2);
     TEST_CHECK(tbl.row_count() == 5);
     TEST_CHECK(tbl.cell(2, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
     TEST_CHECK(tbl.cell(2, 1).grid_span() == 2);
     TEST_CHECK(std::abs(tbl.cell(2, 1).width() - 200.0) < 0.1);
 
-    // Транзакционность merge_range: выход за пределы по строкам не должен частично портить существующие строки
+    // merge_range transactionality: a row out-of-range must not partially corrupt existing rows
     auto tbl_tx = doc.add_table(2, 3);
     TEST_CHECK(!tbl_tx.merge_range(0, 0, 5, 2));
     TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
     TEST_CHECK(tbl_tx.rows()[0].cells().size() == 3);
     TEST_CHECK(tbl_tx.cell(0, 0).grid_span() == 1);
 
-    // Защита от осиротевшего vMerge=Continue при горизонтальном слиянии поверх начала вертикального объединения
+    // Guard against an orphaned vMerge=Continue when a horizontal merge covers the start of a vertical merge
     auto tbl_vm = doc.add_table(2, 3);
     TEST_CHECK(tbl_vm.merge_cells_vertical(1, 0, 2));
     TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
     TEST_CHECK(tbl_vm.merge_cells_horizontal(0, 0, 2));
-    // После поглощения (0,1) ячейка (1,1) обязана стать Restart, а не остаться осиротевшим Continue
+    // After absorbing (0,1), cell (1,1) must become Restart rather than remain an orphaned Continue
     TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Restart);
 
-    // Проверка вложенной таблицы внутри ячейки (TableCell::add_table / TableCell::tables)
+    // Check a nested table inside a cell (TableCell::add_table / TableCell::tables)
     auto nested_tbl = tbl.cell(4, 0).add_table(2, 2);
     TEST_CHECK(nested_tbl.is_valid());
-    nested_tbl.cell(0, 0).set_text("Вложенная А1");
-    nested_tbl.cell(1, 1).set_text("Вложенная Б2");
+    nested_tbl.cell(0, 0).set_text("Nested A1");
+    nested_tbl.cell(1, 1).set_text("Nested B2");
     TEST_CHECK(tbl.cell(4, 0).tables().size() == 1);
-    TEST_CHECK(tbl.cell(4, 0).text().find("Вложенная А1") != std::string::npos);
+    TEST_CHECK(tbl.cell(4, 0).text().find("Nested A1") != std::string::npos);
 
-    // Проверка синхронизации <w:tblGrid> при вызове TableRow::add_cell()
-    tbl.rows()[4].add_cell("Дополнительная 5-я колонка");
+    // Check <w:tblGrid> synchronization on TableRow::add_cell()
+    tbl.rows()[4].add_cell("Additional 5th column");
     TEST_CHECK(tbl.column_count() == 5);
     TEST_CHECK(tbl.column_widths().size() == 5);
 
-    // Проверка инвариантов ECMA-376: наличие <w:tblGrid> и завершающего <w:p> в каждой <w:tc>
+    // Check ECMA-376 invariants: presence of <w:tblGrid> and a trailing <w:p> in every <w:tc>
     pugi::xml_node raw_tbl = tbl.raw_node();
     TEST_CHECK(static_cast<bool>(raw_tbl.child("w:tblGrid")));
     for (pugi::xml_node tr : raw_tbl.children("w:tr")) {

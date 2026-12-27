@@ -8,62 +8,62 @@
 
 namespace docxlite {
 
-// Детализированные коды ошибок для точной диагностики
+// Detailed error codes for precise diagnostics
 enum class ErrorCode {
     Success = 0,
-    FileNotFound,               // Файл не найден по указанному пути
-    FileAccessDenied,           // Доступ запрещен (файл открыт в Word или нет прав)
-    InvalidZipArchive,          // Файл поврежден или не является ZIP-контейнером
-    MissingDocumentXml,         // В архиве отсутствует обязательный файл word/document.xml
-    XmlParseError,              // Ошибка синтаксического разбора XML pugixml
-    InvalidDocumentStructure,   // Отсутствует узел w:document/w:body
-    ZipExtractionFailed,        // Ошибка распаковки потока данных miniz в память
-    ZipCompressionFailed,       // Ошибка компрессии данных miniz при записи
-    ZipFinalizationFailed,      // Ошибка закрытия центрального каталога ZIP
-    TempFileRenameFailed,       // Не удалось переименовать временный .tmp в целевой файл
-    RelationshipNotFound,       // Не найдена связь rId в word/_rels/document.xml.rels
-    MediaReadFailed,            // Не удалось прочитать внешний файл картинки
-    DecompressionLimitExceeded, // Превышен лимит распаковки или обнаружена ZIP-бомба (аномальный коэффициент сжатия)
-    SecurityViolation,          // Обнаружена попытка Path Traversal (выход за пределы архива) в связях OPC
-    InvalidTableCoordinates,    // Выход за границы сетки таблицы или поврежденная структура <w:tblGrid>
-    InvalidArgument,            // Переданы некорректные параметры (например, таблица 0x0 или матрица 0x0)
-    UnknownError,               // Непредвиденная внутренняя ошибка
-    NotAFile                    // Указанный путь — каталог, а не файл документа
+    FileNotFound,               // File not found at the specified path
+    FileAccessDenied,           // Access denied (file is open in Word or permissions are missing)
+    InvalidZipArchive,          // File is corrupted or is not a ZIP container
+    MissingDocumentXml,         // Required word/document.xml is missing from the archive
+    XmlParseError,              // pugixml XML syntax parse error
+    InvalidDocumentStructure,   // Missing w:document/w:body node
+    ZipExtractionFailed,        // Failed to extract a miniz data stream into memory
+    ZipCompressionFailed,       // Failed to compress data with miniz on write
+    ZipFinalizationFailed,      // Failed to finalize the ZIP central directory
+    TempFileRenameFailed,       // Failed to rename the temporary .tmp file to the target file
+    RelationshipNotFound,       // rId relationship not found in word/_rels/document.xml.rels
+    MediaReadFailed,            // Failed to read an external image file
+    DecompressionLimitExceeded, // Decompression limit exceeded or ZIP bomb detected (abnormal compression ratio)
+    SecurityViolation,          // Path Traversal attempt (archive escape) detected in OPC relationships
+    InvalidTableCoordinates,    // Table grid bounds exceeded or corrupted <w:tblGrid> structure
+    InvalidArgument,            // Invalid parameters passed (e.g. a 0x0 table or a 0x0 matrix)
+    UnknownError,               // Unexpected internal error
+    NotAFile                    // The specified path is a directory, not a document file
 };
 
-// Расширенная информация о возникшей ошибке
+// Extended information about an occurred error
 struct ErrorInfo {
     ErrorCode code = ErrorCode::Success;
     std::string message;
     std::string target_path;
-    int system_code = 0; // Код ошибки операционной системы (errno / GetLastError)
+    int system_code = 0; // Operating system error code (errno / GetLastError)
 };
 
-// Настраиваемые лимиты безопасности при чтении внешних архивов (защита от ZIP-бомб и DoS)
+// Configurable security limits when reading external archives (ZIP bomb and DoS protection)
 struct SecurityLimits {
-    std::size_t max_single_part_bytes = 64ULL * 1024ULL * 1024ULL;  // Макс. размер одной распакованной XML-части (64 МБ)
-    // Суммарный лимит распаковки в RAM. Внимание: квота расходуется на ВСЕ части архива,
-    // включая медиафайлы (word/media/*), несмотря на имя max_total_xml_bytes
+    std::size_t max_single_part_bytes = 64ULL * 1024ULL * 1024ULL;  // Max size of a single decompressed XML part (64 MB)
+    // Total decompression limit in RAM. Note: the quota is consumed by ALL archive parts,
+    // including media files (word/media/*), despite the name max_total_xml_bytes
     std::size_t max_total_xml_bytes = 256ULL * 1024ULL * 1024ULL;
-    // Ранний отказ при подозрительной степени сжатия отдельной части (эвристика быстрого выхода).
-    // Жёсткие границы памяти задают max_single_part_bytes / max_total_xml_bytes: превышение любого
-    // из них останавливает распаковку независимо от этого лимита. Значение 1050 взято выше
-    // физического потолка DEFLATE (~1032:1), поэтому собственный вывод библиотеки всегда
-    // переоткрывается с настройками по умолчанию: валидные XML-части с большими объёмами
-    // повторяющегося текста легально достигают ~1000:1, а бомба с ratio выше 1032:1 невозможна
-    // (такая запись могла бы получиться только подделкой метаданных, отсекаемой потоковой проверкой)
+    // Early rejection for a suspicious compression ratio of a single part (fast-exit heuristic).
+    // Hard memory bounds are set by max_single_part_bytes / max_total_xml_bytes: exceeding either
+    // stops decompression regardless of this limit. The value 1050 is above the physical
+    // DEFLATE ceiling (~1032:1), so the library's own output always reopens with default
+    // settings: valid XML parts with large amounts of repeated text legitimately reach ~1000:1,
+    // and a bomb with a ratio above 1032:1 is impossible
+    // (such an entry could only be produced by metadata forgery, which the streaming check rejects)
     double max_compression_ratio = 1050.0;
-    std::size_t max_archive_entries = 10000;                        // Макс. количество файлов внутри ZIP-контейнера
+    std::size_t max_archive_entries = 10000;                        // Max number of entries inside the ZIP container
 };
 
-// Информация о сноске или концевой сноске (word/footnotes.xml, word/endnotes.xml)
+// Footnote or endnote information (word/footnotes.xml, word/endnotes.xml)
 struct NoteInfo {
     int id = 0;
     std::string text;
     bool is_endnote = false;
 };
 
-// Информация о комментарии рецензирования (word/comments.xml)
+// Review comment information (word/comments.xml)
 struct CommentInfo {
     int id = 0;
     std::string author;
@@ -79,14 +79,14 @@ enum class Alignment {
     Justify
 };
 
-// Вертикальное позиционирование текста (обычный, степень/верхний индекс, нижний индекс)
+// Vertical text positioning (baseline, superscript, subscript)
 enum class VerticalAlign {
     Baseline,
-    Superscript, // Степень (вверху мелким шрифтом)
-    Subscript    // Индекс (внизу мелким шрифтом)
+    Superscript, // Superscript (small text above the baseline)
+    Subscript    // Subscript (small text below the baseline)
 };
 
-// Цвета системной темы Office/Word
+// Office/Word system theme colors
 enum class ThemeColor {
     None,
     Dark1,
@@ -103,34 +103,34 @@ enum class ThemeColor {
     FollowedHyperlink
 };
 
-// Параметры форматирования текста (порядок полей фиксирован для C++20 Designated Initializers)
+// Text formatting options (field order is fixed for C++20 Designated Initializers)
 struct TextStyle {
     bool bold = false;
     bool italic = false;
     bool underline = false;
     bool strikethrough = false;
     VerticalAlign vert_align = VerticalAlign::Baseline;
-    double font_size_pt = 0.0;                 // Размер в пунктах (например, 14.0 -> в XML <w:sz w:val="28"/>)
-    std::string color_hex;                     // Цвет текста в HEX без '#', например "FF0000"
-    ThemeColor theme_color = ThemeColor::None; // Цвет из темы Office
-    std::string theme_shade;                   // Тень темы в HEX (например "BF")
-    std::string theme_tint;                    // Осветление темы в HEX (например "80")
-    std::string font_family;                   // Имя шрифта, например "Times New Roman" или "Calibri"
-    std::string highlight_color;               // Цвет маркера Word: "yellow", "green", "cyan", "magenta" и т.д.
-    std::string background_hex;                // Фоновая заливка символов текста в HEX (shading)
-    std::string style_id;                      // Именованный символьный стиль (<w:rStyle w:val="..."/>)
+    double font_size_pt = 0.0;                 // Size in points (e.g. 14.0 -> <w:sz w:val="28"/> in XML)
+    std::string color_hex;                     // Text color in HEX without '#', e.g. "FF0000"
+    ThemeColor theme_color = ThemeColor::None; // Color from the Office theme
+    std::string theme_shade;                   // Theme shade in HEX (e.g. "BF")
+    std::string theme_tint;                    // Theme tint in HEX (e.g. "80")
+    std::string font_family;                   // Font name, e.g. "Times New Roman" or "Calibri"
+    std::string highlight_color;               // Word highlight color: "yellow", "green", "cyan", "magenta", etc.
+    std::string background_hex;                // Character background shading in HEX
+    std::string style_id;                      // Named character style (<w:rStyle w:val="..."/>)
 };
 
-// Описание пользовательского именованного стиля абзаца или символов для word/styles.xml.
-// Повторный вызов Document::add_style() с тем же style_id полностью пересобирает содержимое <w:style>:
-// прошлые w:pPr / w:rPr заменяются новыми (пустой text_style убирает w:rPr), дети записываются
-// в порядке XSD-схемы CT_Style.
+// Custom named paragraph or character style definition for word/styles.xml.
+// Calling Document::add_style() again with the same style_id fully rebuilds the <w:style> contents:
+// previous w:pPr / w:rPr are replaced (an empty text_style removes w:rPr), and children are written
+// in the order of the CT_Style XSD schema.
 struct StyleDefinition {
     std::string style_id;
     std::string name;
-    std::string based_on = "Normal";           // Базовый стиль; для is_character_style = true значение "Normal"
-                                               // не записывается (ECMA-376 §17.7.4.3: символьный стиль может
-                                               // наследоваться только от другого символьного стиля)
+    std::string based_on = "Normal";           // Base style; for is_character_style = true the value "Normal"
+                                               // is not written (ECMA-376 §17.7.4.3: a character style can only
+                                               // inherit from another character style)
     bool is_character_style = false;
     Alignment alignment = Alignment::Left;
     double space_before_pt = 0.0;
@@ -139,7 +139,7 @@ struct StyleDefinition {
     TextStyle text_style{};
 };
 
-// Набор типовых символов для математики, верстки и типографики
+// Set of common symbols for math, typesetting, and typography
 enum class Symbol {
     Degree,             // °
     PlusMinus,          // ±
@@ -167,7 +167,7 @@ enum class Symbol {
     Ruble,              // ₽
     EmDash,             // —
     EnDash,             // –
-    NonBreakingSpace,   // Неразрывный пробел
+    NonBreakingSpace,   // Non-breaking space
     Pilcrow,            // ¶
     Section,            // §
     Bullet,             // •
@@ -179,90 +179,90 @@ enum class Symbol {
     GreekOmega          // Ω
 };
 
-// Параметры внешнего вида текстового поля
+// Text box appearance options
 struct TextBoxOptions {
-    double width_pt = 220.0;                 // Ширина в пунктах
-    double height_pt = 90.0;                 // Высота в пунктах
-    std::string fill_color_hex = "F2F4F8";   // Фоновая заливка
-    std::string border_color_hex = "1F4E79"; // Цвет границы
-    double border_size_pt = 1.0;             // Толщина рамки в пунктах
-    bool rounded_corners = false;            // Скругленные углы
-    double internal_margin_pt = 7.2;         // Внутренний отступ текста от границ (в пт)
+    double width_pt = 220.0;                 // Width in points
+    double height_pt = 90.0;                 // Height in points
+    std::string fill_color_hex = "F2F4F8";   // Background fill
+    std::string border_color_hex = "1F4E79"; // Border color
+    double border_size_pt = 1.0;             // Border thickness in points
+    bool rounded_corners = false;            // Rounded corners
+    double internal_margin_pt = 7.2;         // Internal padding between text and borders (pt)
 };
 
-// Ориентация водяного знака (подложки)
+// Watermark orientation
 enum class WatermarkLayout {
-    Diagonal,   // По диагонали (под углом -45° / rotation 315)
-    Horizontal  // Горизонтально по центру страницы
+    Diagonal,   // Diagonally (at -45° / rotation 315)
+    Horizontal  // Horizontally centered on the page
 };
 
-// Параметры текстовой подложки
+// Watermark options
 struct WatermarkOptions {
-    std::string text = "ЧЕРНОВИК";
+    std::string text = "DRAFT";
     std::string font_family = "Calibri";
-    std::string color_hex = "D9D9D9"; // Цвет подложки в HEX
-    double opacity = 0.5;             // Прозрачность (0.0 .. 1.0)
+    std::string color_hex = "D9D9D9"; // Watermark color in HEX
+    double opacity = 0.5;             // Opacity (0.0 .. 1.0)
     WatermarkLayout layout = WatermarkLayout::Diagonal;
-    double width_pt = 480.0;          // Ширина надписи в пунктах
-    double height_pt = 120.0;         // Высота надписи в пунктах
-    double font_size_pt = 1.0;        // Размер шрифта для VML textpath (1.0 = авто-масштаб по длине пути)
+    double width_pt = 480.0;          // Watermark width in points
+    double height_pt = 120.0;         // Watermark height in points
+    double font_size_pt = 1.0;        // Font size for VML textpath (1.0 = auto-scale along the path length)
 };
 
-// Типы разрывов внутри абзаца/прогона (<w:br w:type="..."/>)
+// Break types inside a paragraph/run (<w:br w:type="..."/>)
 enum class BreakType {
-    Page,         // Принудительный разрыв страницы
-    Column,       // Переход в следующую колонку многоколоночного текста
-    TextWrapping  // Перенос строки (аналог Shift+Enter)
+    Page,         // Forced page break
+    Column,       // Move to the next column of multi-column text
+    TextWrapping  // Line wrap (like Shift+Enter)
 };
 
-// Типы разрывов разделов (<w:sectPr><w:type w:val="..."/></w:sectPr>)
+// Section break types (<w:sectPr><w:type w:val="..."/></w:sectPr>)
 enum class SectionBreakType {
-    NextPage,     // Новый раздел со следующей страницы (позволяет менять книжную/альбомную ориентацию)
-    Continuous,   // Новый раздел на той же странице (позволяет менять число колонок посреди листа)
-    EvenPage,     // Новый раздел со следующей четной страницы
-    OddPage       // Новый раздел со следующей нечетной страницы
+    NextPage,     // New section on the next page (allows switching portrait/landscape orientation)
+    Continuous,   // New section on the same page (allows changing the column count mid-page)
+    EvenPage,     // New section on the next even page
+    OddPage       // New section on the next odd page
 };
 
-// Базовая точка отсчета отступа границ страницы
+// Reference origin for page border offsets
 enum class PageBorderOffset {
-    Page, // От края страницы
-    Text  // От текста
+    Page, // From the page edge
+    Text  // From the text
 };
 
-// Ориентация страницы
+// Page orientation
 enum class PageOrientation {
-    Portrait,  // Книжная
-    Landscape  // Альбомная
+    Portrait,  // Portrait
+    Landscape  // Landscape
 };
 
-// Предустановленные форматы бумаги (холста)
+// Preset paper sizes
 enum class PageSizePreset {
-    A4,        // 210 x 297 мм (595.3 x 841.9 пт)
-    A3,        // 297 x 420 мм (841.9 x 1190.5 пт)
-    A5,        // 148 x 210 мм (419.5 x 595.3 пт)
-    Letter,    // 8.5 x 11 дюймов (612.0 x 792.0 пт)
-    Legal,     // 8.5 x 14 дюймов (612.0 x 1008.0 пт)
-    Executive, // 7.25 x 10.5 дюймов (522.0 x 756.0 пт)
-    Custom     // Пользовательский размер
+    A4,        // 210 x 297 mm (595.3 x 841.9 pt)
+    A3,        // 297 x 420 mm (841.9 x 1190.5 pt)
+    A5,        // 148 x 210 mm (419.5 x 595.3 pt)
+    Letter,    // 8.5 x 11 in (612.0 x 792.0 pt)
+    Legal,     // 8.5 x 14 in (612.0 x 1008.0 pt)
+    Executive, // 7.25 x 10.5 in (522.0 x 756.0 pt)
+    Custom     // Custom size
 };
 
-// Геометрические размеры страницы
+// Page dimensions
 struct PageSize {
     double width_pt = 595.3;
     double height_pt = 841.9;
     PageOrientation orientation = PageOrientation::Portrait;
 };
 
-// Предустановленные размеры полей страницы
+// Preset page margins
 enum class PageMarginPreset {
-    Normal,   // Обычные: 25.4 мм (72 пт) со всех сторон
-    Narrow,   // Узкие: 12.7 мм (36 пт)
-    Moderate, // Средние: верх/низ 25.4 мм (72 пт), лево/право 19.05 мм (54 пт)
-    Wide,     // Широкие: верх/низ 25.4 мм (72 пт), лево/право 50.8 мм (144 пт)
+    Normal,   // Normal: 25.4 mm (72 pt) on all sides
+    Narrow,   // Narrow: 12.7 mm (36 pt)
+    Moderate, // Moderate: top/bottom 25.4 mm (72 pt), left/right 19.05 mm (54 pt)
+    Wide,     // Wide: top/bottom 25.4 mm (72 pt), left/right 50.8 mm (144 pt)
     Custom
 };
 
-// Поля документа в пунктах
+// Document margins in points
 struct PageMargins {
     double top_pt = 72.0;
     double bottom_pt = 72.0;
@@ -273,22 +273,22 @@ struct PageMargins {
     double gutter_pt = 0.0;
 };
 
-// Конфигурация многоколоночного макета
+// Multi-column layout configuration
 struct ColumnsConfig {
-    int count = 1;               // Количество колонок (1, 2, 3 и т.д.)
-    double spacing_pt = 36.0;    // Расстояние между колонками (в пт)
-    bool separator_line = false; // Вертикальная разделительная линия между колонками
-    bool equal_width = true;     // Колонки равной ширины
+    int count = 1;               // Number of columns (1, 2, 3, etc.)
+    double spacing_pt = 36.0;    // Distance between columns (pt)
+    bool separator_line = false; // Vertical separator line between columns
+    bool equal_width = true;     // Columns of equal width
 };
 
-// Режимы расчета межстрочного интервала
+// Line spacing calculation rules
 enum class LineSpacingRule {
-    Multiple, // Кратный (1.0, 1.15, 1.5, 2.0 строки)
-    Exact,    // Точный в пунктах (например, ровно 18 пт)
-    AtLeast   // Не менее указанного в пунктах
+    Multiple, // Multiple (1.0, 1.15, 1.5, 2.0 lines)
+    Exact,    // Exact in points (e.g. exactly 18 pt)
+    AtLeast   // At least the specified number of points
 };
 
-// Стиль отображения границы
+// Border display style
 enum class BorderStyle {
     None,
     Single,
@@ -299,7 +299,7 @@ enum class BorderStyle {
     Wave
 };
 
-// Позиция границы абзаца, ячейки или таблицы
+// Position of a paragraph, cell, or table border
 enum class BorderPosition {
     Top,
     Bottom,
@@ -308,47 +308,47 @@ enum class BorderPosition {
     Between
 };
 
-// Параметры линии границы
+// Border line options
 struct Border {
     BorderStyle style = BorderStyle::Single;
-    double size_pt = 0.5;        // Толщина в пунктах (0.5, 1.0, 1.5, 2.0 и т.д.)
+    double size_pt = 0.5;        // Thickness in points (0.5, 1.0, 1.5, 2.0, etc.)
     std::string color_hex = "auto";
-    double space_pt = 1.0;       // Отступ линии от текста в пунктах
+    double space_pt = 1.0;       // Distance from the line to the text in points
 };
 
 // ============================================================================
-// Типы и структуры для Таблиц Pro (ECMA-376 §17.4)
+// Types and structures for Tables Pro (ECMA-376 §17.4)
 // ============================================================================
 
-// Тип вертикального объединения ячеек (<w:vMerge>)
+// Vertical cell merge type (<w:vMerge>)
 enum class VerticalMergeType {
-    None,     // Без вертикального объединения
-    Restart,  // Начало вертикально объединенного диапазона (<w:vMerge w:val="restart"/>)
-    Continue  // Продолжение объединенного диапазона (<w:vMerge/>)
+    None,     // No vertical merge
+    Restart,  // Start of a vertically merged range (<w:vMerge w:val="restart"/>)
+    Continue  // Continuation of a merged range (<w:vMerge/>)
 };
 
-// Правило расчета высоты строки таблицы (<w:trHeight w:hRule="..."/>)
+// Table row height rule (<w:trHeight w:hRule="..."/>)
 enum class RowHeightRule {
-    Auto,     // Автоматически по высоте содержимого
-    Exact,    // Точная фиксированная высота в пунктах ("exact")
-    AtLeast   // Минимум указанная высота в пунктах ("atLeast")
+    Auto,     // Automatic based on content height
+    Exact,    // Exact fixed height in points ("exact")
+    AtLeast   // At-least height in points ("atLeast")
 };
 
-// Вертикальное выравнивание содержимого внутри ячейки таблицы (<w:vAlign>)
+// Vertical alignment of content inside a table cell (<w:vAlign>)
 enum class CellVerticalAlign {
     Top,
     Center,
     Bottom
 };
 
-// Единицы измерения ширины таблицы или ячейки (<w:tblW> / <w:tcW>)
+// Units for table or cell width (<w:tblW> / <w:tcW>)
 enum class TableWidthType {
-    Auto,     // Автоподбор ширины ("auto")
-    Exact,    // Точная ширина в пунктах / twips ("dxa")
-    Percent   // Ширина в процентах 0.0..100.0 от области печати ("pct")
+    Auto,     // Auto width ("auto")
+    Exact,    // Exact width in points / twips ("dxa")
+    Percent   // Width as a percentage 0.0..100.0 of the print area ("pct")
 };
 
-// Внутренние поля (отступы) ячейки таблицы в пунктах (<w:tcMar> / <w:tblCellMar>)
+// Table cell margins (padding) in points (<w:tcMar> / <w:tblCellMar>)
 struct CellMargins {
     double top_pt = 0.0;
     double bottom_pt = 0.0;
@@ -356,16 +356,16 @@ struct CellMargins {
     double right_pt = 5.4;
 };
 
-// Стили встроенных титульных страниц
+// Built-in cover page styles
 enum class CoverPageStyle {
-    Modern,      // Современный с геометрическим акцентом и контрастным заголовком
-    Minimalist,  // Минималистичный с большим пространством и легкими шрифтами
-    Corporate,   // Корпоративный со сводной таблицей реквизитов и статусом
-    Elegant,     // Академический классический с засечками и двойными линиями
-    Technical    // Технический для спецификаций и ТЗ с плашкой аннотации
+    Modern,      // Modern with a geometric accent and a contrasting title
+    Minimalist,  // Minimalist with generous whitespace and light fonts
+    Corporate,   // Corporate with a details summary table and a status row
+    Elegant,     // Academic classic with serifs and double lines
+    Technical    // Technical style for specifications with an abstract banner
 };
 
-// Данные для автоматической генерации титульной страницы
+// Data for automatic cover page generation
 struct CoverPageData {
     std::string title;
     std::string subtitle;
@@ -376,15 +376,15 @@ struct CoverPageData {
     CoverPageStyle style = CoverPageStyle::Modern;
 };
 
-// Метаданные пакета документа (docProps/core.xml и docProps/app.xml).
-// Значения ниже — заполнение по умолчанию для НОВОГО документа. После Document::open() поля,
-// которых не было в файле, остаются пустыми (значения по умолчанию не подставляются),
-// поэтому set_properties(properties()) не «восстанавливает» чужие метаданные.
+// Document package metadata (docProps/core.xml and docProps/app.xml).
+// The values below are the defaults for a NEW document. After Document::open(), fields
+// that were not present in the file remain empty (defaults are not substituted),
+// so set_properties(properties()) does not "restore" foreign metadata.
 //
-// Переименована из DocumentProperties: winspool.h (входит в windows.h) определяет макрос
-// DocumentProperties -> DocumentPropertiesA, из-за чего использование старого имени в любой
-// единице трансляции, включающей windows.h, завершалось ошибкой линковки. Старое имя удалено
-// (совместимого псевдонима нет — макрос сломал бы и его)
+// Renamed from DocumentProperties: winspool.h (included by windows.h) defines the macro
+// DocumentProperties -> DocumentPropertiesA, so using the old name in any translation
+// unit that includes windows.h failed to link. The old name was removed
+// (no compatibility alias — the macro would break it too)
 struct DocProperties {
     std::string title = "DocxLite Document";
     std::string subject;
@@ -401,7 +401,7 @@ struct DocProperties {
     std::string modified_iso8601;
 };
 
-// Информация о найденной гиперссылке (внешней r:id или внутренней w:anchor)
+// Information about a found hyperlink (external r:id or internal w:anchor)
 struct HyperlinkInfo {
     std::string text;
     std::string url;
@@ -410,27 +410,27 @@ struct HyperlinkInfo {
     std::string tooltip;
 };
 
-// Информация о закладке внутри документа (<w:bookmarkStart w:id="..." w:name="..."/>)
+// Information about a bookmark inside the document (<w:bookmarkStart w:id="..." w:name="..."/>)
 struct BookmarkInfo {
     int id = 0;
     std::string name;
 };
 
-// Типы верхних и нижних колонтитулов
+// Header and footer types
 enum class HeaderFooterType {
-    Default,   // Основной колонтитул для всех страниц
-    FirstPage, // Особый колонтитул для первой страницы (титульного листа)
-    EvenPages  // Колонтитул для четных страниц (при двусторонней печати)
+    Default,   // Default header/footer for all pages
+    FirstPage, // Special header/footer for the first page (cover page)
+    EvenPages  // Header/footer for even pages (in duplex printing)
 };
 
-// Тип списка для абзаца
+// Paragraph list type
 enum class ListType {
     None = 0,
-    Bulleted = 1, // Маркированный список (•)
-    Numbered = 2  // Нумерованный список (1., 2., 3.)
+    Bulleted = 1, // Bulleted list (•)
+    Numbered = 2  // Numbered list (1., 2., 3.)
 };
 
-// Тип векторной фигуры
+// Vector shape type
 enum class ShapeType {
     Rectangle,
     RoundedRectangle,
@@ -438,30 +438,30 @@ enum class ShapeType {
     Line
 };
 
-// Тип графика / диаграммы
+// Chart type
 enum class ChartType {
-    Bar,  // Столбчатая диаграмма (колоночная)
-    Line, // Линейный график
-    Pie   // Круговая диаграмма
+    Bar,  // Bar chart (column)
+    Line, // Line chart
+    Pie   // Pie chart
 };
 
-// Серия данных диаграммы (например, "2025 год" со значениями по категориям)
+// Chart data series (e.g. "Year 2025" with values per category)
 struct ChartSeries {
     std::string name;
     std::vector<double> values;
 };
 
-// Параметры для создания новой диаграммы
+// Options for creating a new chart
 struct ChartData {
     std::string title;
     ChartType type = ChartType::Bar;
-    std::vector<std::string> categories; // Метки по оси X: {"Q1", "Q2", "Q3", "Q4"}
-    std::vector<ChartSeries> series;     // Наборы числовых данных
+    std::vector<std::string> categories; // X-axis labels: {"Q1", "Q2", "Q3", "Q4"}
+    std::vector<ChartSeries> series;     // Numeric data series
     double width_px = 480.0;
     double height_px = 280.0;
 };
 
-// Метаданные о найденной в документе диаграмме
+// Metadata about a chart found in the document
 struct ChartInfo {
     std::string relationship_id;
     std::string archive_path;
@@ -471,23 +471,24 @@ struct ChartInfo {
     double height_px = 0.0;
 };
 
-// Описание встроенного в документ изображения
+// Description of an image embedded in the document
 struct ImageInfo {
-    std::string relationship_id; // Например, "rId10"
-    std::string archive_path;    // Например, "word/media/image1.png"
+    std::string relationship_id; // For example, "rId10"
+    std::string archive_path;    // For example, "word/media/image1.png"
     double width_px = 0.0;
     double height_px = 0.0;
 };
 
-// Описание векторной фигуры
+// Vector shape description
 struct ShapeInfo {
     ShapeType type = ShapeType::Rectangle;
     double width_pt = 120.0;
     double height_pt = 60.0;
-    std::string fill_color_hex = "D9E1F2";   // Цвет заливки HEX
-    std::string stroke_color_hex = "2F5597"; // Цвет контура HEX
+    std::string fill_color_hex = "D9E1F2";   // Fill color in HEX
+    std::string stroke_color_hex = "2F5597"; // Stroke color in HEX
     double stroke_weight_pt = 1.5;
-    std::string text;                        // Текст внутри фигуры
+    std::string text;                        // Text inside the shape
 };
+
 
 } // namespace docxlite

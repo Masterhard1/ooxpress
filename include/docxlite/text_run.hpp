@@ -12,13 +12,13 @@ class Document;
 
 DOCXLITE_SUPPRESS_C4251_PUSH
 
-// Легковесная обертка над узлом <w:r> (Run — фрагмент текста с единым стилем).
-// Хранит непрозрачный дескриптор detail::XmlNodeHandle и ref-counted якорь владельца
-// detail::DocumentAnchor для защиты от Use-After-Free после ~Document() или переоткрытия.
+// Lightweight wrapper over a <w:r> node (Run — a piece of text with uniform styling).
+// Stores an opaque detail::XmlNodeHandle and a ref-counted detail::DocumentAnchor
+// of the owner to protect against Use-After-Free after ~Document() or reopening.
 class DOCXLITE_API TextRun {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     TextRun() noexcept = default;
@@ -37,27 +37,27 @@ public:
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
-    // Возвращает полный текст прогона, включая переносы строк <w:br/> ('\n') и табуляции <w:tab/> ('\t')
+    // Returns the full text of the run, including line breaks <w:br/> ('\n') and tabs <w:tab/> ('\t')
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
-    // Заменяет содержимое прогона: '\n' -> <w:br/>, '\t' -> <w:tab/>, '\r' отбрасывается (нормализация CRLF).
-    // Управляющие символы, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F), удаляются;
-    // невалидные UTF-8 последовательности (суррогаты, усечённые байты, U+FFFE/U+FFFF) заменяются
-    // на U+FFFD — иначе Word и LibreOffice отказываются открывать файл. Текст со встроенным '\0'
-    // не записывается: прогон не изменяется, а document()->last_error_code() получает ErrorCode::InvalidArgument
+    // Replaces the run contents: '\n' -> <w:br/>, '\t' -> <w:tab/>, '\r' is dropped (CRLF normalization).
+    // Control characters not allowed in XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F) are removed;
+    // invalid UTF-8 sequences (surrogates, truncated bytes, U+FFFE/U+FFFF) are replaced
+    // with U+FFFD — otherwise Word and LibreOffice refuse to open the file. Text with an embedded '\0'
+    // is not written: the run is not modified and document()->last_error_code() receives ErrorCode::InvalidArgument
     void set_text(std::string_view new_text);
 
     [[nodiscard]] TextStyle style() const;
     [[nodiscard]] TextStyle get_style() const { return style(); }
     void set_style(const TextStyle& style);
 
-    // Именованный символьный стиль из word/styles.xml (<w:rStyle w:val="..."/>)
+    // Named character style from word/styles.xml (<w:rStyle w:val="..."/>)
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
-    // Логические атрибуты форматирования (toggle-флаги OpenXML). Сеттеры со значением true снимают
-    // явное отключение w:val="0"/"false"/"off", оставшееся от исходного файла Word, поэтому
-    // set_bold(true) гарантированно включает свойство и на открытых документах
+    // Boolean formatting attributes (OpenXML toggle flags). Setters with value true clear
+    // the explicit off setting w:val="0"/"false"/"off" left over from the original Word file, so
+    // set_bold(true) is guaranteed to enable the property even on opened documents
     [[nodiscard]] bool is_bold() const noexcept;
     void set_bold(bool enable);
 
@@ -70,7 +70,7 @@ public:
     [[nodiscard]] bool is_strikethrough() const noexcept;
     void set_strikethrough(bool enable);
 
-    // Верхний индекс (степень) и нижний индекс
+    // Superscript and subscript
     [[nodiscard]] VerticalAlign vertical_align() const noexcept;
     void set_vertical_align(VerticalAlign align);
 
@@ -86,7 +86,7 @@ public:
     [[nodiscard]] std::string highlight() const;
     void set_highlight(std::string_view highlight_name);
 
-    // Цвет темы и фоновая заливка фрагмента текста
+    // Theme color and background shading of a text fragment
     [[nodiscard]] ThemeColor theme_color() const noexcept;
     void set_theme_color(ThemeColor color, std::string_view shade = "", std::string_view tint = "");
 
@@ -96,20 +96,20 @@ public:
     void add_break();
     void add_tab();
 
-    // Поддержка специальных символов шрифтов OpenXML (<w:sym>)
+    // Special OpenXML font symbol support (<w:sym>)
     [[nodiscard]] bool is_symbol() const noexcept;
     [[nodiscard]] std::string symbol_font() const;
     [[nodiscard]] std::string symbol_char() const;
     void set_symbol(std::string_view font_name, std::string_view char_hex);
 
-    // Проверка и чтение картинки/фигуры внутри этого прогона <w:r>
+    // Check and read an image/shape inside this <w:r> run
     [[nodiscard]] bool has_image() const noexcept;
     [[nodiscard]] ImageInfo image_info() const;
 
     [[nodiscard]] bool has_shape() const noexcept;
     [[nodiscard]] ShapeInfo shape_info() const;
 
-    // Проверка и метаданные диаграммы внутри прогона
+    // Check and read chart metadata inside the run
     [[nodiscard]] bool has_chart() const noexcept;
     [[nodiscard]] ChartInfo chart_info() const;
 };

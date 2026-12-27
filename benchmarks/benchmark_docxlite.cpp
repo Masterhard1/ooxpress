@@ -1,16 +1,16 @@
-// benchmark_docxlite.cpp — бенчмарки горячих путей библиотеки через публичный API.
-// Не входит в ctest: инструмент для замеров производительности. Запуск:
-//   benchmark_docxlite [reps]        (reps — прогонов на сценарий, по умолчанию 3;
-//                                     выводится лучший результат)
+// benchmark_docxlite.cpp — benchmarks of the library's hot paths through the public API.
+// Not part of ctest: a tool for performance measurements. Run:
+//   benchmark_docxlite [reps]        (reps — runs per scenario, default 3;
+//                                     the best result is printed)
 //
-// Сценарии подобраны под ключевые гарантии сложности:
-//   - серийные insert_row / remove_row / add_row — амортизированное O(1) на операцию
-//     (кэш списка строк в Document::Impl);
-//   - заполнение ячеек cell(r, c) — линейно по числу ячеек (индекс ячеек строки с
-//     префиксными суммами w:gridSpan, двоичный поиск);
-//   - мелкие таблицы не платят за кэш: пока индекс строки < 8, разрешение координаты
-//     идёт прямым обходом DOM.
-// Замеры имеют смысл только в Release: в Debug-сборке кэш дополнительно сверяется с DOM.
+// Scenarios are tailored to the key complexity guarantees:
+//   - serial insert_row / remove_row / add_row — amortized O(1) per operation
+//     (row list cache in Document::Impl);
+//   - cell filling cell(r, c) — linear in the number of cells (row cell index with
+//     prefix sums of w:gridSpan, binary search);
+//   - small tables do not pay for the cache: while the row index < 8, coordinate resolution
+//     goes via direct DOM traversal.
+// Measurements make sense only in Release: in Debug the cache is additionally checked against the DOM.
 
 #include <docxlite/docxlite.hpp>
 
@@ -63,7 +63,7 @@ void report(const std::string& label, double ms) {
     std::printf("%-48s %10.2f ms\n", label.c_str(), ms);
 }
 
-// Заполнение ячеек по строкам или по столбцам (индекс ячеек и порядок обхода)
+// Filling cells by rows or by columns (cell index and traversal order)
 void bench_fill(int reps, std::size_t rows_n, std::size_t cols_n, bool col_major) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -79,7 +79,7 @@ void bench_fill(int reps, std::size_t rows_n, std::size_t cols_n, bool col_major
     report(std::format("fill {}x{} ({})", rows_n, cols_n, col_major ? "col-major" : "row-major"), ms);
 }
 
-// Полное удаление таблицы по одной строке (с начала или с конца)
+// Removing the whole table row by row (from the start or from the end)
 void bench_remove(int reps, std::size_t rows_n, bool from_back) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -88,13 +88,13 @@ void bench_remove(int reps, std::size_t rows_n, bool from_back) {
         for (std::size_t i = 0; i < rows_n; ++i) {
             BENCH_CHECK(t.remove_row(from_back ? t.row_count() - 1 : 0));
         }
-        // Единственная строка заменяется пустой: row_count() никогда не равен нулю
+        // The only row is replaced with an empty one: row_count() is never zero
         BENCH_CHECK(t.row_count() == 1);
     });
     report(std::format("remove_row({}) x{}", from_back ? "last" : "0", rows_n), ms);
 }
 
-// Вставка строк одной точкой (в конец / в начало / в середину)
+// Inserting rows at one point (at the end / at the start / in the middle)
 void bench_insert(int reps, std::size_t rows_n, int mode) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -113,7 +113,7 @@ void bench_insert(int reps, std::size_t rows_n, int mode) {
     report(std::format("{} x{}", how, rows_n), ms);
 }
 
-// Случайная смесь вставок и удалений по индексу против эталонной модели
+// A random mix of insertions and removals by index against a reference model
 void bench_storm(int reps, int steps) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -144,7 +144,7 @@ void bench_storm(int reps, int steps) {
     report(std::format("mixed insert/remove storm, {} ops", steps), ms);
 }
 
-// Случайный доступ cell(r, c) по готовому индексу
+// Random access cell(r, c) via the ready index
 void bench_cell_random(int reps, std::size_t rows_n, std::size_t cols_n, int lookups) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -163,7 +163,7 @@ void bench_cell_random(int reps, std::size_t rows_n, std::size_t cols_n, int loo
     report(std::format("cell() x{} random on {}x{}", lookups, rows_n, cols_n), ms);
 }
 
-// Вложенные таблицы: внешняя таблица и таблицы в ячейках чередуются (два слота кэша)
+// Nested tables: the outer table and tables in cells alternate (two cache slots)
 void bench_nested(int reps) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -195,7 +195,7 @@ void bench_nested(int reps) {
     report("nested: fill outer 300x5 + inner 2x2 each", ms);
 }
 
-// Конвейер документа: абзацы + массовое удаление + таблица + сохранение в память
+// Document pipeline: paragraphs + bulk removal + table + save to memory
 void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -204,7 +204,7 @@ void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
         created.reserve(1000);
         for (int i = 0; i < 1000; ++i) {
             created.push_back(d.add_paragraph(
-                std::format("Абзац нагрузки №{} с форматированием", i),
+                std::format("Load paragraph #{} with formatting", i),
                 {.bold = (i % 5 == 0), .font_size_pt = 10.5, .color_hex = "1F4E79"}));
         }
         for (std::size_t i = 0; i < created.size(); i += 2) {
@@ -223,7 +223,7 @@ void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
     report("document: 500 paras + fill 300x8 + save", ms);
 }
 
-// Повторное открытие сохранённого архива
+// Reopening the saved archive
 void bench_open(int reps, const std::vector<std::byte>& archive) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
@@ -236,20 +236,20 @@ void bench_open(int reps, const std::vector<std::byte>& archive) {
     report("document: reopen saved archive", ms);
 }
 
-// Табличный Mail Merge: клонирование блока на 400 строк данных + сохранение
+// Table Mail Merge: cloning a block of 400 data rows + saving
 void bench_mail_merge(int reps) {
     const double ms = min_ms(reps, [&] {
         docxlite::Document d;
         d.create_empty();
         for (int i = 0; i < 200; ++i) {
-            d.add_paragraph(std::format("Статический абзац без плейсхолдеров №{}", i));
+            d.add_paragraph(std::format("Static paragraph without placeholders #{}", i));
         }
-        d.add_paragraph("Клиент: {{client}}, договор №{{doc_id}}");
+        d.add_paragraph("Client: {{client}}, contract #{{doc_id}}");
         docxlite::Table tbl = d.add_table(2, 4);
         tbl.cell(0, 0).set_text("ID", {.bold = true});
-        tbl.cell(0, 1).set_text("Наименование", {.bold = true});
-        tbl.cell(0, 2).set_text("Кол-во", {.bold = true});
-        tbl.cell(0, 3).set_text("Сумма", {.bold = true});
+        tbl.cell(0, 1).set_text("Item", {.bold = true});
+        tbl.cell(0, 2).set_text("Qty", {.bold = true});
+        tbl.cell(0, 3).set_text("Total", {.bold = true});
         tbl.cell(1, 0).set_text("{{#rows}}{{id}}");
         tbl.cell(1, 1).set_text("{{name}}");
         tbl.cell(1, 2).set_text("{{qty}}");
@@ -259,13 +259,13 @@ void bench_mail_merge(int reps) {
         for (int i = 1; i <= 400; ++i) {
             rows.push_back({
                 {"id", std::to_string(i)},
-                {"name", std::format("Позиция спецификации #{}", i)},
+                {"name", std::format("Specification item #{}", i)},
                 {"qty", std::to_string((i % 10) + 1)},
                 {"sum", std::format("{}.00", i * 100)}
             });
         }
         std::unordered_map<std::string, std::string> globals = {
-            {"{{client}}", "Бенчмарк"},
+            {"{{client}}", "Benchmark"},
             {"{{doc_id}}", "PERF-2026-01"}
         };
         const std::size_t ops = d.render_template(globals, {{"rows", rows}});
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
         bench_remove(reps, rows_n, /*from_back=*/true);
     }
     bench_insert(reps, 8000, 0); // add_row()
-    bench_insert(reps, 8000, 1); // insert_row(SIZE_MAX) -> в конец
+    bench_insert(reps, 8000, 1); // insert_row(SIZE_MAX) -> append
     bench_insert(reps, 8000, 2); // insert_row(count/2)
     bench_storm(reps, 4000);
     bench_cell_random(reps, 800, 63, 100000);

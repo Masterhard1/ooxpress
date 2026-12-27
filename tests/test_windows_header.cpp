@@ -1,12 +1,12 @@
-// Совместимость публичных заголовков с <windows.h>, включённым ДО docxlite.hpp — типичная
-// конфигурация Windows-приложения с предкомпилированным заголовком.
+// Compatibility of public headers with <windows.h> included BEFORE docxlite.hpp — a typical
+// configuration of a Windows application with a precompiled header.
 //
-// winspool.h из состава windows.h определяет макрос DocumentProperties -> DocumentPropertiesA,
-// из-за которого использование структуры метаданных со старым именем завершалось ошибкой
-// линковки. Структура переименована в DocProperties (CORRECTIONS.md, A7 / P1-8).
+// winspool.h from windows.h defines the macro DocumentProperties -> DocumentPropertiesA,
+// because of which using the metadata structure with the old name failed to
+// link. The structure was renamed to DocProperties (CORRECTIONS.md, A7 / P1-8).
 //
-// WIN32_LEAN_AND_MEAN намеренно НЕ определяется: winspool.h включается в windows.h только без него
-// (по крайней мере в MinGW-w64), иначе тест не воспроизводил бы конфликт.
+// WIN32_LEAN_AND_MEAN is deliberately NOT defined: winspool.h is included by windows.h only without it
+// (at least in MinGW-w64), otherwise the test would not reproduce the conflict.
 #if defined(_WIN32)
 #   if !defined(NOMINMAX)
 #       define NOMINMAX
@@ -32,12 +32,12 @@ int main() {
     };
 
 #if defined(_WIN32) && defined(DocumentProperties)
-    // Конфликтующая среда воспроизведена: макрос winspool.h определён, заголовки DocxLite
-    // больше от него не зависят
+    // The conflicting environment is reproduced: the winspool.h macro is defined, DocxLite headers
+    // no longer depend on it
     std::printf("[INFO] test_windows_header: DocumentProperties macro defined (winspool.h)\n");
 #endif
 
-    // Имя типа используется явно: со старым именем макрос превратил бы его в DocumentPropertiesA
+    // The type name is used explicitly: with the old name the macro would turn it into DocumentPropertiesA
     static_assert(std::is_same_v<decltype(std::declval<const docxlite::Document&>().properties()),
                                   const docxlite::DocProperties&>);
 

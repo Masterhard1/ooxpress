@@ -1,15 +1,15 @@
-// Регрессионные тесты на исправления 2-го раунда аудита (CORRECTIONS.md, пункты 2-9):
-//   - Пункт 2 (P1-A): верхние границы add_table(rows, cols) во всех точках входа;
-//   - Пункт 3 (P1-B): безопасность перемещённого (moved-from) Document;
-//   - Пункт 4 (P2-C): защита счётчиков ID от застревания на MAX и unsigned-запись wp:docPr/@id;
-//   - Пункт 5 (P2-D): валидация и санитизация невалидного UTF-8 в текстах и атрибутах XML;
-//   - Пункт 6 (P2-E): возврат невалидного Paragraph из add_image(path, ...) при ошибке чтения;
-//   - Пункт 7 (P2-F): серийные insert_row / remove_row / add_row — кэш списка строк;
-//   - Пункт 8 (P2-G): Table::cell(r, c) — индекс ячеек строки вместо линейного скана;
-//   - Пункт 9 (P3): клампинг геометрии страницы и полей при записи в w:pgSz / w:pgMar.
+// Regression tests for fixes of the 2nd audit round (CORRECTIONS.md, items 2-9):
+//   - Item 2 (P1-A): upper bounds of add_table(rows, cols) at all entry points;
+//   - Item 3 (P1-B): safety of a moved-from Document;
+//   - Item 4 (P2-C): ID counters protected from sticking at MAX and unsigned wp:docPr/@id write;
+//   - Item 5 (P2-D): validation and sanitization of invalid UTF-8 in XML text and attributes;
+//   - Item 6 (P2-E): returning an invalid Paragraph from add_image(path, ...) on a read error;
+//   - Item 7 (P2-F): serial insert_row / remove_row / add_row — row list cache;
+//   - Item 8 (P2-G): Table::cell(r, c) — row cell index instead of a linear scan;
+//   - Item 9 (P3): clamping of page and margin geometry when writing w:pgSz / w:pgMar.
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 
 #include <charconv>
@@ -168,7 +168,7 @@ std::vector<std::pair<std::string, std::string>> extract_all_xml_parts(const std
     return parts;
 }
 
-// Независимая строгая проверка UTF-8 (RFC 3629) + допустимых символов XML 1.0 (production Char)
+// Independent strict UTF-8 (RFC 3629) + XML 1.0 allowed characters (production Char) validation
 bool is_strict_valid_xml_utf8(std::string_view s) noexcept {
     auto is_cont = [](unsigned char b) noexcept { return b >= 0x80 && b <= 0xBF; };
     for (std::size_t i = 0; i < s.size(); ) {
@@ -198,7 +198,7 @@ bool is_strict_valid_xml_utf8(std::string_view s) noexcept {
             if (i + 2 >= s.size()) return false;
             const auto b1 = static_cast<unsigned char>(s[i + 1]);
             const auto b2 = static_cast<unsigned char>(s[i + 2]);
-            if (b1 < 0x80 || b1 > 0x9F || !is_cont(b2)) return false; // суррогаты U+D800..U+DFFF запрещены
+            if (b1 < 0x80 || b1 > 0x9F || !is_cont(b2)) return false; // surrogates U+D800..U+DFFF are forbidden
             i += 3;
         } else if (b0 == 0xF0) {
             if (i + 3 >= s.size()) return false;
@@ -234,8 +234,8 @@ std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
 }
 
 #ifdef NDEBUG
-// Минимальное время трёх повторов (мс) — устойчиво к шуму планировщика. Оценки сложности
-// имеет смысл делать только в оптимизированной сборке: в Debug кэш дополнительно сверяется с DOM
+// Minimum time of three repeats (ms) — resilient to scheduler noise. Complexity estimates
+// make sense only in an optimized build: in Debug the cache is additionally checked against the DOM
 template <typename Fn>
 double min_of_three_ms(Fn&& fn) {
     double best = 1e300;
@@ -249,7 +249,7 @@ double min_of_three_ms(Fn&& fn) {
 }
 #endif
 
-// RAII-охранник временного файла/каталога для дисковых тестов add_image
+// RAII guard of a temporary file/directory for add_image disk tests
 struct TempFileGuard {
     std::filesystem::path path;
     bool remove_dir = false;
@@ -268,14 +268,14 @@ int main() {
     using namespace docxlite;
 
     // =========================================================================
-    // Пункт 2 (P1-A): верхние границы add_table(rows, cols) во всех точках входа
+    // Item 2 (P1-A): upper bounds of add_table(rows, cols) at all entry points
     // =========================================================================
     {
         Document doc;
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
         const std::size_t kU32Max = 4294967295ULL;
 
-        // Враждебные и запредельные размеры отклоняются мгновенно без зависания и OOM
+        // Hostile and out-of-range sizes are rejected instantly without hanging or OOM
         const auto t0 = std::chrono::steady_clock::now();
         const std::pair<std::size_t, std::size_t> bad_dims[] = {
             {0, 1},
@@ -283,11 +283,11 @@ int main() {
             {kMax, 3},
             {3, kMax},
             {kU32Max, 3},
-            {1, 64},          // превышение предела Word (63 колонки)
+            {1, 64},          // exceeds the Word limit (63 columns)
             {1, 1000000},
-            {100001, 1},      // превышение потолка строк (100 000)
+            {100001, 1},      // exceeds the row ceiling (100 000)
             {kMax / 2, 2},
-            {20000, 63},      // превышение дефолтного SecurityLimits::max_single_part_bytes (64 МБ)
+            {20000, 63},      // exceeds the default SecurityLimits::max_single_part_bytes (64 MB)
         };
         for (const auto& [r, c] : bad_dims) {
             Table tbl = doc.add_table(r, c);
@@ -298,21 +298,21 @@ int main() {
         TEST_CHECK(ms < 500.0);
         TEST_CHECK(doc.tables().empty());
 
-        // Гранично допустимые размеры проходят (63 колонки — предел Word)
+        // Boundary-allowed sizes pass (63 columns — the Word limit)
         Table ok63 = doc.add_table(1, 63);
         TEST_CHECK(ok63.is_valid());
         TEST_CHECK(ok63.column_count() == 63);
         TEST_CHECK(ok63.row_count() == 1);
 
-        // Согласование с пользовательским SecurityLimits::max_single_part_bytes
+        // Agreement with a custom SecurityLimits::max_single_part_bytes
         SecurityLimits tight;
-        tight.max_single_part_bytes = 2048; // 1 строка x 10 колонок ~ 671 байт, 100x10 ~ 67 КБ > 2048
+        tight.max_single_part_bytes = 2048; // 1 row x 10 columns ~ 671 bytes, 100x10 ~ 67 KB > 2048
         doc.set_security_limits(tight);
         TEST_CHECK(!doc.add_table(100, 10));
         TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
         TEST_CHECK(doc.add_table(1, 10).is_valid());
 
-        // Возвращаем дефолтные лимиты и проверяем остальные 3 перегрузки add_table:
+        // Restore the default limits and check the other 3 add_table overloads:
         // TableCell::add_table, HeaderFooter::add_table, TextBox::add_table
         doc.set_security_limits(SecurityLimits{});
         TEST_CHECK(!ok63.cell(0, 0).add_table(kMax, 2));
@@ -335,7 +335,7 @@ int main() {
         TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
         TEST_CHECK(tb.add_table(1, 2).is_valid());
 
-        // Документ остаётся полностью валидным и переживает roundtrip
+        // The document remains fully valid and survives a roundtrip
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         Document reopened;
@@ -343,14 +343,14 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 3 (P1-B): безопасность перемещённого (moved-from) Document
+    // Item 3 (P1-B): safety of a moved-from Document
     // =========================================================================
     {
         Document src;
         src.add_paragraph("payload");
         Document dst(std::move(src));
 
-        // Исчерпывающий обход всех публичных методов Document на перемещённом объекте src
+        // Exhaustive walk over all public Document methods on a moved-from object src
         const Document& csrc = src;
         const Paragraph dummy_p;
         const Table dummy_t;
@@ -510,24 +510,24 @@ int main() {
         TEST_CHECK(csrc.charts().empty());
         TEST_CHECK(src.extract_chart_data("rId1").title.empty());
 
-        // Приёмник dst полностью работоспособен
+        // The destination dst is fully functional
         TEST_CHECK(dst.paragraphs().size() == 1);
         TEST_CHECK(dst.get_text().find("payload") != std::string::npos);
 
-        // Самоприсваивание перемещением и повторная инициализация перемещённого объекта
+        // Move self-assignment and re-initialization of the moved-from object
         Document& dst_alias = dst;
         dst = std::move(dst_alias);
         TEST_CHECK(dst.paragraphs().size() == 1);
         src = std::move(dst);
         TEST_CHECK(src.paragraphs().size() == 1);
         TEST_CHECK(!save_to_u8(src).empty());
-        // После перемещения dst тоже безопасен
+        // After the move dst is safe too
         TEST_CHECK(dst.last_error_code() == ErrorCode::InvalidArgument);
         TEST_CHECK(dst.paragraphs().empty());
     }
 
     // =========================================================================
-    // Пункт 4 (P2-C): защита счётчиков ID от застревания на MAX + unsigned docPr
+    // Item 4 (P2-C): ID counters protected from sticking at MAX + unsigned docPr
     // =========================================================================
     {
         const std::string footnotes_xml =
@@ -599,7 +599,7 @@ int main() {
         Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
 
-        // Генерируем по несколько новых объектов каждого типа
+        // Generate several new objects of each type
         std::set<int> new_bm_ids;
         std::set<int> new_fn_ids;
         std::set<int> new_en_ids;
@@ -622,7 +622,7 @@ int main() {
             TEST_CHECK(doc.add_text_box().is_valid());
         }
 
-        // Проверяем, что все НОВЫЕ wp:docPr/@id и pic:cNvPr/@id — валидные xsd:unsignedInt (без -1 и > UINT32_MAX)
+        // Check that all NEW wp:docPr/@id and pic:cNvPr/@id are valid xsd:unsignedInt (no -1 and no > UINT32_MAX)
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         const std::string saved_xml = extract_part(out, "word/document.xml");
@@ -644,7 +644,7 @@ int main() {
                 const std::string_view nm = d.name();
                 if (nm != "wp:docPr" && nm != "pic:cNvPr") continue;
                 const std::string_view id_str = d.attribute("id").as_string();
-                if (id_str == "18446744073709551615") continue; // исходный узел из файла
+                if (id_str == "18446744073709551615") continue; // original node from the file
                 TEST_CHECK(!id_str.empty() && id_str.front() != '-');
                 std::uint64_t val = 0;
                 const auto [ptr, ec] = std::from_chars(id_str.data(), id_str.data() + id_str.size(), val);
@@ -658,11 +658,11 @@ int main() {
                 ++new_docpr_count;
             }
         }
-        TEST_CHECK(seen_wp_docpr_ids.size() == 8); // 4 картинки + 4 TextBox
-        TEST_CHECK(seen_pic_cnvpr_ids.size() == 4); // 4 картинки
+        TEST_CHECK(seen_wp_docpr_ids.size() == 8); // 4 images + 4 TextBoxes
+        TEST_CHECK(seen_pic_cnvpr_ids.size() == 4); // 4 images
         TEST_CHECK(new_docpr_count == 12);
 
-        // Краевой тест линейного поиска свободного ID при насыщении (w:id="2147483645" + занятый id="1")
+        // Edge test of the linear search for a free ID on saturation (w:id="2147483645" + taken id="1")
         const std::vector<std::uint8_t> boundary_docx = build_docx({
             {"[Content_Types].xml", content_types_xml()},
             {"_rels/.rels", minimal_root_rels()},
@@ -677,9 +677,9 @@ int main() {
         for (int i = 0; i < 5; ++i) {
             const int nid = bdoc.next_bookmark_id();
             TEST_CHECK(nid > 0);
-            TEST_CHECK(all_bm.insert(nid).second); // никаких дубликатов даже после прохождения через INT_MAX
+            TEST_CHECK(all_bm.insert(nid).second); // no duplicates even after passing through INT_MAX
         }
-        // Занятый id=1 должен быть пропущен линейным поиском: возвращаются 2147483646, 2147483647, 2, 3, 4
+        // A taken id=1 must be skipped by the linear search: returns 2147483646, 2147483647, 2, 3, 4
         TEST_CHECK(all_bm.contains(2));
         TEST_CHECK(all_bm.contains(3));
         TEST_CHECK(all_bm.contains(4));
@@ -687,18 +687,18 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 5 (P2-D): валидация и санитизация невалидного UTF-8 во всех путях
+    // Item 5 (P2-D): validation and sanitization of invalid UTF-8 on all paths
     // =========================================================================
     {
-        // Суррогат U+D800 (ED A0 80), суррогат U+DFFF (ED BF BF), усечённые (C2, E2 82, F0 9F 98),
-        // overlong (C0 AF, E0 80 AF, F0 80 80 AF), > U+10FFFF (F4 90 80 80), висячие (80, BF),
-        // невалидные ведущие (FE, FF), запрещённые в XML 1.0 не-символы U+FFFE/U+FFFF (EF BF BE / BF)
-        // + валидные кириллица и 4-байтовый эмодзи 🚀 (F0 9F 9A 80) для проверки сохранности.
+        // Surrogate U+D800 (ED A0 80), surrogate U+DFFF (ED BF BF), truncated (C2, E2 82, F0 9F 98),
+        // overlong (C0 AF, E0 80 AF, F0 80 80 AF), > U+10FFFF (F4 90 80 80), dangling (80, BF),
+        // invalid leads (FE, FF), XML 1.0 non-characters U+FFFE/U+FFFF (EF BF BE / BF)
+        // + valid Cyrillic and a 4-byte emoji 🚀 (F0 9F 9A 80) for preservation checks.
         const std::string bad_utf8 =
             "A\xED\xA0\x80" "B\xED\xBF\xBF" "C\xC2" "D\xE2\x82" "E\xF0\x9F\x98"
             "F\xC0\xAF" "G\xE0\x80\xAF" "H\xF0\x80\x80\xAF" "I\xF4\x90\x80\x80"
             "J\x80\xBF\xFE\xFF" "K\xEF\xBF\xBE" "L\xEF\xBF\xBF"
-            " Привет \xF0\x9F\x9A\x80\n\tстрока2";
+            " Hello \xF0\x9F\x9A\x80\n\tline2";
 
         Document doc;
         doc.add_paragraph(bad_utf8);
@@ -753,13 +753,13 @@ int main() {
         doc.header().add_paragraph().add_run(bad_utf8);
         doc.footer().add_paragraph().add_run(bad_utf8);
 
-        // Валидный UTF-8 (кириллица и эмодзи) должен сохраниться без потерь
-        TEST_CHECK(doc.paragraphs().front().text().find("Привет \xF0\x9F\x9A\x80") != std::string::npos);
+        // Valid UTF-8 (Cyrillic and emoji) must be preserved without loss
+        TEST_CHECK(doc.paragraphs().front().text().find("Hello \xF0\x9F\x9A\x80") != std::string::npos);
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
 
-        // Каждый XML и .rels файл в архиве обязан быть строго валидным UTF-8 + XML 1.0 Char
+        // Every XML and .rels file in the archive must be strictly valid UTF-8 + XML 1.0 Char
         const auto all_parts = extract_all_xml_parts(out);
         TEST_CHECK(all_parts.size() >= 6);
         for (const auto& [name, xml] : all_parts) {
@@ -773,7 +773,7 @@ int main() {
             TEST_CHECK(static_cast<bool>(parsed.load_string(xml.c_str())));
         }
 
-        // Пересохранение документа, открытого из файла с сырым битым UTF-8 в нетронутых узлах и диаграмме
+        // Re-saving a document opened from a file with raw broken UTF-8 in untouched nodes and a chart
         const std::string raw_bad_doc =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -796,7 +796,7 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 6 (P2-E): Paragraph add_image(path, w, h, align) при ошибке чтения
+    // Item 6 (P2-E): Paragraph add_image(path, w, h, align) on a read error
     // =========================================================================
     {
         const std::filesystem::path tmp_dir =
@@ -824,28 +824,28 @@ int main() {
         doc.add_paragraph("initial");
         const std::size_t base_count = doc.paragraphs().size();
 
-        // 1) Несуществующий файл -> невалидный Paragraph, MediaReadFailed, без утечки пустого абзаца
+        // 1) Nonexistent file -> invalid Paragraph, MediaReadFailed, no leak of an empty paragraph
         Paragraph p_missing = doc.add_image(missing_path, 100.0, 100.0);
         TEST_CHECK(!p_missing);
         TEST_CHECK(!p_missing.is_valid());
         TEST_CHECK(doc.last_error_code() == ErrorCode::MediaReadFailed);
         TEST_CHECK(doc.paragraphs().size() == base_count);
 
-        // 2) Пустой 0-байтовый файл -> невалидный Paragraph, MediaReadFailed, без утечки пустого абзаца
+        // 2) Empty 0-byte file -> invalid Paragraph, MediaReadFailed, no leak of an empty paragraph
         Paragraph p_empty = doc.add_image(empty_path, 100.0, 100.0, Alignment::Right);
         TEST_CHECK(!p_empty);
         TEST_CHECK(!p_empty.is_valid());
         TEST_CHECK(doc.last_error_code() == ErrorCode::MediaReadFailed);
         TEST_CHECK(doc.paragraphs().size() == base_count);
 
-        // 3) Валидный PNG на диске -> валидный Paragraph с картинкой, Success
+        // 3) Valid PNG on disk -> valid Paragraph with the image, Success
         Paragraph p_ok = doc.add_image(valid_path, 120.0, 80.0, Alignment::Center);
         TEST_CHECK(p_ok.is_valid());
         TEST_CHECK(doc.last_error_code() == ErrorCode::Success);
         TEST_CHECK(doc.paragraphs().size() == base_count + 1);
         TEST_CHECK(p_ok.images().size() == 1);
 
-        // 4) Документ с вставленной картинкой сохраняется и переоткрывается
+        // 4) A document with an inserted image saves and reopens
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         Document reopened;
@@ -855,13 +855,13 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 7 (P2-F): серийные insert_row / remove_row / add_row — кэш списка строк
+    // Item 7 (P2-F): serial insert_row / remove_row / add_row — row list cache
     // =========================================================================
     {
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
 
-        // 1) Контракт границ: insert_row(index >= row_count()), включая SIZE_MAX, добавляет строку
-        //    в конец; remove_row за пределами — false + InvalidTableCoordinates, таблица не меняется
+        // 1) Boundary contract: insert_row(index >= row_count()), including SIZE_MAX, appends a row
+        //    at the end; remove_row out of bounds — false + InvalidTableCoordinates, the table is unchanged
         Document bounds;
         Table bt = bounds.add_table(3, 2);
         for (std::size_t i = 0; i < 3; ++i) bt.cell(i, 0).set_text(std::format("b{}", i));
@@ -878,8 +878,8 @@ int main() {
         TEST_CHECK(bounds.last_error_code() == ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(bt.row_count() == 5);
 
-        // 2) Случайная серия вставок и удалений по индексу против эталонной модели.
-        //    Стартовая строка таблицы входит в модель (add_table не бывает без строк)
+        // 2) A random series of insertions and removals by index against a reference model.
+        //    The table's starting row is part of the model (add_table never has zero rows)
         Document mix;
         Table mt = mix.add_table(1, 2);
         mt.cell(0, 0).set_text("s0");
@@ -887,7 +887,7 @@ int main() {
         std::mt19937 rng(20261226u);
         std::size_t next_id = 0;
         auto insert_labeled = [&](std::size_t at) {
-            // at == model.size() проходит через SIZE_MAX — добавление в конец
+            // at == model.size() goes through SIZE_MAX — append at the end
             const TableRow row = (at == model.size()) ? mt.insert_row(kMax) : mt.insert_row(at);
             TEST_CHECK(static_cast<bool>(row));
             TableCell cell = mt.cell(at, 0);
@@ -916,7 +916,7 @@ int main() {
             TEST_CHECK(mt.cell(i, 0).text() == model[i] + "\n");
         }
 
-        // 3) Полное удаление с начала и с конца: последняя строка заменяется пустой
+        // 3) Full removal from the start and from the end: the last row is replaced with an empty one
         for (const bool from_front : {true, false}) {
             Document drain;
             Table dt = drain.add_table(500, 3);
@@ -933,28 +933,28 @@ int main() {
             TEST_CHECK(drain.last_error_code() == ErrorCode::InvalidTableCoordinates);
         }
 
-        // 4) vMerge при серийных операциях: удаление строки с Restart делает следующую строку
-        //    началом слияния; строка, вставленная внутрь слияния, наследует продолжение
+        // 4) vMerge under serial operations: removing a row with Restart makes the next row
+        //    the start of the merge; a row inserted inside a merge inherits the continuation
         Document vm;
         Table vt = vm.add_table(40, 2);
         for (std::size_t i = 0; i < 40; ++i) vt.cell(i, 0).set_text(std::format("v{}", i));
-        TEST_CHECK(vt.merge_cells_vertical(1, 5, 4)); // строки 5..8 в колонке 1
+        TEST_CHECK(vt.merge_cells_vertical(1, 5, 4)); // rows 5..8 in column 1
         TEST_CHECK(vt.cell(6, 1).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(vt.remove_row(5));
-        TEST_CHECK(vt.cell(5, 1).vertical_merge() == VerticalMergeType::Restart); // бывшая строка 6
+        TEST_CHECK(vt.cell(5, 1).vertical_merge() == VerticalMergeType::Restart); // former row 6
         TEST_CHECK(vt.cell(6, 0).text() == "v7\n");
-        const TableRow ins = vt.insert_row(6); // между Restart (5) и Continue (7)
+        const TableRow ins = vt.insert_row(6); // between Restart (5) and Continue (7)
         TEST_CHECK(static_cast<bool>(ins));
         TEST_CHECK(vt.cell(6, 1).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(vt.cell(6, 0).text() == "\n");
         TEST_CHECK(vt.cell(7, 0).text() == "v7\n");
         TEST_CHECK(vt.cell(8, 0).text() == "v8\n");
-        TEST_CHECK(vt.remove_row(5)); // удаление Restart: продолжения ниже становятся началами
+        TEST_CHECK(vt.remove_row(5)); // removing Restart: continuations below become starts
         TEST_CHECK(vt.cell(5, 1).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(vt.cell(6, 1).vertical_merge() == VerticalMergeType::Continue);
 
-        // 5) Инвалидация кэша при мутациях DOM вне insert_row/remove_row (кэш прогрет)
-        // 5a. Mail Merge клонирует и удаляет <w:tr> напрямую в DOM
+        // 5) Cache invalidation on DOM mutations outside insert_row/remove_row (cache warmed up)
+        // 5a. Mail Merge clones and removes <w:tr> directly in the DOM
         const std::vector<TemplateRowData> items = {
             {{"k", "A"}, {"name", "Alpha"}, {"qty", "1"}},
             {{"k", "B"}, {"name", "Beta"}, {"qty", "2"}},
@@ -970,7 +970,7 @@ int main() {
             t.cell(10, 1).set_text("{{name}}");
             t.cell(11, 0).set_text("{{qty}}");
             t.cell(11, 1).set_text("{{/items}}");
-            // Прогрев: таблица выше порога кэша (12 строк), обращения уходят за порог
+            // Warm-up: the table is above the cache threshold (12 rows), accesses go past the threshold
             TEST_CHECK(t.cell(11, 1).text() == "{{/items}}\n");
             TEST_CHECK(t.row_count() == 12);
             TEST_CHECK(static_cast<bool>(t.insert_row(kMax)));
@@ -1010,7 +1010,7 @@ int main() {
             TEST_CHECK(rtbl.cell(11, 1).text() == "Beta\n");
         }
 
-        // 5b. remove_table() и повторное использование адресов узлов: новая таблица на месте старой
+        // 5b. remove_table() and node address reuse: a new table in place of the old one
         Document rt;
         Table a = rt.add_table(20, 2);
         for (std::size_t i = 0; i < 20; ++i) a.cell(i, 0).set_text(std::format("a{}", i));
@@ -1027,7 +1027,7 @@ int main() {
         TEST_CHECK(c.row_count() == 20);
         TEST_CHECK(rt.tables().size() == 2);
 
-        // 5c. remove_paragraph() с дескриптором таблицы: таблица удалена из тела документа
+        // 5c. remove_paragraph() with a table handle: the table is removed from the document body
         const Paragraph table_as_paragraph(c.raw_handle());
         TEST_CHECK(rt.remove_paragraph(table_as_paragraph));
         Table d2 = rt.add_table(20, 2);
@@ -1035,7 +1035,7 @@ int main() {
         TEST_CHECK(d2.cell(19, 0).text() == "d19\n");
         TEST_CHECK(rt.tables().size() == 2);
 
-        // 5d. Document::clear() и HeaderFooter::clear() уничтожают таблицы вместе с кэшем
+        // 5d. Document::clear() and HeaderFooter::clear() destroy tables together with the cache
         Document cl;
         Table t1 = cl.add_table(20, 2);
         for (std::size_t i = 0; i < 20; ++i) t1.cell(i, 0).set_text("old");
@@ -1055,7 +1055,7 @@ int main() {
         TEST_CHECK(hdr.tables().size() == 1);
         TEST_CHECK(cl.tables().size() == 1);
 
-        // 5e. Перезагрузка документа: старые обёртки невалидны (якорь повернут), новые работают
+        // 5e. Document reload: old wrappers are invalid (the anchor is rotated), new ones work
         std::vector<std::uint8_t> buf = save_to_u8(cl);
         TEST_CHECK(!buf.empty());
         Document rd;
@@ -1071,7 +1071,7 @@ int main() {
         TEST_CHECK(fresh.remove_row(19));
         TEST_CHECK(fresh.row_count() == 19);
 
-        // 5f. Принятие правок удаляет узлы во всех частях документа
+        // 5f. Accepting revisions removes nodes in all document parts
         Document rev;
         Table rvt = rev.add_table(20, 2);
         for (std::size_t i = 0; i < 20; ++i) rvt.cell(i, 0).set_text(std::format("r{}", i));
@@ -1082,12 +1082,12 @@ int main() {
         TEST_CHECK(rvt.remove_row(19));
         TEST_CHECK(rvt.row_count() == 19);
 
-        // 6) Незаметное для Table изменение DOM по краям обнаруживается сверкой кэша с DOM
+        // 6) A DOM change invisible to Table at the edges is detected by the cache-vs-DOM check
         Document ut;
         Table utt = ut.add_table(20, 2);
         for (std::size_t i = 0; i < 20; ++i) utt.cell(i, 0).set_text(std::format("u{}", i));
         pugi::xml_node uttbl = utt.raw_handle();
-        uttbl.append_child("w:tr"); // напрямую в DOM, минуя Table::insert_row
+        uttbl.append_child("w:tr"); // directly in the DOM, bypassing Table::insert_row
         TEST_CHECK(utt.row_count() == 21);
         uttbl.insert_child_before("w:tr", uttbl.child("w:tr"));
         TEST_CHECK(utt.row_count() == 22);
@@ -1098,7 +1098,7 @@ int main() {
         TEST_CHECK(utt.row_count() == 20);
         for (std::size_t i = 0; i < 20; ++i) TEST_CHECK(utt.cell(i, 0).text() == std::format("u{}\n", i));
 
-        // 7) Обёртка без якоря (нет Document — нет кэша): те же результаты по прямому обходу DOM
+        // 7) Wrapper without an anchor (no Document — no cache): the same results via direct DOM traversal
         const Table standalone_reader(utt.raw_handle());
         TEST_CHECK(standalone_reader.document() == nullptr);
         TEST_CHECK(standalone_reader.row_count() == 20);
@@ -1112,14 +1112,14 @@ int main() {
         TEST_CHECK(utt.cell(3, 0).text() == "\n");
         TEST_CHECK(utt.cell(4, 0).text() == "u3\n");
         TEST_CHECK(!standalone.remove_row(1000));
-        TEST_CHECK(standalone.document() == nullptr); // ошибку регистрировать некому
+        TEST_CHECK(standalone.document() == nullptr); // there is no one to record the error
 
-        // 8) Обёртка без якоря меняет строки и ячейки кэшированной таблицы: документ не может
-        //    узнать об этом напрямую, поэтому кэш обязан отбросить устаревшие данные
+        // 8) A wrapper without an anchor changes rows and cells of a cached table: the document cannot
+        //    learn about it directly, so the cache must discard stale data
         Document ub;
         Table ubt = ub.add_table(40, 2);
         for (std::size_t i = 0; i < 40; ++i) ubt.cell(i, 0).set_text(std::format("u{}", i));
-        TEST_CHECK(ubt.cell(39, 0).text() == "u39\n"); // кэш построен
+        TEST_CHECK(ubt.cell(39, 0).text() == "u39\n"); // cache built
         Table unbound(ubt.raw_handle());
         TEST_CHECK(unbound.remove_row(10));
         TEST_CHECK(static_cast<bool>(unbound.insert_row(5)));
@@ -1129,10 +1129,10 @@ int main() {
         TEST_CHECK(ubt.cell(10, 0).text() == "u9\n");
         TEST_CHECK(ubt.cell(11, 0).text() == "u11\n");
         TEST_CHECK(ubt.cell(39, 0).text() == "u39\n");
-        TEST_CHECK(ubt.remove_row(11)); // связанная обёртка меняет строки после несвязанной
+        TEST_CHECK(ubt.remove_row(11)); // a bound wrapper changes rows after an unbound one
         TEST_CHECK(ubt.cell(11, 0).text() == "u12\n");
         TEST_CHECK(ubt.row_count() == 39);
-        TEST_CHECK(!ubt.remove_row(39)); // за пределами: false, таблица не изменена
+        TEST_CHECK(!ubt.remove_row(39)); // out of bounds: false, the table is unchanged
         TEST_CHECK(ub.last_error_code() == ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(ubt.row_count() == 39);
 
@@ -1142,7 +1142,7 @@ int main() {
         TableCell unbound_cell(ubt.cell(12, 0).raw_handle());
         unbound_cell.set_grid_span(2);
         TEST_CHECK(ubt.cell(12, 1).raw_handle() == ubt.cell(12, 0).raw_handle());
-        TEST_CHECK(ubt.cell(12, 2).text() == "\n"); // колонка 2 — бывшая пустая ячейка col 1
+        TEST_CHECK(ubt.cell(12, 2).text() == "\n"); // column 2 — the former empty cell col 1
         TEST_CHECK(ubt.cell(12, 3).text() == "added\n");
         TEST_CHECK(unbound.merge_cells_horizontal(20, 0, 2));
         TEST_CHECK(ubt.cell(20, 1).raw_handle() == ubt.cell(20, 0).raw_handle());
@@ -1155,12 +1155,12 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 8 (P2-G): Table::cell(r, c) — индекс ячеек строки вместо линейного скана
+    // Item 8 (P2-G): Table::cell(r, c) — row cell index instead of a linear scan
     // =========================================================================
     {
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
 
-        // 1) Заполнение по строкам и по столбцам: каждая ячейка получает свой текст
+        // 1) Filling by rows and by columns: each cell gets its own text
         for (const bool col_major : {true, false}) {
             Document doc;
             Table t = doc.add_table(300, 12);
@@ -1178,13 +1178,13 @@ int main() {
             }
         }
 
-        // 2) Слияния меняют карту колонок: все колонки диапазона дают объединённую ячейку
+        // 2) Merges change the column map: all columns of the range yield the merged cell
         Document m;
         Table mt = m.add_table(12, 6);
         for (std::size_t r = 0; r < 12; ++r) {
             for (std::size_t c = 0; c < 6; ++c) mt.cell(r, c).set_text(std::format("R{}C{}", r, c));
         }
-        TEST_CHECK(mt.merge_cells_horizontal(0, 1, 3)); // строка 0, колонки 1..3
+        TEST_CHECK(mt.merge_cells_horizontal(0, 1, 3)); // row 0, columns 1..3
         const TableCell c1 = mt.cell(0, 1);
         TEST_CHECK(c1 && c1.grid_span() == 3);
         TEST_CHECK(mt.cell(0, 2).raw_handle() == c1.raw_handle());
@@ -1192,7 +1192,7 @@ int main() {
         TEST_CHECK(mt.cell(0, 4).raw_handle() != c1.raw_handle());
         TEST_CHECK(mt.cell(0, 4).text() == "R0C4\n");
         TEST_CHECK(mt.cell(0, 0).text() == "R0C0\n");
-        TEST_CHECK(mt.merge_range(4, 2, 7, 3)); // прямоугольник 4..7 x 2..3
+        TEST_CHECK(mt.merge_range(4, 2, 7, 3)); // rectangle 4..7 x 2..3
         for (std::size_t r = 4; r <= 7; ++r) {
             TEST_CHECK(mt.cell(r, 2).raw_handle() == mt.cell(r, 3).raw_handle());
             TEST_CHECK(mt.cell(r, 2).grid_span() == 2);
@@ -1201,17 +1201,17 @@ int main() {
         }
         TEST_CHECK(mt.cell(4, 2).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(mt.cell(6, 3).vertical_merge() == VerticalMergeType::Continue);
-        TEST_CHECK(mt.merge_cells_vertical(5, 2, 5)); // строки 2..6 в колонке 5
+        TEST_CHECK(mt.merge_cells_vertical(5, 2, 5)); // rows 2..6 in column 5
         TEST_CHECK(mt.cell(3, 5).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(mt.cell(6, 5).vertical_merge() == VerticalMergeType::Continue);
-        TEST_CHECK(mt.cell(6, 5).text() == "R6C5\n"); // vMerge текст ячеек не меняет
+        TEST_CHECK(mt.cell(6, 5).text() == "R6C5\n"); // vMerge does not change cell text
         TEST_CHECK(mt.cell(7, 5).vertical_merge() == VerticalMergeType::None);
-        // Остальные строки не затронуты
+        // Other rows are not affected
         for (std::size_t c = 0; c < 6; ++c) {
             TEST_CHECK(mt.cell(11, c).text() == std::format("R11C{}\n", c));
         }
 
-        // 3) Прямое изменение gridSpan и добавление ячейки: карта колонок перестраивается
+        // 3) Direct modification of gridSpan and adding a cell: the column map is rebuilt
         Document g;
         Table gt = g.add_table(12, 4);
         for (std::size_t r = 0; r < 12; ++r) {
@@ -1219,8 +1219,8 @@ int main() {
         }
         gt.cell(3, 1).set_grid_span(2);
         TEST_CHECK(gt.cell(3, 2).raw_handle() == gt.cell(3, 1).raw_handle());
-        TEST_CHECK(gt.cell(3, 2).text() == "R3C1\n"); // текст остаётся у своей ячейки
-        TEST_CHECK(gt.cell(3, 3).text() == "R3C2\n"); // колонку 3 накрыла соседняя ячейка
+        TEST_CHECK(gt.cell(3, 2).text() == "R3C1\n"); // text stays with its own cell
+        TEST_CHECK(gt.cell(3, 3).text() == "R3C2\n"); // column 3 is covered by the neighboring cell
         gt.cell(3, 1).set_grid_span(1);
         TEST_CHECK(gt.cell(3, 2).text() == "R3C2\n");
         TEST_CHECK(gt.column_count() == 4);
@@ -1234,7 +1234,7 @@ int main() {
         TEST_CHECK(static_cast<bool>(gt.cell(11, 3)));
         TEST_CHECK(gt.column_widths().size() == 5);
 
-        // 4) Выход за пределы: невалидная ячейка и ErrorCode::InvalidTableCoordinates
+        // 4) Out of bounds: invalid cell and ErrorCode::InvalidTableCoordinates
         TEST_CHECK(!mt.cell(12, 0));
         TEST_CHECK(m.last_error_code() == ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(!mt.cell(0, 6));
@@ -1243,13 +1243,13 @@ int main() {
         TEST_CHECK(m.last_error_code() == ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(static_cast<bool>(mt.cell(0, 5)));
 
-        // 5) Документ, загруженный из файла: та же карта колонок
+        // 5) Document loaded from a file: the same column map
         Document src;
         Table st = src.add_table(40, 9);
         for (std::size_t r = 0; r < 40; ++r) {
             for (std::size_t c = 0; c < 9; ++c) st.cell(r, c).set_text(std::format("R{}C{}", r, c));
         }
-        TEST_CHECK(st.merge_range(10, 0, 12, 8)); // большой прямоугольник
+        TEST_CHECK(st.merge_range(10, 0, 12, 8)); // large rectangle
         std::vector<std::uint8_t> src_buf = save_to_u8(src);
         TEST_CHECK(!src_buf.empty());
         Document loaded;
@@ -1262,14 +1262,14 @@ int main() {
                 TEST_CHECK(static_cast<bool>(cell));
                 if (r >= 10 && r <= 12) {
                     TEST_CHECK(cell.raw_handle() == lt.cell(r, 0).raw_handle());
-                    TEST_CHECK(cell.text() == std::format("R{}C0\n", r)); // текст строки при слиянии сохраняется
+                    TEST_CHECK(cell.text() == std::format("R{}C0\n", r)); // row text is preserved on merge
                 } else {
                     TEST_CHECK(cell.text() == std::format("R{}C{}\n", r, c));
                 }
             }
         }
 
-        // 6) Маленькая таблица и обёртка без якоря (обход без кэша) дают те же результаты
+        // 6) A small table and a wrapper without an anchor (uncached traversal) give the same results
         Document small;
         Table sm = small.add_table(4, 3);
         for (std::size_t r = 0; r < 4; ++r) {
@@ -1286,7 +1286,7 @@ int main() {
         TEST_CHECK(!sm.cell(2, 3));
         TEST_CHECK(small.last_error_code() == ErrorCode::InvalidTableCoordinates);
 
-        // 7) Вложенная и внешняя таблицы чередуются: обе остаются в кэше
+        // 7) Nested and outer tables alternate: both stay in the cache
         Document nested;
         Table outer = nested.add_table(60, 4);
         std::vector<Table> inners;
@@ -1314,8 +1314,8 @@ int main() {
         }
 
 #ifdef NDEBUG
-        // 8) Сложность: время растёт линейно по числу ячеек, а не квадратично по числу строк
-        //    (до исправления 800x40 -> 1600x40 давало x4). Оценка — только в оптимизированной сборке
+        // 8) Complexity: time grows linearly with the number of cells, not quadratically with rows
+        //    (before the fix 800x40 -> 1600x40 gave x4). Estimate — only in an optimized build
         const auto fill_ms = [](std::size_t rows_n) {
             return min_of_three_ms([&] {
                 Document d;
@@ -1345,7 +1345,7 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 9 (P3): клампинг геометрии страницы и полей при записи
+    // Item 9 (P3): clamping of page and margin geometry when writing
     // =========================================================================
     {
         const double kInf = std::numeric_limits<double>::infinity();
@@ -1354,7 +1354,7 @@ int main() {
             return node && node.attribute(name).as_llong(std::numeric_limits<long long>::min()) == expected;
         };
 
-        // 1) Стороны страницы клампятся в [1 .. 100000] pt: отрицательные, NaN, inf, 1e300
+        // 1) Page sides are clamped to [1 .. 100000] pt: negative, NaN, inf, 1e300
         Document doc;
         doc.set_page_size(-12345.0, 1e300, PageOrientation::Portrait);
         PageSize ps = doc.page_size();
@@ -1368,7 +1368,7 @@ int main() {
         doc.set_page_size(kNaN, kInf);
         ps = doc.page_size();
         TEST_CHECK(ps.width_pt == 1.0 && ps.height_pt == 100000.0);
-        doc.set_page_size(200.0, -kInf); // Portrait упорядочивает стороны: 1 x 200
+        doc.set_page_size(200.0, -kInf); // Portrait orders the sides: 1 x 200
         ps = doc.page_size();
         TEST_CHECK(ps.width_pt == 1.0 && ps.height_pt == 200.0);
         TEST_CHECK(std::isfinite(ps.width_pt) && std::isfinite(ps.height_pt));
@@ -1379,7 +1379,7 @@ int main() {
         ps = doc.page_size();
         TEST_CHECK(ps.width_pt == 100000.0 && ps.height_pt == 100000.0);
 
-        // 2) Обычные значения не меняются
+        // 2) Normal values are not changed
         doc.set_page_size(PageSizePreset::A4);
         ps = doc.page_size();
         TEST_CHECK(std::abs(ps.width_pt - 595.3) < 0.06 && std::abs(ps.height_pt - 841.9) < 0.06);
@@ -1393,7 +1393,7 @@ int main() {
         TEST_CHECK(ps.width_pt == 300.0 && ps.height_pt == 500.0);
         TEST_CHECK(ps.orientation == PageOrientation::Portrait);
 
-        // 3) Поля клампятся в [0 .. 100000] pt; нулевые поля допустимы
+        // 3) Margins are clamped to [0 .. 100000] pt; zero margins are allowed
         const PageMargins base = doc.page_margins();
         doc.set_page_margins(-1e300, 1e300, 0.0, 72.0);
         PageMargins pm = doc.page_margins();
@@ -1401,7 +1401,7 @@ int main() {
         TEST_CHECK(pm.bottom_pt == 100000.0);
         TEST_CHECK(pm.left_pt == 0.0);
         TEST_CHECK(pm.right_pt == 72.0);
-        // Не заданные этой перегрузкой значения сохраняются
+        // Values not set by this overload are preserved
         TEST_CHECK(pm.header_pt == base.header_pt && pm.footer_pt == base.footer_pt && pm.gutter_pt == base.gutter_pt);
         pugi::xml_node mar = sect.child("w:pgMar");
         TEST_CHECK(attr_is(mar, "w:top", 0));
@@ -1417,7 +1417,7 @@ int main() {
         custom.top_pt = kNaN;
         custom.gutter_pt = 1e300;
         custom.header_pt = -5.0;
-        // Структура-аргумент задаёт ВСЕ поля: незаполненные остаются дефолтными (72/36)
+        // The struct argument sets ALL fields: unset ones remain default (72/36)
         doc.set_page_margins(custom);
         pm = doc.page_margins();
         TEST_CHECK(pm.top_pt == 0.0);
@@ -1429,7 +1429,7 @@ int main() {
         pm = doc.page_margins();
         TEST_CHECK(pm.top_pt == 36.0 && pm.bottom_pt == 36.0 && pm.left_pt == 36.0 && pm.right_pt == 36.0);
 
-        // 4) Перегрузки Section: Document::set_page_* делегируют последнему разделу
+        // 4) Section overloads: Document::set_page_* delegate to the last section
         Section s = doc.last_section();
         s.set_page_size(-1.0, -1.0);
         TEST_CHECK(s.page_size().width_pt == 1.0 && s.page_size().height_pt == 1.0);
@@ -1438,7 +1438,7 @@ int main() {
         TEST_CHECK(s.page_margins().top_pt == 0.0 && s.page_margins().right_pt == 0.0);
         TEST_CHECK(doc.page_margins().left_pt == 0.0);
 
-        // 5) Roundtrip: после сохранения и переоткрытия читаются те же (клампнутые) значения
+        // 5) Roundtrip: after saving and reopening the same (clamped) values are read
         Document keep;
         keep.set_page_size(-12345.0, 1e300);
         keep.set_page_margins(-1e300, 1e300, 0.0, 72.0);
@@ -1462,10 +1462,10 @@ int main() {
     }
 
     // =========================================================================
-    // Пункт 10 (P3): точные тексты ошибок save/open
+    // Item 10 (P3): exact save/open error texts
     // =========================================================================
     {
-        // 1) open(каталог) — отдельный код NotAFile вместо «поврежденный архив»
+        // 1) open(directory) — a separate NotAFile code instead of a "corrupted archive"
         {
             const auto dir = std::filesystem::temp_directory_path() / "docxlite_not_a_file_dir";
             std::filesystem::create_directories(dir);
@@ -1478,8 +1478,8 @@ int main() {
             std::filesystem::remove(dir);
         }
 
-        // 2) save поверх файла, заблокированного другой программой, — сообщение
-        //    по Win32-коду (sharing violation), без безусловного хинта про Word
+        // 2) save over a file locked by another program — a message
+        //    by the Win32 code (sharing violation), without an unconditional hint about Word
 #if defined(_WIN32)
         {
             const auto target = std::filesystem::temp_directory_path() / "docxlite_locked_target.docx";
@@ -1487,8 +1487,8 @@ int main() {
                 std::ofstream holder(target, std::ios::binary | std::ios::trunc);
                 holder << "locked";
             }
-            // Удерживаем файл открытым без FILE_SHARE_DELETE: MoveFileEx поверх него
-            // отказывает; libstdc++ открывает файл так, что это ERROR_ACCESS_DENIED (5)
+            // Keep the file open without FILE_SHARE_DELETE: MoveFileEx over it
+            // fails; libstdc++ opens the file so that this is ERROR_ACCESS_DENIED (5)
             std::ofstream lock(target, std::ios::binary);
             TEST_CHECK(static_cast<bool>(lock));
             Document doc;
@@ -1496,8 +1496,8 @@ int main() {
             TEST_CHECK(!doc.save(target));
             TEST_CHECK(doc.last_error_code() == ErrorCode::TempFileRenameFailed);
             const auto info = doc.last_error_info();
-            // Код ОС пробрасывается в ErrorInfo, а сообщение соответствует ему:
-            // access denied — вместо безусловного хинта «открыт в Microsoft Word»
+            // The OS code is passed through to ErrorInfo, and the message matches it:
+            // access denied — instead of the unconditional hint "open in Microsoft Word"
             TEST_CHECK(info.system_code == 5 /* ERROR_ACCESS_DENIED */);
             TEST_CHECK(info.message.find("access denied") != std::string::npos);
             TEST_CHECK(info.message.find("Microsoft Word") == std::string::npos);

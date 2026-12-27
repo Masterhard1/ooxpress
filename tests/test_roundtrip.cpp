@@ -22,7 +22,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 
-// Минимальный валидный 1x1 PNG в памяти
+// Minimal valid 1x1 PNG in memory
 constexpr std::uint8_t kMinimalPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -57,35 +57,35 @@ int main() {
             .company = "DocxLite Labs"
         });
 
-        // По умолчанию update_fields_on_open == false, но add_table_of_contents() обязан
-        // включать <w:updateFields w:val="true"/> в settings.xml (контракт document.hpp/README)
+        // By default update_fields_on_open == false, but add_table_of_contents() must
+        // enable <w:updateFields w:val="true"/> in settings.xml (document.hpp/README contract)
         TEST_CHECK(!doc.update_fields_on_open());
-        doc.add_table_of_contents("Содержание документа", 3);
+        doc.add_table_of_contents("Document contents", 3);
         TEST_CHECK(doc.update_fields_on_open());
         doc.set_update_fields_on_open(true);
         TEST_CHECK(doc.update_fields_on_open());
 
-        auto h1 = doc.add_paragraph("1. Введение");
+        auto h1 = doc.add_paragraph("1. Introduction");
         h1.set_heading_level(1);
         doc.add_bookmark(h1, "intro_anchor");
 
-        doc.add_internal_hyperlink("Ссылка на введение", "intro_anchor");
-        doc.add_hyperlink("Внешний портал", "https://example.com/spec");
+        doc.add_internal_hyperlink("Link to introduction", "intro_anchor");
+        doc.add_hyperlink("External portal", "https://example.com/spec");
 
         auto p_img = doc.add_paragraph();
         TEST_CHECK(doc.add_image_from_memory(p_img, kMinimalPng, sizeof(kMinimalPng), "png", 64.0, 64.0));
 
         docxlite::ChartData chart;
-        chart.title = "Нагрузка узлов";
+        chart.title = "Node load";
         chart.type = docxlite::ChartType::Line;
-        chart.categories = {"Янв", "Фев", "Мар"};
-        chart.series.push_back({.name = "Сервер А", .values = {42.5, 58.0, 71.2}});
+        chart.categories = {"Jan", "Feb", "Mar"};
+        chart.series.push_back({.name = "Server A", .values = {42.5, 58.0, 71.2}});
         doc.add_chart(chart);
 
         TEST_CHECK(doc.save(path1));
     }
 
-    // Этап 2: Открываем сохраненный архив, проверяем все сущности, модифицируем и пересохраняем (Zero-RAM Media Streaming)
+    // Stage 2: Open the saved archive, verify all entities, modify, and re-save (Zero-RAM Media Streaming)
     {
         docxlite::Document doc;
         TEST_CHECK(doc.open(path1));
@@ -111,16 +111,16 @@ int main() {
         auto charts = doc.charts();
         TEST_CHECK(charts.size() == 1);
         auto cd = doc.extract_chart_data(charts[0].relationship_id);
-        TEST_CHECK(cd.title == "Нагрузка узлов");
+        TEST_CHECK(cd.title == "Node load");
         TEST_CHECK(cd.type == docxlite::ChartType::Line);
         TEST_CHECK(cd.series.size() == 1);
         TEST_CHECK(cd.series[0].values.size() == 3);
 
-        doc.add_paragraph("Дополнительная запись после первого цикла Round-Trip.");
+        doc.add_paragraph("Additional record after the first Round-Trip cycle.");
         TEST_CHECK(doc.save(path2));
     }
 
-    // Этап 3: Проверяем, что лениво перенесенное изображение и диаграмма остались целыми во втором архиве
+    // Stage 3: Check that the lazily carried image and chart remained intact in the second archive
     {
         docxlite::Document doc2;
         TEST_CHECK(doc2.open(path2));

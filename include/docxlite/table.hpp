@@ -16,11 +16,11 @@ class Table;
 
 DOCXLITE_SUPPRESS_C4251_PUSH
 
-// Ячейка таблицы <w:tc> (с поддержкой функций Таблиц Pro и вложенных таблиц)
+// Table cell <w:tc> (with Tables Pro features and nested tables support)
 class DOCXLITE_API TableCell {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     TableCell() noexcept = default;
@@ -41,55 +41,55 @@ public:
 
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
-    // Заменяет содержимое ячейки новым абзацем с текстом (правила записи — см. TextRun::set_text).
-    // Текст со встроенным '\0' отклоняется: ячейка не меняется, а document()->last_error_code()
-    // получает ErrorCode::InvalidArgument
+    // Replaces the cell contents with a new paragraph containing the text (write rules — see TextRun::set_text).
+    // Text with an embedded '\0' is rejected: the cell is not modified, and document()->last_error_code()
+    // receives ErrorCode::InvalidArgument
     void set_text(std::string_view text, const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
-    // Добавляет абзац в ячейку. Текст со встроенным '\0' — некорректный аргумент: абзац не
-    // создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
+    // Appends a paragraph to the cell. Text with an embedded '\0' is an invalid argument: no paragraph
+    // is created, an invalid Paragraph is returned and ErrorCode::InvalidArgument is set
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
-    // Вложенные таблицы внутри ячейки (<w:tbl> с сохранением обязательного замыкающего <w:p>)
+    // Nested tables inside the cell (<w:tbl> preserving the mandatory trailing <w:p>)
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
 
-    // Горизонтальное объединение ячеек (<w:gridSpan w:val="..."/>)
+    // Horizontal cell merge (<w:gridSpan w:val="..."/>)
     void set_grid_span(int span);
     [[nodiscard]] int grid_span() const noexcept;
     [[nodiscard]] int get_grid_span() const noexcept { return grid_span(); }
 
-    // Вертикальное объединение ячеек (<w:vMerge/>)
+    // Vertical cell merge (<w:vMerge/>)
     void set_vertical_merge(VerticalMergeType type);
     [[nodiscard]] VerticalMergeType vertical_merge() const noexcept;
     [[nodiscard]] VerticalMergeType get_vertical_merge() const noexcept { return vertical_merge(); }
 
-    // Фоновая заливка ячейки (<w:shd w:val="clear" w:color="auto" w:fill="..."/>)
+    // Cell background fill (<w:shd w:val="clear" w:color="auto" w:fill="..."/>)
     void set_background_color(std::string_view hex_color, ThemeColor theme = ThemeColor::None);
     [[nodiscard]] std::string background_color() const;
     [[nodiscard]] std::string get_background_color() const { return background_color(); }
 
-    // Вертикальное выравнивание текста внутри ячейки (<w:vAlign w:val="..."/>)
+    // Vertical text alignment inside the cell (<w:vAlign w:val="..."/>)
     void set_vertical_alignment(CellVerticalAlign align);
     [[nodiscard]] CellVerticalAlign vertical_alignment() const noexcept;
     [[nodiscard]] CellVerticalAlign get_vertical_alignment() const noexcept { return vertical_alignment(); }
 
-    // Индивидуальные границы ячейки (<w:tcBorders>)
+    // Individual cell borders (<w:tcBorders>)
     void set_border(BorderPosition pos, const Border& border);
     void clear_borders();
 
-    // Внутренние отступы ячейки (<w:tcMar>)
+    // Cell margins (padding) (<w:tcMar>)
     void set_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
     void set_margins(const CellMargins& margins);
     [[nodiscard]] CellMargins margins() const noexcept;
     [[nodiscard]] CellMargins get_margins() const noexcept { return margins(); }
 
-    // Запрет переноса слов внутри ячейки (<w:noWrap/>)
+    // Disable word wrapping inside the cell (<w:noWrap/>)
     void set_no_wrap(bool no_wrap = true);
     [[nodiscard]] bool no_wrap() const noexcept;
 
-    // Ширина ячейки (<w:tcW>)
+    // Cell width (<w:tcW>)
     void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
     [[nodiscard]] double width() const noexcept;
     [[nodiscard]] double get_width() const noexcept { return width(); }
@@ -97,11 +97,11 @@ public:
     [[nodiscard]] TableWidthType get_width_type() const noexcept { return width_type(); }
 };
 
-// Строка таблицы <w:tr> (с поддержкой функций Таблиц Pro)
+// Table row <w:tr> (with Tables Pro features support)
 class DOCXLITE_API TableRow {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     TableRow() noexcept = default;
@@ -123,26 +123,26 @@ public:
     [[nodiscard]] std::vector<TableCell> cells() const;
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
 
-    // Повторять строку как заголовок таблицы на каждой новой странице (<w:tblHeader/>)
+    // Repeat the row as a table header on every new page (<w:tblHeader/>)
     void set_header(bool is_header = true);
     [[nodiscard]] bool is_header() const noexcept;
 
-    // Запретить разрыв строки таблицы при переходе на следующую страницу (<w:cantSplit/>)
+    // Prevent the table row from breaking across pages (<w:cantSplit/>)
     void set_cant_split(bool cant_split = true);
     [[nodiscard]] bool cant_split() const noexcept;
 
-    // Высота строки таблицы (<w:trHeight w:val="..." w:hRule="..."/>)
+    // Table row height (<w:trHeight w:val="..." w:hRule="..."/>)
     void set_height(double height_pt, RowHeightRule rule = RowHeightRule::AtLeast);
     [[nodiscard]] double height() const noexcept;
     [[nodiscard]] double get_height() const noexcept { return height(); }
     [[nodiscard]] RowHeightRule height_rule() const noexcept;
 };
 
-// Таблица документа <w:tbl> (с поддержкой <w:tblGrid> и функций Таблиц Pro)
+// Document table <w:tbl> (with <w:tblGrid> and Tables Pro features support)
 class DOCXLITE_API Table {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     Table() noexcept = default;
@@ -164,69 +164,69 @@ public:
     [[nodiscard]] std::vector<TableRow> rows() const;
     TableRow add_row();
 
-    // Динамическая вставка и удаление строк с автоматическим пересчетом вертикальных слияний <w:vMerge> и <w:gridSpan>.
-    // insert_row() при отсутствии <w:tblGrid> создаёт его по числу логических колонок таблицы (как add_cell());
-    // index >= row_count() (включая SIZE_MAX) добавляет строку в конец таблицы.
-    // remove_row() для единственной строки таблицы заменяет её пустой: по CT_Tbl таблица обязана
-    // содержать хотя бы одну <w:tr>, поэтому row_count() никогда не становится нулём; при
-    // index >= row_count() строка не удаляется, возвращается false и устанавливается ErrorCode::InvalidTableCoordinates
+    // Dynamic insertion and removal of rows with automatic recalculation of vertical merges <w:vMerge> and <w:gridSpan>.
+    // insert_row() creates <w:tblGrid> if it is missing, based on the number of logical table columns (like add_cell());
+    // index >= row_count() (including SIZE_MAX) appends the row to the end of the table.
+    // remove_row() replaces the only row of the table with an empty one: per CT_Tbl the table must
+    // contain at least one <w:tr>, so row_count() never becomes zero; when
+    // index >= row_count() the row is not removed, false is returned and ErrorCode::InvalidTableCoordinates is set
     TableRow insert_row(size_t index);
     bool remove_row(size_t index);
 
-    // Именованный стиль таблицы из word/styles.xml (<w:tblStyle w:val="..."/>)
+    // Named table style from word/styles.xml (<w:tblStyle w:val="..."/>)
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
-    // Число строк и логических колонок (с учётом w:gridSpan) таблицы
+    // Number of rows and logical columns (taking w:gridSpan into account) of the table
     [[nodiscard]] size_t row_count() const noexcept;
     [[nodiscard]] size_t column_count() const noexcept;
-    // Ячейка, покрывающая логическую колонку col_idx (с учётом w:gridSpan) строки row_idx. При выходе
-    // row_idx или col_idx за пределы таблицы возвращается невалидная ячейка и устанавливается
-    // ErrorCode::InvalidTableCoordinates. Список строк и индекс ячеек кэшируются в Document:
-    // последовательное заполнение и серийные insert_row()/remove_row() выполняются за O(1)
-    // амортизированно на вызов
+    // Cell covering logical column col_idx (taking w:gridSpan into account) of row row_idx. When
+    // row_idx or col_idx is out of table bounds, an invalid cell is returned and
+    // ErrorCode::InvalidTableCoordinates is set. The row list and cell index are cached in Document:
+    // sequential filling and serial insert_row()/remove_row() run in amortized O(1)
+    // per call
     [[nodiscard]] TableCell cell(size_t row_idx, size_t col_idx) const;
 
-    // Управление сеткой колонок <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> и шириной ячеек.
-    // Если widths_pt короче числа логических колонок таблицы, остальные <w:gridCol> сохраняют
-    // прежнюю ширину (число колонок сетки не уменьшается)
+    // Controls the column grid <w:tblGrid><w:gridCol w:w="..."/></w:tblGrid> and cell widths.
+    // If widths_pt is shorter than the number of logical table columns, the remaining <w:gridCol> keep
+    // their previous width (the grid column count is not reduced)
     void set_column_widths(const std::vector<double>& widths_pt);
     [[nodiscard]] std::vector<double> column_widths() const;
     [[nodiscard]] std::vector<double> get_column_widths() const { return column_widths(); }
 
-    // Общая ширина таблицы (<w:tblW>)
+    // Total table width (<w:tblW>)
     void set_width(double width_pt, TableWidthType type = TableWidthType::Exact);
     [[nodiscard]] double width() const noexcept;
     [[nodiscard]] double get_width() const noexcept { return width(); }
     [[nodiscard]] TableWidthType width_type() const noexcept;
 
-    // Горизонтальное выравнивание таблицы на странице (<w:jc>)
+    // Horizontal table alignment on the page (<w:jc>)
     void set_alignment(Alignment align);
     [[nodiscard]] Alignment alignment() const noexcept;
     [[nodiscard]] Alignment get_alignment() const noexcept { return alignment(); }
 
-    // Отступ таблицы от левого поля страницы (<w:tblInd>)
+    // Table indent from the left page margin (<w:tblInd>)
     void set_indent(double indent_pt);
     [[nodiscard]] double indent() const noexcept;
 
-    // Внутренние отступы всех ячеек таблицы по умолчанию (<w:tblCellMar>)
+    // Default margins (padding) for all table cells (<w:tblCellMar>)
     void set_default_cell_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
     void set_default_cell_margins(const CellMargins& margins);
     [[nodiscard]] CellMargins default_cell_margins() const noexcept;
 
-    // Управление границами таблицы (<w:tblBorders>)
+    // Table borders control (<w:tblBorders>)
     void set_borders(const Border& border);
     void set_border(BorderPosition pos, const Border& border);
     void clear_borders();
 
-    // Высокоуровневое объединение ячеек по горизонтали, вертикали и прямоугольному диапазону.
-    // merge_cells_vertical() объединяет только ячейки, которые во всех строках начинаются с одной
-    // логической колонки и имеют одинаковый gridSpan; merge_range() дополнительно требует, чтобы
-    // обе границы диапазона совпадали с границами ячеек в каждой строке. При нарушении возвращается
-    // false и устанавливается ErrorCode::InvalidTableCoordinates, таблица не изменяется; исключения
-    // не бросаются и при выходе диапазона за пределы таблицы (например, count = SIZE_MAX).
-    // При горизонтальном слиянии ячейки, входившей в вертикальное слияние, первая ячейка строкей
-    // ниже в тех же колонках переводится из Continue в Restart — осиротевших <w:vMerge/> не остаётся
+    // High-level cell merging horizontally, vertically, and over a rectangular range.
+    // merge_cells_vertical() merges only cells that start at the same logical column
+    // in every row and have the same gridSpan; merge_range() additionally requires that
+    // both range boundaries coincide with cell boundaries in every row. On violation it returns
+    // false and sets ErrorCode::InvalidTableCoordinates, the table is not modified; no exceptions
+    // are thrown even when the range is out of table bounds (e.g. count = SIZE_MAX).
+    // On a horizontal merge, if a cell was part of a vertical merge, the first cell of the rows
+    // below in the same columns is switched from Continue to Restart — no orphaned <w:vMerge/> remain
     bool merge_cells_horizontal(size_t row, size_t start_col, size_t span);
     bool merge_cells_vertical(size_t col, size_t start_row, size_t count);
     bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);

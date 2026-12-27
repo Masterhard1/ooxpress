@@ -22,9 +22,9 @@ namespace docxlite {
 
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
-// Стиль заголовка оглавления по умолчанию для add_table_of_contents:
-// полужирный, 16 pt, фирменный синий Office. Отдельная функция вместо designated initializer
-// в аргументе по умолчанию — clang-cl с -Werror требует явной инициализации всех полей
+// Default table-of-contents heading style for add_table_of_contents:
+// bold, 16 pt, Office brand blue. A separate function instead of a designated initializer
+// in a default argument — clang-cl with -Werror requires explicit initialization of all fields
 [[nodiscard]] inline TextStyle default_toc_title_style() {
     TextStyle style;
     style.bold = true;
@@ -36,8 +36,8 @@ using TemplateRowData = std::unordered_map<std::string, std::string>;
 class Document;
 
 namespace detail {
-// Внутренний мост к кэшу структуры таблиц в Document::Impl (объявление для friend-доступа;
-// не часть публичного API)
+// Internal bridge to the table structure cache in Document::Impl (declaration for friend access;
+// not part of the public API)
 class TableStructureCache;
 TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
@@ -45,12 +45,12 @@ void invalidate_table_structure_cache(Document* doc) noexcept;
 
 DOCXLITE_SUPPRESS_C4251_PUSH
 
-// Полноценный раздел документа (ECMA-376 §17.6 / §17.10), инкапсулирующий <w:sectPr>
-// с собственными колонтитулами, полями, ориентацией, размером страницы и колонками
+// Full-featured document section (ECMA-376 §17.6 / §17.10), encapsulating <w:sectPr>
+// with its own headers/footers, margins, orientation, page size, and columns
 class DOCXLITE_API Section {
     detail::XmlNodeHandle m_sect_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     Section() noexcept = default;
@@ -74,16 +74,16 @@ public:
     [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
     [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
 
-    // Размер страницы (<w:pgSz>). Стороны клампятся в [1 .. 100000] pt: отрицательные, NaN и
-    // запредельные значения не попадают в XML (Word считает такой файл повреждённым); page_size()
-    // возвращает записанные значения. Для PageSizePreset::Custom размер не меняется
+    // Page size (<w:pgSz>). Dimensions are clamped to [1 .. 100000] pt: negative, NaN, and
+    // out-of-range values never reach the XML (Word treats such a file as corrupted); page_size()
+    // returns the written values. For PageSizePreset::Custom the size is not changed
     void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
     void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
     [[nodiscard]] PageSize page_size() const;
 
-    // Поля страницы (<w:pgMar>): верхнее, нижнее, левое, правое, отступы колонтитулов и переплёт
-    // (gutter). Значения клампятся в [0 .. 100000] pt (нулевые поля допустимы); page_margins()
-    // возвращает записанные значения. Для PageMarginPreset::Custom поля не меняются
+    // Page margins (<w:pgMar>): top, bottom, left, right, header/footer margins, and gutter.
+    // Values are clamped to [0 .. 100000] pt (zero margins are allowed); page_margins()
+    // returns the written values. For PageMarginPreset::Custom the margins are not changed
     void set_page_margins(PageMarginPreset preset);
     void set_page_margins(const PageMargins& margins);
     void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
@@ -104,17 +104,17 @@ public:
     bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
     bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
 
-    // Отдельный колонтитул первой страницы раздела (<w:titlePg/>). different_first_page() учитывает
-    // явное отключение w:val="0"/"false"/"off"; set_different_first_page(true) снимает такой атрибут
+    // Separate first-page header/footer of the section (<w:titlePg/>). different_first_page() accounts
+    // for an explicit off setting w:val="0"/"false"/"off"; set_different_first_page(true) removes such an attribute
     void set_different_first_page(bool different = true);
     [[nodiscard]] bool different_first_page() const noexcept;
 };
 
-// Главный класс документа .docx, реализующий идиому PIMPL для полной изоляции pugixml и miniz
+// Main .docx document class implementing the PIMPL idiom for full isolation of pugixml and miniz
 class DOCXLITE_API Document {
     friend class Section;
-    // Доступ к кэшу структуры таблиц (см. src/detail/table_cache.hpp): Table::cell/insert_row/remove_row
-    // и сброс кэша при мутациях DOM вне этих методов
+    // Access to the table structure cache (see src/detail/table_cache.hpp): Table::cell/insert_row/remove_row
+    // and cache invalidation on DOM mutations outside these methods
     friend detail::TableStructureCache* detail::table_structure_cache(Document*) noexcept;
     friend void detail::invalidate_table_structure_cache(Document*) noexcept;
     struct Impl;
@@ -126,78 +126,78 @@ public:
 
     Document(Document&&) noexcept;
     Document& operator=(Document&&) noexcept;
-    // Перемещённый (moved-from) Document находится в безопасном пустом состоянии (m_impl == nullptr):
-    // все публичные методы проверяют наличие реализации и не приводят к крашу/UB — геттеры возвращают
-    // пустые значения или значения по умолчанию, модифицирующие операции и open*/save* возвращают
-    // false / невалидный дескриптор / -1, а last_error_code() возвращает ErrorCode::InvalidArgument.
-    // Перемещённый объект можно безопасно разрушать или переинициализировать через move-присваивание
+    // A moved-from Document is in a safe empty state (m_impl == nullptr):
+    // all public methods check that the implementation exists and do not cause a crash/UB — getters return
+    // empty values or defaults, modifying operations and open*/save* return
+    // false / an invalid handle / -1, and last_error_code() returns ErrorCode::InvalidArgument.
+    // A moved-from object can be safely destroyed or reinitialized via move assignment
 
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
 
-    // Стабильный ref-counted якорь владельца Document (переживает std::move,
-    // автоматически обнуляется при переоткрытии документа и при вызове ~Document())
+    // Stable ref-counted anchor of the Document owner (survives std::move,
+    // is automatically reset when the document is reopened and in ~Document())
     [[nodiscard]] detail::DocumentAnchor self_anchor() const noexcept;
 
-    // Генераторы уникальных идентификаторов для графических объектов, закладок, сносок и комментариев
+    // Generators of unique identifiers for graphic objects, bookmarks, footnotes, and comments
     [[nodiscard]] std::size_t next_docpr_id() noexcept;
     [[nodiscard]] int next_bookmark_id() noexcept;
     [[nodiscard]] int next_footnote_id() noexcept;
     [[nodiscard]] int next_endnote_id() noexcept;
     [[nodiscard]] int next_comment_id() noexcept;
 
-    // Списки (word/numbering.xml): гарантирует существование определения списка нужного типа
-    // и возвращает numId для w:numPr. Использует уже имеющееся определение подходящего типа
-    // в открытом документе, а при его отсутствии добавляет новое в word/numbering.xml
-    // (оно сохраняется вместе с документом). Paragraph::set_list() вызывает этот метод сам.
+    // Lists (word/numbering.xml): guarantees that a list definition of the required type exists
+    // and returns a numId for w:numPr. Uses an existing definition of a suitable type
+    // in the opened document, and if it is missing, adds a new one to word/numbering.xml
+    // (it is saved with the document). Paragraph::set_list() calls this method itself.
     [[nodiscard]] int ensure_list_definition(ListType type);
-    // Определяет по word/numbering.xml, является ли numId нумерованным списком (false — маркированный
-    // или неизвестный numId). В документе без numbering.xml действует соглашение DocxLite: 1 — bullet, 2 — decimal
+    // Determines from word/numbering.xml whether numId is a numbered list (false — bulleted
+    // or unknown numId). In a document without numbering.xml the DocxLite convention applies: 1 — bullet, 2 — decimal
     [[nodiscard]] bool list_numid_is_numbered(int num_id) const;
 
-    // Управление лимитами безопасности парсера (защита от ZIP-бомб и переполнения памяти)
+    // Parser security limits control (ZIP bomb and memory overflow protection)
     void set_security_limits(const SecurityLimits& limits) noexcept;
     [[nodiscard]] const SecurityLimits& security_limits() const noexcept;
 
-    // Управление форматированием сериализуемого XML (по умолчанию false — компактный формат без лишних отступов)
+    // Formatting control for serialized XML (false by default — compact format without extra indentation)
     void set_pretty_print_xml(bool enable) noexcept;
     [[nodiscard]] bool pretty_print_xml() const noexcept;
 
-    // Запись ошибки из дочерних компонентов (например, Table при выходе за границы сетки)
+    // Records an error from child components (e.g. Table when the grid bounds are exceeded)
     void report_error(ErrorCode code, std::string_view msg) const;
 
-    // Получение описания последней ошибки при открытии или сохранении (потокобезопасно)
+    // Returns the description of the last open or save error (thread-safe)
     [[nodiscard]] std::string last_error() const;
     [[nodiscard]] ErrorCode last_error_code() const noexcept;
     [[nodiscard]] ErrorInfo last_error_info() const;
 
-    // Открывает существующий .docx с диска, из буфера в памяти или создает пустой документ
+    // Opens an existing .docx from disk, from a memory buffer, or creates an empty document
     bool open(const std::filesystem::path& file_path);
     bool open_from_memory(std::span<const std::byte> buffer);
     bool open_from_memory(std::span<const std::uint8_t> buffer);
     bool open_from_memory(std::vector<std::byte>&& buffer);
     void create_empty();
 
-    // Сохраняет документ в файл на диске или напрямую в буфер оперативной памяти.
-    // Не-const: перед записью обновляет оглавление и очищает неиспользуемые ресурсы без const_cast/Data Race.
+    // Saves the document to a file on disk or directly to a RAM buffer.
+    // Non-const: before writing, refreshes the table of contents and purges unused resources without const_cast/Data Race.
     bool save(const std::filesystem::path& file_path = {});
     bool save_to_memory(std::vector<std::byte>& out_buffer);
     bool save_to_memory(std::vector<std::uint8_t>& out_buffer);
 
-    // Полностью очищает содержимое тела документа (оставляя настройки страницы)
+    // Completely clears the document body contents (keeping the page settings)
     void clear();
 
-    // Разрыв страницы, колонки и вставка полностью пустой страницы
+    // Page break, column break, and insertion of a fully blank page
     void add_page_break();
     void add_break(BreakType type);
     void add_empty_page();
 
-    // Вставка разрыва раздела (позволяет менять ориентацию Portrait <-> Landscape или колонки прямо внутри документа)
+    // Insert a section break (allows changing orientation Portrait <-> Landscape or columns within the document)
     void add_section_break(SectionBreakType type = SectionBreakType::NextPage);
     void add_section_break(PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
     void add_section_break(PageSizePreset new_preset, PageOrientation new_orientation, SectionBreakType type = SectionBreakType::NextPage);
 
-    // Работа с разделами документа (ECMA-376 Multi-Section)
+    // Document sections (ECMA-376 Multi-Section)
     [[nodiscard]] std::vector<Section> sections();
     [[nodiscard]] std::vector<Section> sections() const;
     [[nodiscard]] std::size_t section_count() const noexcept;
@@ -205,79 +205,79 @@ public:
     [[nodiscard]] Section last_section();
     [[nodiscard]] Section last_section() const;
 
-    // Генерация встроенной титульной страницы с выбором стиля
+    // Generate a built-in cover page with a selectable style
     void add_cover_page(const CoverPageData& data);
 
-    // Автоматическое оглавление (TOC \o "1-N" \h \z \u; автоматически включает <w:updateFields w:val="true"/>)
-    void add_table_of_contents(std::string_view title = "Оглавление",
+    // Automatic table of contents (TOC \o "1-N" \h \z \u; automatically enables <w:updateFields w:val="true"/>)
+    void add_table_of_contents(std::string_view title = "Table of Contents",
                                int max_level = 3,
                                const TextStyle& title_style = default_toc_title_style());
 
-    // Явная пересборка кэшированных записей оглавления по текущим заголовкам документа
-    // (вызывается автоматически при save() / save_to_memory()). Номера страниц учитывают разрывы
-    // разделов по их типу (Continuous не начинает новую страницу); для гиперссылки используется
-    // закладка _Toc* заголовка, а не служебная _GoBack. Если заголовков нет, устаревшие записи
-    // заменяются заглушкой, а поле TOC остается доступным для пересчета в Word.
-    // Ограничения: заголовки распознаются только среди ПРЯМЫХ детей <w:body> (заголовки внутри
-    // таблиц, текстовых полей и SDT не участвуют); закладка _Toc* ищется среди прямых детей
-    // абзаца-заголовка; номера страниц аппроксимируются разрывами страниц/разделов — реальную
-    // разбивку знает только Word при пересчёте поля
+    // Explicit rebuild of cached table-of-contents entries from the current document headings
+    // (called automatically on save() / save_to_memory()). Page numbers take section breaks into account
+    // by their type (Continuous does not start a new page); for the hyperlink, the _Toc* bookmark
+    // of the heading is used, not the service _GoBack bookmark. If there are no headings, stale entries
+    // are replaced with a placeholder, and the TOC field remains available for recalculation in Word.
+    // Limitations: headings are recognized only among DIRECT children of <w:body> (headings inside
+    // tables, text boxes, and SDT do not participate); the _Toc* bookmark is searched among the direct children
+    // of the heading paragraph; page numbers are approximated by page/section breaks — the real
+    // pagination is known only to Word when it recalculates the field
     void refresh_table_of_contents();
 
-    // Управление принудительным обновлением полей (TOC, PAGE, NUMPAGES) при открытии документа в Word.
-    // add_table_of_contents() включает флаг автоматически; для документа без TOC флаг по умолчанию выключен
+    // Controls forced field updates (TOC, PAGE, NUMPAGES) when the document is opened in Word.
+    // add_table_of_contents() enables the flag automatically; for a document without TOC the flag is off by default
     void set_update_fields_on_open(bool enable = true) noexcept;
     [[nodiscard]] bool update_fields_on_open() const noexcept;
 
-    // Метаданные пакета документа (docProps/core.xml и docProps/app.xml) с поддержкой Round-Trip:
-    // после open() отсутствующие в файле поля (title, author, company и т.д.) пусты, а не заполнены
-    // значениями по умолчанию; при сохранении связи на docProps добавляются в _rels/.rels, если их не было.
-    // Структура называется DocProperties (прежнее имя DocumentProperties удалено из-за конфликта
-    // с одноимённым макросом winspool.h / windows.h)
+    // Document package metadata (docProps/core.xml and docProps/app.xml) with Round-Trip support:
+    // after open(), fields missing from the file (title, author, company, etc.) are empty rather than filled
+    // with default values; on save, relationships to docProps are added to _rels/.rels if they were missing.
+    // The structure is named DocProperties (the old name DocumentProperties was removed due to a conflict
+    // with the same-named macro in winspool.h / windows.h)
     void set_properties(const DocProperties& props);
     [[nodiscard]] const DocProperties& properties() const noexcept;
 
-    // Управление таблицей стилей (word/styles.xml): глобальный шрифт по умолчанию (<w:docDefaults>) и пользовательские стили
+    // Style sheet control (word/styles.xml): global default font (<w:docDefaults>) and custom styles
     void set_default_font(std::string_view font_family, double font_size_pt = 11.0, std::string_view color_hex = "");
     [[nodiscard]] TextStyle default_font() const;
     void add_style(const StyleDefinition& style_def);
     [[nodiscard]] bool has_style(std::string_view style_id) const;
 
-    // Сноски (word/footnotes.xml) и концевые сноски (word/endnotes.xml).
-    // target_paragraph — любой абзац ЭТОГО документа, включая абзацы внутри ячеек таблиц,
-    // текстовых полей и колонтитулов: ссылка добавляется в сам абзац, а текст сноски — в
-    // word/footnotes.xml / word/endnotes.xml (части уровня документа). Возвращает id сноски,
-    // который доступен затем через footnotes()/endnotes(). Для невалидного абзаца возвращает -1
+    // Footnotes (word/footnotes.xml) and endnotes (word/endnotes.xml).
+    // target_paragraph — any paragraph of THIS document, including paragraphs inside table cells,
+    // text boxes, and headers/footers: the reference is added to the paragraph itself, and the footnote text — to
+    // word/footnotes.xml / word/endnotes.xml (document-level parts). Returns the footnote id,
+    // which is then available via footnotes()/endnotes(). For an invalid paragraph returns -1
     int add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
     int add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style = {});
     [[nodiscard]] std::vector<NoteInfo> footnotes() const;
     [[nodiscard]] std::vector<NoteInfo> endnotes() const;
 
-    // Комментарии рецензирования (word/comments.xml). Контракт абзаца-якоря — как у add_footnote:
-    // любой абзац этого документа, в том числе в таблицах, текстовых полях и колонтитулах.
-    // Для невалидного абзаца возвращает -1
+    // Review comments (word/comments.xml). The anchor paragraph contract is the same as for add_footnote:
+    // any paragraph of this document, including in tables, text boxes, and headers/footers.
+    // For an invalid paragraph returns -1
     int add_comment(Paragraph target_paragraph,
                     std::string_view text,
                     std::string_view author = "DocxLite",
                     std::string_view initials = "DL",
                     std::string_view date_iso8601 = "");
     [[nodiscard]] std::vector<CommentInfo> comments() const;
-    // Принимает все правки (<w:ins> сохраняется, <w:del> удаляется) и полностью удаляет комментарии
-    // (word/comments.xml, связи и ссылки на них). Обходятся тело документа, колонтитулы,
-    // сноски и концевые сноски
+    // Accepts all revisions (<w:ins> is kept, <w:del> is removed) and completely deletes comments
+    // (word/comments.xml, relationships, and references to them). Traverses the document body, headers/footers,
+    // footnotes, and endnotes
     void accept_all_revisions_and_strip_comments();
 
-    // Управление цветом фона страницы (Page Background)
+    // Page background color control
     void set_page_color(std::string_view hex_color);
     [[nodiscard]] std::string page_color() const;
     void clear_page_color();
 
-    // Управление границами всей страницы (Page Borders)
+    // Whole-page borders control (Page Borders)
     void set_page_borders(const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
     void set_page_border(BorderPosition pos, const Border& border, PageBorderOffset offset = PageBorderOffset::Page);
     void clear_page_borders();
 
-    // Управление ориентацией страницы (Portrait = Книжная, Landscape = Альбомная)
+    // Page orientation control (Portrait, Landscape)
     void set_page_orientation(PageOrientation orientation);
     void set_portrait() { set_page_orientation(PageOrientation::Portrait); }
     void set_landscape() { set_page_orientation(PageOrientation::Landscape); }
@@ -285,34 +285,34 @@ public:
     [[nodiscard]] bool is_landscape() const { return page_orientation() == PageOrientation::Landscape; }
     [[nodiscard]] bool is_portrait() const { return page_orientation() == PageOrientation::Portrait; }
 
-    // Управление размером страницы (холста) последнего раздела. Стороны клампятся в [1 .. 100000] pt
-    // (отрицательные, NaN и запредельные значения не попадают в XML) — см. Section::set_page_size
+    // Page (canvas) size control for the last section. Dimensions are clamped to [1 .. 100000] pt
+    // (negative, NaN, and out-of-range values never reach the XML) — see Section::set_page_size
     void set_page_size(PageSizePreset preset, PageOrientation orientation = PageOrientation::Portrait);
     void set_page_size(double width_pt, double height_pt, PageOrientation orientation = PageOrientation::Portrait);
     [[nodiscard]] PageSize page_size() const;
 
-    // Управление полями страницы (Margins) последнего раздела. Значения клампятся в [0 .. 100000] pt
-    // (нулевые поля допустимы) — см. Section::set_page_margins
+    // Page margins control for the last section. Values are clamped to [0 .. 100000] pt
+    // (zero margins are allowed) — see Section::set_page_margins
     void set_page_margins(PageMarginPreset preset);
     void set_page_margins(const PageMargins& margins);
     void set_page_margins(double top_pt, double bottom_pt, double left_pt, double right_pt);
     [[nodiscard]] PageMargins page_margins() const;
 
-    // Управление многоколоночным макетом (колонки). При equal_width = false атрибут
-    // w:equalWidth снимается; columns() корректно читает ST_OnOff ("1"/"true"/"on", "0"/"false"/"off")
+    // Multi-column layout (columns) control. When equal_width = false the attribute
+    // w:equalWidth is removed; columns() correctly reads ST_OnOff ("1"/"true"/"on", "0"/"false"/"off")
     void set_columns(int count, double spacing_pt = 36.0, bool separator_line = false);
     void set_columns(const ColumnsConfig& config);
     [[nodiscard]] ColumnsConfig columns() const;
 
-    // Водяной знак (подложка / Watermark). set_watermark() сначала снимает знак со всех разделов,
-    // затем ставит его в колонтитулы КАЖДОГО раздела (Default, а при наличии — FirstPage и EvenPages)
+    // Watermark. set_watermark() first removes the watermark from all sections,
+    // then sets it in the headers/footers of EVERY section (Default, and if present — FirstPage and EvenPages)
     void set_watermark(const WatermarkOptions& options);
     void set_watermark(std::string_view text, std::string_view color_hex = "D9D9D9",
                        WatermarkLayout layout = WatermarkLayout::Diagonal);
     void clear_watermark();
     [[nodiscard]] bool has_watermark() const;
 
-    // Работа с верхними и нижними колонтитулами
+    // Header and footer support
     Header header(HeaderFooterType type = HeaderFooterType::Default);
     Footer footer(HeaderFooterType type = HeaderFooterType::Default);
     [[nodiscard]] bool has_header(HeaderFooterType type = HeaderFooterType::Default) const noexcept;
@@ -320,47 +320,47 @@ public:
     bool remove_header(HeaderFooterType type = HeaderFooterType::Default);
     bool remove_footer(HeaderFooterType type = HeaderFooterType::Default);
 
-    // Особый колонтитул для первой страницы (титульного листа) и четных/нечетных страниц.
-    // different_first_page() учитывает явное отключение w:val="0"/"false"/"off"
+    // Special header/footer for the first page (cover page) and even/odd pages.
+    // different_first_page() accounts for an explicit off setting w:val="0"/"false"/"off"
     void set_different_first_page(bool different = true);
     [[nodiscard]] bool different_first_page() const noexcept;
     void set_different_odd_even_pages(bool different = true);
     [[nodiscard]] bool different_odd_even_pages() const noexcept;
 
-    // Быстрое извлечение всего сырого текста документа (включая таблицы, вложенные таблицы, SDT и текстовые поля)
+    // Fast extraction of all raw document text (including tables, nested tables, SDT, and text boxes)
     [[nodiscard]] std::string get_text() const;
 
-    // Шаблонизатор (Mail Merge): глобальная замена плейсхолдеров во всех контейнерах документа
+    // Template engine (Mail Merge): global placeholder replacement in all document containers
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
     std::size_t replace_all(const std::unordered_map<std::string, std::string>& replacements);
 
-    // Табличный Mail Merge: клонирование строк <w:tr>, содержащих блочные теги {{#block_name}} ... {{/block_name}}
+    // Table Mail Merge: cloning rows <w:tr> containing block tags {{#block_name}} ... {{/block_name}}
     std::size_t merge_table_rows(std::string_view block_name, std::span<const TemplateRowData> rows_data);
 
-    // Комбинированный проход шаблонизатора: сначала клонирует блочные строки таблиц, затем выполняет глобальную замену.
-    // В клонированных строках: перегенерируются wp:docPr/@id, pic:cNvPr/@id и пары w:bookmarkStart/End
-    // (Word считает дубликаты ID повреждением); подставляются данные строки и в текст абзацев,
-    // и в DrawingML/VML (a:t, v:textpath); ключи {{key}} и fallback-виды $key / %key / @key
-    // обрабатываются независимо друг от друга. Глобальная замена клонированные строки не затрагивает
-    // (защита от Second-Order Template Injection).
+    // Combined template engine pass: first clones block rows of tables, then performs global replacement.
+    // In cloned rows: wp:docPr/@id, pic:cNvPr/@id, and w:bookmarkStart/End pairs are regenerated
+    // (Word treats duplicate IDs as corruption); row data is substituted both into paragraph text
+    // and into DrawingML/VML (a:t, v:textpath); {{key}} keys and fallback forms $key / %key / @key
+    // are processed independently of each other. Global replacement does not touch cloned rows
+    // (Second-Order Template Injection protection).
     std::size_t render_template(
         const std::unordered_map<std::string, std::string>& global_replacements,
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
-    // Работа с абзацами (навигация, позиционная вставка до/после и удаление)
+    // Paragraph support (navigation, positional insertion before/after, and removal)
     [[nodiscard]] std::vector<Paragraph> paragraphs();
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
-    // Добавляет абзац в конец тела (перед завершающей <w:sectPr>). Текст со встроенным '\0' —
-    // некорректный аргумент: абзац не создаётся, возвращается невалидный Paragraph и
-    // ErrorCode::InvalidArgument. Правила записи текста — см. TextRun::set_text
+    // Appends a paragraph to the end of the body (before the trailing <w:sectPr>). Text with an embedded '\0' —
+    // an invalid argument: no paragraph is created, an invalid Paragraph is returned and
+    // ErrorCode::InvalidArgument is set. Text write rules — see TextRun::set_text
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
-    // target обязан быть прямым потомком <w:body> текущего документа. Для абзаца из таблицы,
-    // колонтитула или TextBox возвращается невалидный Paragraph и устанавливается ErrorCode::InvalidArgument
+    // target must be a direct child of <w:body> of the current document. For a paragraph from a table,
+    // header/footer, or TextBox, an invalid Paragraph is returned and ErrorCode::InvalidArgument is set
     Paragraph insert_paragraph_before(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     bool remove_paragraph(const Paragraph& target);
 
-    // Работа с внешними и внутренними гиперссылками и закладками (Bookmarks)
+    // External and internal hyperlinks and bookmarks (Bookmarks) support
     TextRun add_hyperlink(Paragraph target_paragraph,
                           std::string_view text,
                           std::string_view url,
@@ -387,43 +387,43 @@ public:
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
-    // Работа с таблицами (допустимы 1 <= cols <= 63, 1 <= rows <= 100 000, rows * cols <= 1 000 000
-    // и совместимость минимального XML-скелета с SecurityLimits::max_single_part_bytes;
-    // при нарушении возвращает невалидную таблицу и фиксирует InvalidArgument)
+    // Table support (1 <= cols <= 63, 1 <= rows <= 100 000, rows * cols <= 1 000 000 are allowed
+    // and the minimal XML skeleton must fit within SecurityLimits::max_single_part_bytes;
+    // on violation returns an invalid table and records InvalidArgument)
     [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
     bool remove_table(const Table& target);
 
-    // Работа с изображениями (поддерживаются PNG, JPEG, BMP, GIF и др.)
+    // Image support (PNG, JPEG, BMP, GIF, etc. are supported)
     bool add_image(Paragraph target_paragraph, const std::filesystem::path& image_path, double width_px, double height_px);
-    // Вставляет изображение в новый абзац. При ошибке чтения/пустом файле (ErrorCode::MediaReadFailed и др.)
-    // созданный абзац удаляется из документа и возвращается невалидный Paragraph; код ошибки доступен через last_error_code()
+    // Inserts an image into a new paragraph. On a read error/empty file (ErrorCode::MediaReadFailed, etc.)
+    // the created paragraph is removed from the document and an invalid Paragraph is returned; the error code is available via last_error_code()
     Paragraph add_image(const std::filesystem::path& image_path, double width_px, double height_px, Alignment align = Alignment::Center);
 
-    // Вставка картинки из памяти
+    // Insert an image from memory
     bool add_image_from_memory(Paragraph target_paragraph, const void* data, size_t size_bytes,
                                std::string_view extension, double width_px, double height_px);
 
-    // Извлечение бинарных данных картинки из документа по archive_path ("word/media/image1.png"),
-    // target_in_word ("media/image1.png") или rel_id ("rId5"). rel_id уникален только внутри своей
-    // части OPC: при совпадении (например, "rId1" в document.xml.rels и в footnotes.xml.rels)
-    // приоритет у связи word/document.xml. Не найдено — пустой вектор
+    // Extracts the image binary data from the document by archive_path ("word/media/image1.png"),
+    // target_in_word ("media/image1.png"), or rel_id ("rId5"). rel_id is unique only within its OPC
+    // part: when they collide (e.g. "rId1" in document.xml.rels and in footnotes.xml.rels)
+    // the word/document.xml relationship takes priority. Not found — empty vector
     [[nodiscard]] std::vector<std::uint8_t> extract_image_data(std::string_view rel_id_or_archive_path) const;
 
-    // Добавление отдельного абзаца с векторной фигурой
+    // Add a separate paragraph with a vector shape
     Paragraph add_shape(const ShapeInfo& shape, Alignment align = Alignment::Center);
 
-    // Добавление текстового поля отдельным блоком
+    // Add a text box as a separate block
     TextBox add_text_box(const TextBoxOptions& options = {}, Alignment align = Alignment::Center);
 
-    // Добавление математического уравнения в отдельный абзац
+    // Add a math equation in a separate paragraph
     Equation add_equation(Alignment align = Alignment::Center);
 
-    // Быстрое добавление символа в новый абзац
+    // Quickly add a symbol into a new paragraph
     Paragraph add_symbol(Symbol sym, const TextStyle& style = {}, Alignment align = Alignment::Left);
 
-    // Работа с диаграммами и графиками
+    // Charts and graphs support
     bool add_chart(Paragraph target_paragraph, const ChartData& chart);
     Paragraph add_chart(const ChartData& chart, Alignment align = Alignment::Center);
     [[nodiscard]] std::vector<ChartInfo> charts() const;

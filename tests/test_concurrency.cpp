@@ -49,13 +49,13 @@ void worker_routine(int thread_id, int iterations) {
                 .revision = iter + 1
             });
 
-            auto h = doc.add_paragraph(std::format("Отчет потока {} / итерация {}", thread_id, iter));
+            auto h = doc.add_paragraph(std::format("Thread report {} / iteration {}", thread_id, iter));
             h.set_heading_level(1);
             doc.add_bookmark(h, std::format("bm_t{}_i{}", thread_id, iter));
 
-            auto p = doc.add_paragraph("Статус: {{status}}, идентификатор: {{uid}}");
-            p.add_footnote("Потокобезопасная сноска");
-            p.add_comment("Комментарий с UTC-меткой времени", "Worker", "WK");
+            auto p = doc.add_paragraph("Status: {{status}}, identifier: {{uid}}");
+            p.add_footnote("Thread-safe footnote");
+            p.add_comment("Comment with a UTC timestamp", "Worker", "WK");
 
             doc.add_shape({
                 .type = docxlite::ShapeType::Rectangle,
@@ -89,7 +89,7 @@ void worker_routine(int thread_id, int iterations) {
             TEST_CHECK(!archive.empty());
         }
 
-        // Проверяем обратную десериализацию и целостность данных в том же потоке
+        // Verify reverse deserialization and data integrity in the same thread
         {
             docxlite::Document reloaded;
             TEST_CHECK(reloaded.open_from_memory(std::move(archive)));

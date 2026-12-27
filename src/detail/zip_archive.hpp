@@ -6,7 +6,7 @@
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
@@ -32,10 +32,10 @@ namespace docxlite::detail {
 inline constexpr mz_uint kZipCompression = 6;
 inline constexpr mz_uint kZipFastCompression = 1;
 
-// Выбор оптимального уровня сжатия для медиа-ресурсов:
-// PNG, JPEG, GIF и WebP уже сжаты, поэтому используем быстрый DEFLATE (уровень 1, method=8),
-// а не STORE (method=0), так как комбинация STORED + Data Descriptor (flag 0x0008) в miniz
-// отклоняется строгими ZIP-парсерами Microsoft Word и LibreOffice.
+// Choice of the optimal compression level for media resources:
+// PNG, JPEG, GIF, and WebP are already compressed, so we use fast DEFLATE (level 1, method=8),
+// rather than STORE (method=0), because the combination of STORED + Data Descriptor (flag 0x0008) in miniz
+// is rejected by strict ZIP parsers of Microsoft Word and LibreOffice.
 [[nodiscard]] inline mz_uint choose_media_compression(std::string_view ext) noexcept {
     if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp") {
         return kZipFastCompression;
@@ -43,7 +43,7 @@ inline constexpr mz_uint kZipFastCompression = 1;
     return kZipCompression;
 }
 
-// Делитер для потоковых буферов распаковки, выделенных через std::malloc / std::realloc
+// Deleter for stream buffers allocated with std::malloc / std::realloc
 struct StdFreeDeleter {
     void operator()(void* p) const noexcept {
         if (p) std::free(p);
@@ -52,7 +52,7 @@ struct StdFreeDeleter {
 
 using ExtractedPartBuffer = std::unique_ptr<void, StdFreeDeleter>;
 
-// Валидация имен файлов ВНУТРИ ZIP-архива против Path Traversal (в самом каталоге ZIP не должно быть "..", ".", "\" или ":")
+// Validation of file names INSIDE the ZIP archive against Path Traversal (the ZIP directory itself must not contain "..", ".", "\" or ":")
 [[nodiscard]] inline bool is_safe_opc_path(std::string_view path) noexcept {
     if (path.empty()) return false;
     if (path.find('\0') != std::string_view::npos) return false;
@@ -86,7 +86,7 @@ class ZipReaderGuard {
     std::size_t m_total_extracted_bytes = 0;
     std::uint64_t m_archive_total_bytes = 0;
 
-    // Контекст потоковой распаковки для защиты от подделки stat.m_uncomp_size и stat.m_comp_size в заголовках ZIP
+    // Streaming decompression context to guard against forged stat.m_uncomp_size and stat.m_comp_size in ZIP headers
     struct SafeExtractStreamCtx {
         unsigned char* buffer = nullptr;
         std::size_t capacity = 0;
@@ -94,8 +94,8 @@ class ZipReaderGuard {
         std::size_t max_allowed_part = 0;
         std::size_t max_allowed_remaining_total = 0;
         std::uint64_t compressed_size = 1;
-        // Дефолт берётся из SecurityLimits::max_compression_ratio; см. комментарий там:
-        // жёсткие границы памяти — max_single_part_bytes / max_total_xml_bytes, ratio — эвристика
+        // The default comes from SecurityLimits::max_compression_ratio; see the comment there:
+        // hard memory bounds are max_single_part_bytes / max_total_xml_bytes, ratio is a heuristic
         double max_ratio = 1050.0;
         bool limit_exceeded = false;
         bool alloc_failed = false;
@@ -158,7 +158,7 @@ public:
 
     bool open_file(const std::filesystem::path& path) noexcept {
         close();
-        errno = 0; // не оставлять вызывающему коду чужой errno при отказе до fopen (file_size)
+        errno = 0; // do not leave a foreign errno to the caller on failure before fopen (file_size)
         std::error_code ec;
         const auto fsz = std::filesystem::file_size(path, ec);
         if (ec || fsz == 0) return false;
@@ -317,7 +317,7 @@ class ZipWriterGuard {
     bool m_initialized = false;
     bool m_finalized = false;
 
-    // Потоковый коллбек записи напрямую в пользовательский std::vector<ByteT> (без двойного буфера в памяти)
+    // Streaming write callback directly into the user's std::vector<ByteT> (no double buffer in memory)
     template <typename ByteT>
         requires (sizeof(ByteT) == 1)
     static size_t vector_write_callback(void* pOpaque,
@@ -396,9 +396,9 @@ public:
         return m_finalized;
     }
 
-    // Закрывает архив. Возвращает true, только если архив был финализирован (центральный каталог
-    // записан), а для файлового режима — также успешно сброшен на диск и закрыт без ошибок
-    // (ENOSPC и т.п.). Закрытие без finalize() даёт усечённый архив и сообщает об ошибке
+    // Closes the archive. Returns true only if the archive was finalized (central directory
+    // written), and for file mode — also successfully flushed to disk and closed without errors
+    // (ENOSPC, etc.). Closing without finalize() yields a truncated archive and reports an error
     bool close() noexcept {
         bool ok = true;
         if (m_initialized) {

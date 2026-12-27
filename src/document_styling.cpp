@@ -1,4 +1,4 @@
-// Оформление: стили и нумерация списков, цвет страницы и водяные знаки.
+// Formatting: styles and list numbering, page color, and watermarks.
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -23,12 +23,12 @@ using namespace detail;
 
 namespace {
 
-// Следующее значение int-счётчика ID без знакового переполнения (UB) на враждебном входе
+// Next value of the int ID counter without signed overflow (UB) on hostile input
 [[nodiscard]] constexpr int next_id_saturating(int current) noexcept {
     return (current < std::numeric_limits<int>::max()) ? current + 1 : current;
 }
 
-// Первый элементный ребёнок root с одним из двух имён (пустой узел, если такого нет)
+// First element child of root with one of the two names (empty node if none)
 [[nodiscard]] pugi::xml_node first_child_named(pugi::xml_node root, const char* a, const char* b) noexcept {
     for (pugi::xml_node c : root.children()) {
         if (std::strcmp(c.name(), a) == 0 || std::strcmp(c.name(), b) == 0) return c;
@@ -45,8 +45,8 @@ void Document::Impl::ensure_styles_initialized() {
 }
 
 int Document::Impl::ensure_builtin_list_numid(bool numbered) {
-    // Документ без word/numbering.xml: при сохранении будет сгенерирован дефолтный
-    // numbering.xml DocxLite с numId 1 = bullet и numId 2 = decimal — используем их.
+    // Document without word/numbering.xml: on save, the default numbering.xml of DocxLite will be generated
+    // with numId 1 = bullet and numId 2 = decimal — use them.
     if (!m_has_numbering_doc) return numbered ? 2 : 1;
 
     pugi::xml_node numbering_root = find_child_by_local_name(m_numbering_doc, "numbering");
@@ -55,7 +55,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
     }
     ensure_attr(numbering_root, "xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-    // Формат уровня 0 abstractNum-определения: "bullet" для маркированных, остальное — нумерованные
+    // Level 0 format of an abstractNum definition: "bullet" for bulleted, otherwise numbered
     auto abstract_num_is_numbered = [&](pugi::xml_node abstract_num) -> bool {
         for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
             if (lvl.attribute("w:ilvl").as_int(0) != 0) continue;
@@ -64,7 +64,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         return false;
     };
 
-    // 1) Ищем уже существующий numId, указывающий на определение нужного типа
+    // 1) Look for an already existing numId pointing to a definition of the required type
     for (pugi::xml_node num : numbering_root.children("w:num")) {
         const int num_id = num.attribute("w:numId").as_int(0);
         if (num_id <= 0) continue;
@@ -78,7 +78,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         }
     }
 
-    // 2) Не нашли — добавляем новое определение в стиле дефолтного numbering.xml DocxLite
+    // 2) Not found — add a new definition in the style of the default numbering.xml of DocxLite
     int max_abstract_id = 0;
     int max_num_id = 0;
     for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
@@ -88,8 +88,8 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         max_num_id = std::max(max_num_id, next_id_saturating(num.attribute("w:numId").as_int(0)));
     }
 
-    // По CT_Numbering дети корня идут строго в порядке numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?:
-    // новый <w:abstractNum> вставляется перед первым <w:num>, а не дописывается в конец корня
+    // Per CT_Numbering, root children go strictly in the order numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?:
+    // the new <w:abstractNum> is inserted before the first <w:num>, not appended to the end of root
     pugi::xml_node abstract_num;
     if (pugi::xml_node anchor = first_child_named(numbering_root, "w:num", "w:numIdMacAtCleanup")) {
         abstract_num = numbering_root.insert_child_before("w:abstractNum", anchor);
@@ -113,7 +113,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
         ensure_attr(ind, "w:hanging").set_value(360);
     }
 
-    // <w:num> ставится перед замыкающим <w:numIdMacAtCleanup/>, если он есть (тот же CT_Numbering)
+    // <w:num> is placed before the closing <w:numIdMacAtCleanup/>, if present (same CT_Numbering)
     pugi::xml_node num;
     if (pugi::xml_node cleanup = numbering_root.child("w:numIdMacAtCleanup")) {
         num = numbering_root.insert_child_before("w:num", cleanup);
@@ -199,16 +199,16 @@ void Document::add_style(const StyleDefinition& style_def) {
     set_attr_utf8(st_node, "w:styleId", style_def.style_id);
     ensure_attr(st_node, "w:customStyle") = "1";
 
-    // Полная пересборка содержимого: при обновлении существующего стиля старые дети
-    // (в том числе устаревший <w:rPr>) удаляются, а порядок XSD-схемы CT_Style
-    // (name → basedOn → qFormat → pPr → rPr) гарантируется порядком вставки.
+    // Complete content rebuild: when updating an existing style, old children
+    // (including a stale <w:rPr>) are removed, and the CT_Style XSD order
+    // (name → basedOn → qFormat → pPr → rPr) is guaranteed by insertion order.
     st_node.remove_children();
 
     const std::string display_name = style_def.name.empty() ? style_def.style_id : style_def.name;
     set_attr_utf8(st_node.append_child("w:name"), "w:val", display_name);
 
-    // ECMA-376 §17.7.4.3: символьный стиль может основываться только на другом символьном
-    // стиле, поэтому basedOn="Normal" (абзацевый стиль) для него не записывается.
+    // ECMA-376 §17.7.4.3: a character style can only be based on another character
+    // style, so basedOn="Normal" (a paragraph style) is not written for it.
     const bool based_on_valid = !style_def.based_on.empty() &&
                                 !(style_def.is_character_style && ascii_iequals(style_def.based_on, "Normal"));
     if (based_on_valid) {
@@ -345,8 +345,8 @@ void Document::set_watermark(std::string_view text, std::string_view color_hex, 
 
 void Document::set_watermark(const WatermarkOptions& opt) {
     if (!m_impl) return;
-    // Проверка ДО clear_watermark() и построения подложки: v:textpath/@string пишется
-    // через c_str() и молча обрезался бы на встроенном '\0' (CORRECTIONS.md, пункт 10)
+    // Check BEFORE clear_watermark() and watermark construction: v:textpath/@string is written
+    // via c_str() and would be silently truncated at an embedded '\0' (CORRECTIONS.md, item 10)
     if (report_embedded_nul(opt.text, m_impl->m_active_anchor)) return;
     clear_watermark();
 
@@ -453,9 +453,9 @@ void Document::set_watermark(const WatermarkOptions& opt) {
         ensure_attr(wrap, "anchory") = "margin";
     };
 
-    // Водяной знак ставится в колонтитулы КАЖДОЙ секции: clear_watermark() чистит все
-    // секции, а вставка только в last_section() оставляла остальные секции без знака
-    // (визуально знак пропадал на всех страницах, кроме принадлежащих последней секции).
+    // The watermark is placed into the headers/footers of EVERY section: clear_watermark() clears all
+    // sections, while inserting only into last_section() left the other sections without the watermark
+    // (visually the watermark disappeared on all pages except those belonging to the last section).
     for (Section& sect : sections()) {
         inject_into_header(sect.header(HeaderFooterType::Default));
         if (sect.different_first_page() || sect.has_header(HeaderFooterType::FirstPage)) {

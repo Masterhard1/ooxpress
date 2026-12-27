@@ -24,7 +24,7 @@ struct LogicalCellInfo {
     size_t span = 0;
 };
 
-// <w:vMerge/> ячейки по сырому узлу: true, если ячейка входит в вертикальное слияние
+// <w:vMerge/> of a cell from the raw node: true if the cell is part of a vertical merge
 [[nodiscard]] bool has_vmerge(pugi::xml_node tc) noexcept {
     return static_cast<bool>(tc.child("w:tcPr").child("w:vMerge"));
 }
@@ -34,9 +34,9 @@ struct LogicalCellInfo {
            tc.child("w:tcPr").child("w:vMerge").attribute("w:val").as_string() == std::string_view("restart");
 }
 
-// Находит ячейку в строке tr, покрывающую логическую колонку target_col (с учетом w:gridSpan),
-// и возвращает ее стартовую колонку и ширину в колонках. Один проход по строке по сырым узлам:
-// обёртка TableCell создаётся только для найденной ячейки
+// Finds the cell in row tr covering logical column target_col (taking w:gridSpan into account),
+// and returns its start column and width in columns. One pass over the row by raw nodes:
+// a TableCell wrapper is created only for the found cell
 [[nodiscard]] LogicalCellInfo find_logical_cell_info(pugi::xml_node tr,
                                                      size_t target_col,
                                                      const detail::DocumentAnchor& anchor) noexcept {
@@ -51,14 +51,14 @@ struct LogicalCellInfo {
     return LogicalCellInfo{};
 }
 
-// Находит ячейку в строке tr, покрывающую логическую колонку target_col (с учетом w:gridSpan)
+// Finds the cell in row tr covering logical column target_col (taking w:gridSpan into account)
 [[nodiscard]] TableCell find_cell_at_logical_col(pugi::xml_node tr,
                                                  size_t target_col,
                                                  const detail::DocumentAnchor& anchor) noexcept {
     return find_logical_cell_info(tr, target_col, anchor).cell;
 }
 
-// Подсчитывает общее число логических колонок в строке с учетом w:gridSpan
+// Counts the total number of logical columns in the row taking w:gridSpan into account
 [[nodiscard]] size_t count_row_logical_cols(pugi::xml_node tr) noexcept {
     size_t logical_col = 0;
     for (pugi::xml_node tc : tr.children("w:tc")) {
@@ -67,22 +67,22 @@ struct LogicalCellInfo {
     return logical_col;
 }
 
-// Кэш структуры таблиц владельца якоря (nullptr — обёртка без Document, перемещённый или
-// переоткрытый документ: методы Table работают напрямую по DOM)
+// Table structure cache of the anchor owner (nullptr — wrapper without a Document, moved-from or
+// reopened document: Table methods work directly on the DOM)
 [[nodiscard]] TableStructureCache* table_cache_of(const DocumentAnchor& anchor) noexcept {
     return table_structure_cache(anchor.owner());
 }
 
-// Нужен ли кэш структуры таблиц для строки index: кэш окупается только на больших таблицах, поэтому
-// для индекса ниже порога таблица без кэша обходится по DOM без блокировок; кэшированная таблица
-// (подсказка may_contain) обслуживается по кэшу при любом индексе — иначе кэш разошёлся бы с DOM
+// Whether the table structure cache is needed for row index: the cache pays off only on large tables, so
+// for an index below the threshold an uncached table is traversed via the DOM without locks; a cached table
+// (the may_contain hint) is served via the cache for any index — otherwise the cache would diverge from the DOM
 [[nodiscard]] bool table_cache_needed(const TableStructureCache* cache,
                                       pugi::xml_node table,
                                       size_t index) noexcept {
     return cache && (index >= kUncachedRowIndexLimit || cache->may_contain(table));
 }
 
-// Узел <w:tr> с индексом index по DOM без кэша; пустой узел, если index >= числа строк таблицы
+// <w:tr> node at index via the DOM without the cache; empty node if index >= table row count
 [[nodiscard]] pugi::xml_node row_node_at(pugi::xml_node tbl, size_t index) noexcept {
     size_t cur = 0;
     for (pugi::xml_node tr : tbl.children("w:tr")) {
@@ -92,9 +92,9 @@ struct LogicalCellInfo {
     return pugi::xml_node{};
 }
 
-// То же, что find_logical_cell_info, но по индексу ячеек строки в кэше (двоичный поиск вместо
-// линейного скана строки; индекс строится один раз на серию обращений). Вызывающий держит
-// unique-блокировку кэша
+// Same as find_logical_cell_info, but by the row's cell index in the cache (binary search instead of
+// a linear scan of the row; the index is built once per series of accesses). The caller holds
+// the cache's unique lock
 [[nodiscard]] LogicalCellInfo find_cached_logical_cell_info(TableStructureCache& cache,
                                                             CachedTable& table,
                                                             size_t row_idx,
@@ -109,7 +109,7 @@ struct LogicalCellInfo {
                            TableStructureCache::cell_span(*cells, *idx, row.total_cols)};
 }
 
-// Регистрирует ошибку выхода координаты за пределы таблицы (тексты — как в обходе без кэша)
+// Records an out-of-table-bounds coordinate error (texts — as in the uncached traversal)
 void report_table_coordinates_error(const DocumentAnchor& anchor, bool row_out_of_range) {
     if (Document* doc = anchor.owner()) {
         doc->report_error(ErrorCode::InvalidTableCoordinates,
@@ -118,19 +118,19 @@ void report_table_coordinates_error(const DocumentAnchor& anchor, bool row_out_o
     }
 }
 
-// После удаления строки below_tr становится соседней с above_tr (строкой над удалённой).
-// Ячейка-продолжение вертикального слияния в below_tr теряет мост, если покрывающая ячейка
-// above_tr в её стартовой колонке не входит в вертикальное слияние (цепочка была замкнута
-// через удалённую строку, будь то Restart или Continue), и переводится в Restart — начало
-// нового слияния. Ячейки с действующим мостом сохраняют Continue: цепочка через новую
-// соседнюю строку остаётся валидной. Один проход обеих строк с двумя курсорами —
-// вместо find_cell_at_logical_col в двойном цикле по колонкам (O(cols^2))
+// After removing a row, below_tr becomes adjacent to above_tr (the row above the removed one).
+// A vertical-merge continuation cell in below_tr loses its bridge if the covering cell of
+// above_tr in its start column is not part of a vertical merge (the chain was closed
+// through the removed row, whether Restart or Continue), and is switched to Restart — the start
+// of a new merge. Cells with an active bridge keep Continue: the chain through the new
+// adjacent row remains valid. One pass over both rows with two cursors —
+// instead of find_cell_at_logical_col in a double loop over columns (O(cols^2))
 void repair_vmerge_below(pugi::xml_node above_tr,
                          pugi::xml_node below_tr,
                          const detail::DocumentAnchor& anchor) {
     if (!above_tr) {
-        // Удалена первая строка: моста выше нет ни у кого — каждое продолжение в новой
-        // первой строке становится началом собственного слияния
+        // The first row was removed: nobody has a bridge above — each continuation in the new
+        // first row becomes the start of its own merge
         for (pugi::xml_node tc : below_tr.children("w:tc")) {
             if (has_vmerge(tc) && !is_vmerge_restart(tc)) {
                 TableCell(to_handle(tc), anchor).set_vertical_merge(VerticalMergeType::Restart);
@@ -145,7 +145,7 @@ void repair_vmerge_below(pugi::xml_node above_tr,
 
     for (pugi::xml_node tc : below_tr.children("w:tc")) {
         const size_t span = grid_span_of(tc);
-        // Курсор верхней строки: до ячейки, пересекающей стартовую колонку нижней
+        // Top row cursor: up to the cell intersecting the bottom row's start column
         while (above_tc && above_col + grid_span_of(above_tc) <= below_col) {
             above_col += grid_span_of(above_tc);
             above_tc = above_tc.next_sibling("w:tc");
@@ -191,18 +191,18 @@ std::string TableCell::text() const {
 
 void TableCell::set_text(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return;
-    // Проверка ДО очистки содержимого: текст с NUL отклоняется, ячейка не опустошается
+    // Check BEFORE clearing the content: text with NUL is rejected, the cell is not emptied
     if (report_embedded_nul(text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
     for (pugi::xml_node c = node.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
         if (std::strcmp(c.name(), "w:tcPr") != 0) {
             if (subtree_contains_table(c)) {
-                // В кэше структуры таблиц остаются указатели на освобождённые узлы
+                // The table structure cache still holds pointers to freed nodes
                 invalidate_table_structure_cache(document());
             }
-            // Tombstone ДО remove_child: pugixml освобождает поддерево сразу при удалении.
-            // Обёртки на удалённые абзацы/прогоны/вложенные таблицы становятся невалидными
+            // Tombstone BEFORE remove_child: pugixml frees the subtree immediately on removal.
+            // Wrappers on removed paragraphs/runs/nested tables become invalid
             anchor_retire_subtree(m_doc_anchor.raw_block(), c);
             node.remove_child(c);
         }
@@ -225,7 +225,7 @@ std::vector<Paragraph> TableCell::paragraphs() const {
 
 Paragraph TableCell::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return Paragraph{};
-    // Текст со встроенным NUL отклоняется целиком: абзац не создаётся (ErrorCode::InvalidArgument)
+    // Text with an embedded NUL is rejected entirely: no paragraph is created (ErrorCode::InvalidArgument)
     if (report_embedded_nul(text, m_doc_anchor)) return Paragraph{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node first_p = node.child("w:p");
@@ -268,8 +268,8 @@ Table TableCell::add_table(size_t rows, size_t cols) {
 
     pugi::xml_node node = to_node(m_handle);
 
-    // По спецификации ECMA-376 (CT_Tc) ячейка <w:tc> обязана заканчиваться элементом <w:p>.
-    // Если последний дочерний узел — пустой <w:p>, вставляем таблицу перед ним; иначе добавляем замыкающий <w:p>.
+    // Per the ECMA-376 specification (CT_Tc), a <w:tc> cell must end with a <w:p> element.
+    // If the last child node is an empty <w:p>, insert the table before it; otherwise append a trailing <w:p>.
     pugi::xml_node last = node.last_child();
     pugi::xml_node tbl;
     if (last && std::strcmp(last.name(), "w:p") == 0 && !last.first_child() && !last.first_attribute()) {
@@ -292,7 +292,7 @@ void TableCell::set_grid_span(int span) {
         ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(std::clamp(span, 1, 1024));
     }
     sort_tcPr(tcPr);
-    // Ширина ячейки в колонках изменилась: индексы ячеек кэша перестраиваются лениво
+    // Cell width in columns changed: cache cell indices are rebuilt lazily
     note_table_cells_changed(m_doc_anchor);
 }
 
@@ -513,8 +513,8 @@ std::vector<TableCell> TableRow::cells() const {
 
 TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TableCell{};
-    // Проверка ДО создания <w:tc> и расширения <w:tblGrid>: иначе метод вернул бы
-    // валидную пустую ячейку при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    // Check BEFORE creating <w:tc> and extending <w:tblGrid>: otherwise the method would return
+    // a valid empty cell when the text is rejected (CORRECTIONS.md, item 10)
     if (report_embedded_nul(text, m_doc_anchor)) return TableCell{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tc = node.append_child("w:tc");
@@ -526,7 +526,7 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     Paragraph para(to_handle(p), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
 
-    // Синхронизируем <w:tblGrid> родительской таблицы, если логическое число колонок в строке выросло
+    // Synchronize the parent table's <w:tblGrid> if the logical number of columns in the row grew
     if (pugi::xml_node tbl = node.parent(); tbl && std::strcmp(tbl.name(), "w:tbl") == 0) {
         const size_t row_cols = count_row_logical_cols(node);
         pugi::xml_node grid = ensure_tblGrid(tbl);
@@ -537,7 +537,7 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
             ++grid_cols;
         }
     }
-    // В строке появилась ячейка: индексы ячеек кэша перестраиваются лениво
+    // A cell appeared in the row: cache cell indices are rebuilt lazily
     note_table_cells_changed(m_doc_anchor);
 
     return TableCell(to_handle(tc), m_doc_anchor);
@@ -621,9 +621,9 @@ TableRow Table::insert_row(size_t index) {
     if (!is_valid()) return TableRow{};
     pugi::xml_node node = to_node(m_handle);
 
-    // Список строк берётся из кэша структуры таблиц (O(1)) вместо повторного сбора всех <w:tr>
-    // по DOM (O(n) на вызов). Блокировка кэша держится до конца мутации DOM и обновления кэша:
-    // читатель (Table::cell) не должен увидеть кэш, расходящийся с DOM
+    // The row list is taken from the table structure cache (O(1)) instead of re-collecting all <w:tr>
+    // via the DOM (O(n) per call). The cache lock is held until the end of the DOM mutation and cache update:
+    // a reader (Table::cell) must not see a cache that diverges from the DOM
     TableStructureCache* cache = table_cache_of(m_doc_anchor);
     std::unique_lock<std::shared_mutex> cache_lock;
     CachedTable* cached = nullptr;
@@ -645,14 +645,14 @@ TableRow Table::insert_row(size_t index) {
                 cached->rows.insert(cached->rows.begin() + static_cast<std::ptrdiff_t>(index),
                                     CachedRow{.tr = new_tr});
             } catch (...) {
-                // DOM уже изменён, а кэш привести в соответствие не удалось — отбрасываем кэш
+                // The DOM has already changed, and the cache could not be brought into line — discard the cache
                 cache->clear();
                 cached = nullptr;
             }
         }
     } else {
-        // Без кэша: у обёртки нет владельца (Table(handle) без Document) либо таблица ниже порога.
-        // В первом случае кэш документа не узнает об изменении — объявляем о нём глобально
+        // Without the cache: the wrapper has no owner (Table(handle) without a Document) or the table is below the threshold.
+        // In the first case the document cache will not learn about the change — announce it globally
         if (!cache) note_untracked_table_mutation();
         const pugi::xml_node before = row_node_at(node, index);
         new_tr = before ? node.insert_child_before("w:tr", before) : node.append_child("w:tr");
@@ -666,8 +666,8 @@ TableRow Table::insert_row(size_t index) {
         }
     }
     if (col_twips.empty()) {
-        // Таблица из чужого файла может не иметь <w:tblGrid>: как и add_cell(), создаём сетку
-        // по числу логических колонок таблицы, иначе она так и останется без w:gridCol
+        // A table from another file may lack <w:tblGrid>: like add_cell(), create the grid
+        // from the number of logical table columns, otherwise it would stay without w:gridCol
         const size_t fallback_cols = std::max<size_t>(1, column_count());
         pugi::xml_node grid = ensure_tblGrid(node);
         col_twips.assign(fallback_cols, 1440);
@@ -676,18 +676,18 @@ TableRow Table::insert_row(size_t index) {
         }
     }
 
-    // Строка ниже вставленной: новая <w:tr> стоит непосредственно перед бывшей строкой index
-    // (при вставке в конец следующей строки нет). При index == 0 моста выше нет — как и раньше
+    // The row below the inserted one: the new <w:tr> stands right before the former row at index
+    // (when inserting at the end there is no next row). At index == 0 there is no bridge above — as before
     pugi::xml_node below_tr = (index > 0) ? new_tr.next_sibling("w:tr") : pugi::xml_node{};
 
     for (size_t c = 0; c < col_twips.size();) {
         size_t span = 1;
         bool is_vmerge_continue = false;
 
-        // Если строка вставляется внутрь активного вертикального или прямоугольного объединения
-        // (<w:vMerge/> + <w:gridSpan>), наследуем и vMerge, и gridSpan, чтобы сохранить геометрию сетки.
+        // If the row is inserted inside an active vertical or rectangular merge
+        // (<w:vMerge/> + <w:gridSpan>), inherit both vMerge and gridSpan to preserve the grid geometry.
         if (below_tr) {
-            // ниже вставленной строки на index + 1: строка index теперь — новая
+            // below the inserted row at index + 1: the row at index is now the new one
             LogicalCellInfo below_info = cached
                 ? find_cached_logical_cell_info(*cache, *cached, index + 1, c, m_doc_anchor)
                 : find_logical_cell_info(below_tr, c, m_doc_anchor);
@@ -735,7 +735,7 @@ bool Table::remove_row(size_t index) {
 
     TableStructureCache* cache = table_cache_of(m_doc_anchor);
     if (table_cache_needed(cache, node, index)) {
-        // DOM и кэш меняются под одной unique-блокировкой (см. insert_row)
+        // DOM and cache change under one unique lock (see insert_row)
         std::unique_lock<std::shared_mutex> cache_lock(cache->mutex);
         if (CachedTable* cached = cache->ensure(node)) {
             if (index >= cached->rows.size()) {
@@ -751,15 +751,15 @@ bool Table::remove_row(size_t index) {
             if (below_tr) {
                 repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
             }
-            // Tombstone ДО remove_child: pugixml освобождает поддерево сразу при удалении.
-            // Обёртки на удалённую строку и её узлы становятся невалидными
+            // Tombstone BEFORE remove_child: pugixml frees the subtree immediately on removal.
+            // Wrappers on the removed row and its nodes become invalid
             anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
             node.remove_child(victim);
             cached->rows.erase(cached->rows.begin() + static_cast<std::ptrdiff_t>(index));
         }
     }
     if (!victim) {
-        // Без кэша (обёртка без Document или таблица ниже порога) — соседи удаляемой строки по DOM
+        // Without the cache (wrapper without a Document or table below the threshold) — neighbors of the removed row via the DOM
         victim = row_node_at(node, index);
         if (!victim) {
             if (Document* doc = document()) {
@@ -768,20 +768,20 @@ bool Table::remove_row(size_t index) {
             }
             return false;
         }
-        // Обёртка без владельца: кэш документа не узнает об удалении — объявляем о нём глобально
+        // Wrapper without an owner: the document cache will not learn about the removal — announce it globally
         if (!cache) note_untracked_table_mutation();
         above_tr = victim.previous_sibling("w:tr");
         below_tr = victim.next_sibling("w:tr");
         if (below_tr) {
             repair_vmerge_below(above_tr, below_tr, m_doc_anchor);
         }
-        // Tombstone ДО remove_child — см. ветку с кэшем
+        // Tombstone BEFORE remove_child — see the cached branch
         anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
         node.remove_child(victim);
     }
 
-    // Удаление единственной строки заменяет её пустой: по CT_Tbl таблица обязана содержать
-    // хотя бы одну <w:tr>. insert_row берёт блокировку кэша сам — вызывается уже без неё
+    // Removing the only row replaces it with an empty one: per CT_Tbl the table must contain
+    // at least one <w:tr>. insert_row takes the cache lock itself — called without it
     if (!node.child("w:tr")) {
         insert_row(0);
     }
@@ -800,8 +800,8 @@ void Table::set_style_id(std::string_view id) {
     if (id.empty()) {
         tblPr.remove_child("w:tblStyle");
     } else {
-        // set_attr_utf8 вместо сырого set_value: гарантирует валидный UTF-8 и убирает
-        // C0-символы (включая встроенный '\0'), иначе атрибут ломает XML (CORRECTIONS.md, пункт 10)
+        // set_attr_utf8 instead of raw set_value: guarantees valid UTF-8 and removes
+        // C0 characters (including an embedded '\0'), otherwise the attribute breaks the XML (CORRECTIONS.md, item 10)
         set_attr_utf8(ensure_child(tblPr, "w:tblStyle"), "w:val", id);
     }
     sort_tblPr(tblPr);
@@ -810,8 +810,8 @@ void Table::set_style_id(std::string_view id) {
 size_t Table::row_count() const noexcept {
     if (!is_valid()) return 0;
     pugi::xml_node node = to_node(m_handle);
-    // Готовый кэш структуры таблиц даёт число строк за O(1); иначе (таблица не кэширована или
-    // блокировка занята писателем) — обход DOM
+    // A ready table structure cache gives the row count in O(1); otherwise (table not cached or
+    // lock busy with a writer) — DOM traversal
     if (TableStructureCache* cache = table_cache_of(m_doc_anchor);
         cache && cache->may_contain(node)) {
         if (size_t cached_count = 0; cache->try_row_count(node, cached_count)) {
@@ -841,9 +841,9 @@ TableCell Table::cell(size_t r, size_t c) const {
     if (!is_valid()) return TableCell{};
     pugi::xml_node node = to_node(m_handle);
 
-    // Кэш структуры таблиц: строка — по индексу, ячейка — двоичным поиском по префиксным суммам
-    // w:gridSpan строки (индекс ячеек строится один раз на серию обращений). Без кэша (обёртка без
-    // Document, маленькая таблица, не хватило памяти) — линейный обход DOM, как раньше
+    // Table structure cache: row — by index, cell — by binary search over prefix sums of
+    // the row's w:gridSpan (the cell index is built once per series of accesses). Without the cache (wrapper without a
+    // Document, small table, not enough memory) — linear DOM traversal, as before
     if (TableStructureCache* cache = table_cache_of(m_doc_anchor);
         table_cache_needed(cache, node, r)) {
         pugi::xml_node tc;
@@ -879,9 +879,9 @@ void Table::set_column_widths(const std::vector<double>& widths_pt) {
     if (!is_valid() || widths_pt.empty()) return;
     pugi::xml_node node = to_node(m_handle);
 
-    // Текущие ширины <w:tblGrid>: при векторе короче числа логических колонок хвостовые
-    // колонки сохраняют прежнюю ширину вместо удаления — <w:tblGrid> обязан соответствовать
-    // числу логических колонок таблицы, иначе сетка ячеек ломается.
+    // Current widths of <w:tblGrid>: when the vector is shorter than the number of logical columns, the trailing
+    // columns keep their previous width instead of being removed — <w:tblGrid> must match
+    // the number of logical table columns, otherwise the cell grid breaks.
     std::vector<long long> existing_twips;
     if (pugi::xml_node grid = node.child("w:tblGrid")) {
         for (pugi::xml_node gc : grid.children("w:gridCol")) {
@@ -1124,7 +1124,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                 pugi::xml_node tc;
                 size_t col_start = 0;
                 size_t col_span = 1;
-                bool in_vmerge = false; // ячейка входила в вертикальное слияние (Restart или Continue)
+                bool in_vmerge = false; // the cell was part of a vertical merge (Restart or Continue)
             };
             std::vector<RemovedCellInfo> to_remove;
 
@@ -1161,11 +1161,11 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                     TableCell target_cell(to_handle(target_tc), m_doc_anchor);
                     const bool target_has_vmerge = (target_cell.vertical_merge() != VerticalMergeType::None);
 
-                    // Если удаляемая ячейка входила в вертикальное слияние, цепочка <w:vMerge/> ниже неё
-                    // остаётся без начала: осиротевший Continue Word игнорирует либо требует восстановления.
-                    // Первая ячейка строкей ниже в тех же колонках переводится из Continue в Restart.
-                    // Это нужно и когда удалён Restart, и когда удалён Continue (начало такого слияния
-                    // находится ещё выше, а после горизонтального слияния оно заканчивается строкой выше).
+                    // If the cell being removed was part of a vertical merge, the <w:vMerge/> chain below it
+                    // is left without a start: an orphaned Continue is ignored by Word or requires restoration.
+                    // The first cell of the rows below in the same columns is switched from Continue to Restart.
+                    // This is needed both when a Restart is removed and when a Continue is removed (the start of such a merge
+                    // is higher up, and after a horizontal merge it ends one row above).
                     if (pugi::xml_node next_tr = tr.next_sibling("w:tr")) {
                         for (const auto& rem : to_remove) {
                             if (rem.in_vmerge && !target_has_vmerge) {
@@ -1186,7 +1186,7 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                     for (const auto& rem : to_remove) {
                         tr.remove_child(rem.tc);
                     }
-                    // Состав ячеек строки изменился: индекс ячеек кэша перестраивается лениво
+                    // The row cell composition changed: the cache cell index is rebuilt lazily
                     note_table_cells_changed(m_doc_anchor);
                     return true;
                 }
@@ -1226,8 +1226,8 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
         return false;
     }
 
-    // Границы диапазона проверяются ДО reserve(count): иначе count = SIZE_MAX бросает
-    // std::length_error вместо предусмотренного контрактом false + ErrorCode
+    // Range bounds are checked BEFORE reserve(count): otherwise count = SIZE_MAX throws
+    // std::length_error instead of the contractually promised false + ErrorCode
     if (count > row_count()) {
         if (Document* doc = document()) {
             doc->report_error(ErrorCode::InvalidTableCoordinates,
@@ -1249,9 +1249,9 @@ bool Table::merge_cells_vertical(size_t col, size_t start_row, size_t count) {
             }
             return false;
         }
-        // Согласованность геометрии сетки: под один vMerge можно объединять только ячейки,
-        // начинающиеся ровно с колонки col и имеющие одинаковый gridSpan во всех строках,
-        // иначе объединение накроет строки с колонками разной ширины.
+        // Grid geometry consistency: under one vMerge only cells
+        // starting exactly at column col and having the same gridSpan in all rows can be merged,
+        // otherwise the merge would cover rows with columns of different widths.
         if (info.start_col != col) {
             if (Document* doc = document()) {
                 doc->report_error(ErrorCode::InvalidTableCoordinates,
@@ -1295,8 +1295,8 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
         return false;
     }
 
-    // Транзакционная предварительная проверка: убеждаемся, что все строки и колонки прямоугольника
-    // валидны ДО внесения каких-либо изменений в DOM, чтобы исключить частичную порчу таблицы.
+    // Transactional pre-check: make sure that all rows and columns of the rectangle
+    // are valid BEFORE making any changes to the DOM, to rule out partial table corruption.
     pugi::xml_node node = to_node(m_handle);
     std::vector<pugi::xml_node> tr_nodes;
     for (pugi::xml_node tr : node.children("w:tr")) {
@@ -1315,11 +1315,11 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
         const size_t row_cols = count_row_logical_cols(tr_nodes[r]);
         const LogicalCellInfo left_info = find_logical_cell_info(tr_nodes[r], left_col, m_doc_anchor);
         const LogicalCellInfo right_info = find_logical_cell_info(tr_nodes[r], right_col, m_doc_anchor);
-        // Прямоугольник обязан быть выровнен по сетке в КАЖДОЙ строке: ячейка,
-        // покрывающая left_col, начинается ровно с left_col, а ячейка, покрывающая
-        // right_col, заканчивается ровно на right_col (без выхода за границы диапазона).
-        // Иначе горизонтальное слияние даст строки с разными gridSpan и вертикальное
-        // слияние объединило бы колонки разной ширины (или сломалось посреди транзакции).
+        // The rectangle must be aligned to the grid in EVERY row: a cell
+        // covering left_col starts exactly at left_col, and a cell covering
+        // right_col ends exactly at right_col (without going beyond the range bounds).
+        // Otherwise a horizontal merge yields rows with different gridSpan, and a vertical
+        // merge would merge columns of different widths (or break in the middle of the transaction).
         if (right_col >= row_cols || !left_info.cell || !right_info.cell ||
             left_info.start_col != left_col ||
             right_info.start_col + right_info.span - 1 != right_col) {

@@ -1,4 +1,4 @@
-// Сноски, концевые сноски, комментарии и принятие правок (revisions).
+// Footnotes, endnotes, comments, and revision acceptance.
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -138,14 +138,14 @@ void Document::Impl::ensure_comments_initialized() {
 
 int Document::add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
     if (!m_impl || !target_paragraph) return -1;
-    // Ссылка вставляется в DOM абзаца-якоря: чужой абзац привёл бы к висячей ссылке
-    // на несуществующий word/footnotes.xml в чужом документе
+    // The reference is inserted into the anchor paragraph's DOM: a foreign paragraph would cause a dangling reference
+    // to a nonexistent word/footnotes.xml in another document
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
-    // Проверка ДО мутаций DOM и выделения ID: иначе метод частично изменит DOM и вернёт
-    // валидный id при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    // Check BEFORE DOM mutations and ID allocation: otherwise the method partially modifies the DOM and returns
+    // a valid id when the text is rejected (CORRECTIONS.md, item 10)
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_footnotes_initialized();
     const int id = next_footnote_id();
@@ -172,12 +172,12 @@ int Document::add_footnote(Paragraph target_paragraph, std::string_view text, co
 
 int Document::add_endnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
     if (!m_impl || !target_paragraph) return -1;
-    // См. add_footnote: чужой абзац-якорь портит чужой DOM висячей ссылкой
+    // See add_footnote: a foreign anchor paragraph corrupts another DOM with a dangling reference
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
-    // См. add_footnote: проверка до мутаций DOM и выделения ID
+    // See add_footnote: check before DOM mutations and ID allocation
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_endnotes_initialized();
     const int id = next_endnote_id();
@@ -240,12 +240,12 @@ int Document::add_comment(Paragraph target_paragraph,
                           std::string_view initials,
                           std::string_view date_iso8601) {
     if (!m_impl || !target_paragraph) return -1;
-    // См. add_footnote: чужой абзац-якорь портит чужой DOM висячей ссылкой
+    // See add_footnote: a foreign anchor paragraph corrupts another DOM with a dangling reference
     if (target_paragraph.document() != this) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return -1;
     }
-    // См. add_footnote: проверка до мутаций DOM и выделения ID
+    // See add_footnote: check before DOM mutations and ID allocation
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
     m_impl->ensure_comments_initialized();
     const int id = next_comment_id();
@@ -295,12 +295,12 @@ std::vector<CommentInfo> Document::comments() const {
 
 void Document::accept_all_revisions_and_strip_comments() {
     if (!m_impl) return;
-    // sanitize удаляет и перемещает узлы во всех частях (тело, колонтитулы, сноски) — в том числе
-    // строки и сами таблицы, на которые мог ссылаться кэш структуры таблиц
+    // sanitize removes and moves nodes in all parts (body, headers/footers, footnotes) — including
+    // rows and the tables themselves that the table structure cache could reference
     m_impl->invalidate_dom_caches();
     if (m_impl->m_body) {
         sanitize_revisions_and_comments_in_node(m_impl->m_body);
-        // Принятие правок меняет список прямых детей body (распаковка w:ins/w:moveTo)
+        // Accepting revisions changes the list of direct body children (unwrapping w:ins/w:moveTo)
         m_impl->invalidate_sect_pr_cache();
     }
     for (auto& hf : m_impl->m_header_footers) {
@@ -308,8 +308,8 @@ void Document::accept_all_revisions_and_strip_comments() {
             sanitize_revisions_and_comments_in_node(*hf.xml_doc);
         }
     }
-    // Сноски и концевые сноски тоже содержат правки и могут ссылаться на удаляемый
-    // comments.xml — без обхода в них остаются непринятые ревизии и висячие ссылки.
+    // Footnotes and endnotes also contain revisions and may reference a removed
+    // comments.xml — without traversal they keep unaccepted revisions and dangling references.
     if (m_impl->m_has_footnotes_doc) {
         sanitize_revisions_and_comments_in_node(m_impl->m_footnotes_doc);
     }

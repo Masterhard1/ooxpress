@@ -1,8 +1,8 @@
-// Регрессионные тесты на исправления второго раунда аудита (CORRECTIONS.md, коммит d177c9b).
-// Каждый блок помечен номером правки (A1..A7, B1..B10, C*, D*), которую он защищает от регрессии.
+// Regression tests for fixes of the second audit round (CORRECTIONS.md, commit d177c9b).
+// Each block is marked with the number of the fix (A1..A7, B1..B10, C*, D*) it guards against regression.
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 
 #include <algorithm>
@@ -34,7 +34,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 
-// Минимальный валидный 1x1 PNG в памяти
+// Minimal valid 1x1 PNG in memory
 constexpr std::uint8_t kMinimalPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -82,7 +82,7 @@ std::string minimal_document_xml(const std::string& body) {
         kWordNs, body);
 }
 
-// [Content_Types].xml: обязательные записи для word/document.xml плюс дополнительные Default/Override
+// [Content_Types].xml: mandatory entries for word/document.xml plus extra Default/Override
 std::string content_types_xml(std::string_view extra = {}) {
     return std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -95,7 +95,7 @@ std::string content_types_xml(std::string_view extra = {}) {
         extra);
 }
 
-// ---- Хелперы сборки/разборки DOCX вручную (miniz) ----
+// ---- Manual DOCX build/extract helpers (miniz) ----
 
 std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, std::string>>& entries) {
     mz_zip_archive zip;
@@ -123,7 +123,7 @@ std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, st
     return result;
 }
 
-// Извлекает часть OPC-контейнера как строку (пустая строка = части нет или ошибка)
+// Extracts an OPC container part as a string (empty string = part missing or error)
 std::string extract_part(const std::vector<std::uint8_t>& docx, const char* part_name) {
     if (docx.empty()) return {};
     mz_zip_archive zip;
@@ -145,7 +145,7 @@ std::string extract_part(const std::vector<std::uint8_t>& docx, const char* part
     return result;
 }
 
-// Прямой родитель абзаца тела — <w:body> (инспекция порядка прямых детей body; save_to_memory не-const)
+// Direct parent of a body paragraph is <w:body> (inspection of the order of direct body children; save_to_memory is non-const)
 pugi::xml_node body_of(const docxlite::Paragraph& paragraph) {
     return static_cast<pugi::xml_node>(paragraph.raw_node()).parent();
 }
@@ -155,7 +155,7 @@ std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
 
-// Имена записей ZIP в порядке центрального каталога (с повторами, если архив содержит дубликаты)
+// ZIP entry names in central directory order (with repeats if the archive contains duplicates)
 std::vector<std::string> list_zip_entries(const std::vector<std::uint8_t>& docx) {
     std::vector<std::string> names;
     if (docx.empty()) return names;
@@ -198,7 +198,7 @@ pugi::xml_document parse_xml(const std::string& xml) {
     return doc;
 }
 
-// Все XML- и .rels-части архива разбираются pugixml без ошибок
+// All XML and .rels parts of the archive parse with pugixml without errors
 bool all_xml_parts_are_well_formed(const std::vector<std::uint8_t>& docx) {
     for (const std::string& name : list_zip_entries(docx)) {
         if (!name.ends_with(".xml") && !name.ends_with(".rels")) continue;
@@ -213,7 +213,7 @@ bool all_xml_parts_are_well_formed(const std::vector<std::uint8_t>& docx) {
     return true;
 }
 
-// В тексте есть сырой C0-байт, недопустимый в XML 1.0 (кроме \t, \n, \r), либо ссылка на него (&#11; и т.п.)
+// The text contains a raw C0 byte not allowed in XML 1.0 (except \t, \n, \r), or a reference to it (&#11;, etc.)
 bool has_invalid_xml_control_chars(const std::string& xml) {
     for (const char c : xml) {
         const auto uc = static_cast<unsigned char>(c);
@@ -226,7 +226,7 @@ bool has_invalid_xml_control_chars(const std::string& xml) {
     return false;
 }
 
-// Последовательность детей <w:numbering>: A = w:abstractNum, N = w:num, C = w:numIdMacAtCleanup
+// Child sequence of <w:numbering>: A = w:abstractNum, N = w:num, C = w:numIdMacAtCleanup
 std::string numbering_order(const std::vector<std::uint8_t>& docx) {
     pugi::xml_document numbering = parse_xml(extract_part(docx, "word/numbering.xml"));
     std::string order;
@@ -241,8 +241,8 @@ std::string numbering_order(const std::vector<std::uint8_t>& docx) {
     return order;
 }
 
-// Осиротевшее продолжение вертикального слияния: <w:vMerge/> (Continue), над которым в той же
-// логической колонке предыдущей строки нет ячейки, входящей в вертикальное слияние
+// Orphaned vertical merge continuation: <w:vMerge/> (Continue) with no vertically merged cell
+// in the same logical column of the previous row
 bool has_orphan_vmerge(const docxlite::Table& table) {
     const std::size_t rows = table.row_count();
     const std::size_t cols = table.column_count();
@@ -269,7 +269,7 @@ bool table_has_no_vmerge(const docxlite::Table& table) {
     return true;
 }
 
-// ---- Фикстура A5: numbering.xml только с нумерованным определением и numIdMacAtCleanup в конце ----
+// ---- Fixture A5: numbering.xml with only a numbered definition and numIdMacAtCleanup at the end ----
 
 std::vector<std::uint8_t> build_decimal_only_numbering_docx() {
     const std::string numbering =
@@ -305,7 +305,7 @@ std::vector<std::uint8_t> build_decimal_only_numbering_docx() {
     });
 }
 
-// ---- Фикстуры A6: несколько связей на одну часть колонтитула ----
+// ---- Fixtures A6: several relationships to one header/footer part ----
 
 std::string header_with_image_xml() {
     return std::format(
@@ -324,7 +324,7 @@ std::string header_with_image_xml() {
         kWordNs);
 }
 
-// Два раздела; ссылки колонтитула типа default в них — first_ref и second_ref (пустая строка = нет ссылки)
+// Two sections; the default-type header references in them are first_ref and second_ref (empty string = no reference)
 std::string two_sections_xml(const std::string& first_ref, const std::string& second_ref) {
     const auto reference = [](const std::string& rid) {
         return rid.empty()
@@ -341,8 +341,8 @@ std::string two_sections_xml(const std::string& first_ref, const std::string& se
         kWordNs, reference(first_ref), reference(second_ref));
 }
 
-// Документ с одной частью word/header1.xml (текст + картинка через rIdImg), на которую ссылаются
-// связи first_ref и second_ref
+// A document with one part word/header1.xml (text + image via rIdImg), referenced by
+// relationships first_ref and second_ref
 std::vector<std::uint8_t> build_shared_header_docx(const std::string& first_ref, const std::string& second_ref) {
     std::string relationships;
     for (const std::string& rid : {first_ref, second_ref}) {
@@ -376,8 +376,8 @@ std::vector<std::uint8_t> build_shared_header_docx(const std::string& first_ref,
     });
 }
 
-// Число элементов Relationship в .rels-части; при непустом type_suffix учитываются только связи,
-// чей Type заканчивается этим суффиксом (например, "/header")
+// Number of Relationship elements in a .rels part; with a non-empty type_suffix, only relationships
+// whose Type ends with this suffix are counted (e.g. "/header")
 std::size_t count_relationships(const std::string& rels_xml, std::string_view type_suffix = {}) {
     pugi::xml_document rels = parse_xml(rels_xml);
     std::size_t n = 0;
@@ -398,16 +398,16 @@ int main() {
     using docxlite::VerticalMergeType;
 
     // =========================================================================
-    // A1 (P1-1): Document::add_paragraph — вставка перед завершающей sectPr за O(1); кэш sectPr
+    // A1 (P1-1): Document::add_paragraph — insertion before the trailing sectPr in O(1); sectPr cache
     // =========================================================================
     {
         docxlite::Document doc;
         doc.add_table(1, 1);
         doc.add_table_of_contents();
-        auto p1 = doc.add_paragraph("первый");
-        auto p2 = doc.add_paragraph("второй");
+        auto p1 = doc.add_paragraph("first");
+        auto p2 = doc.add_paragraph("second");
 
-        // Абзацы, таблицы и оглавление вставляются перед sectPr; она остаётся последним ребёнком body
+        // Paragraphs, tables, and the TOC are inserted before sectPr; it remains the last child of body
         pugi::xml_node body = body_of(p1);
         TEST_CHECK(std::strcmp(body.last_child().name(), "w:sectPr") == 0);
         TEST_CHECK(std::strcmp(body.first_child().name(), "w:tbl") == 0);
@@ -417,16 +417,16 @@ int main() {
         TEST_CHECK(doc.sections().size() == 1);
         TEST_CHECK(doc.last_section().is_valid());
         TEST_CHECK(doc.last_section().is_portrait());
-        TEST_CHECK(p2.text() == "второй");
+        TEST_CHECK(p2.text() == "second");
 
-        // clear() сохраняет завершающую sectPr
+        // clear() preserves the trailing sectPr
         doc.clear();
         TEST_CHECK(doc.paragraphs().empty());
         TEST_CHECK(doc.tables().empty());
         TEST_CHECK(doc.section_count() == 1);
-        TEST_CHECK(doc.add_paragraph("после clear").is_valid());
+        TEST_CHECK(doc.add_paragraph("after clear").is_valid());
 
-        // Разрыв раздела не нарушает кэш: завершающая sectPr по-прежнему находится
+        // A section break does not break the cache: the trailing sectPr is still found
         doc.add_section_break();
         TEST_CHECK(doc.section_count() == 2);
         doc.set_landscape();
@@ -435,14 +435,14 @@ int main() {
         body = body_of(doc.paragraphs().back());
         TEST_CHECK(std::strcmp(body.last_child().name(), "w:sectPr") == 0);
     }
-    // Линейность: до исправления линейный поиск sectPr на каждой вставке давал O(N^2)
-    // (80 000 абзацев с текстом — 121 с в Release). Порог с ~100-кратным запасом над линейным случаем
+    // Linearity: before the fix, a linear search for sectPr on every insertion gave O(N^2)
+    // (80 000 paragraphs with text — 121 s in Release). The threshold has a ~100x margin over the linear case
     {
         constexpr int kParagraphs = 80000;
         const auto t0 = std::chrono::steady_clock::now();
         docxlite::Document big;
         for (int i = 0; i < kParagraphs; ++i) {
-            big.add_paragraph(std::format("Абзац {}", i), {.bold = (i % 2 == 0)});
+            big.add_paragraph(std::format("Paragraph {}", i), {.bold = (i % 2 == 0)});
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         TEST_CHECK(big.paragraphs().size() == std::size_t{80000});
@@ -450,9 +450,9 @@ int main() {
         TEST_CHECK(ms < 10000.0);
         std::printf("[INFO] A1: %d text paragraphs added in %.1f ms\n", kParagraphs, ms);
     }
-    // Инвалидация кэша: дескриптор узла sectPr можно передать в remove_paragraph / remove_table
-    // (обёртка Paragraph/Table вокруг произвольного узла); без сброса кэша следующая вставка
-    // обратилась бы к разрушенному узлу
+    // Cache invalidation: a sectPr node handle can be passed to remove_paragraph / remove_table
+    // (a Paragraph/Table wrapper around an arbitrary node); without resetting the cache the next insertion
+    // would access a destroyed node
     {
         docxlite::Document doc;
         doc.add_paragraph("a");
@@ -461,12 +461,12 @@ int main() {
         TEST_CHECK(doc.remove_paragraph(sect_as_paragraph));
         TEST_CHECK(doc.section_count() == 0);
 
-        auto p = doc.add_paragraph("после удаления");
+        auto p = doc.add_paragraph("after removal");
         TEST_CHECK(p.is_valid());
         TEST_CHECK(doc.paragraphs().size() == 2);
         TEST_CHECK(doc.section_count() == 0);
 
-        // last_section() (не-const) восстанавливает завершающую sectPr в конец body
+        // last_section() (non-const) restores the trailing sectPr to the end of body
         TEST_CHECK(doc.last_section().is_valid());
         TEST_CHECK(doc.section_count() == 1);
         pugi::xml_node body = body_of(p);
@@ -491,12 +491,12 @@ int main() {
         pugi::xml_node body = body_of(doc.paragraphs().front());
         TEST_CHECK(std::strcmp(body.last_child().name(), "w:sectPr") == 0);
     }
-    // Открытый документ без завершающей sectPr: «отсутствие» кэшируется, вставка идёт в конец
+    // An opened document without a trailing sectPr: "absence" is cached, insertion goes at the end
     {
         const std::vector<std::uint8_t> archive = build_docx({
             {"[Content_Types].xml", content_types_xml()},
             {"_rels/.rels", minimal_root_rels()},
-            {"word/document.xml", minimal_document_xml("<w:p><w:r><w:t>без sectPr</w:t></w:r></w:p>")},
+            {"word/document.xml", minimal_document_xml("<w:p><w:r><w:t>no sectPr</w:t></w:r></w:p>")},
         });
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
@@ -523,7 +523,7 @@ int main() {
         TEST_CHECK(reopened.section_count() == 1);
         TEST_CHECK(reopened.is_landscape());
     }
-    // После open() кэш указывает на sectPr нового DOM
+    // After open() the cache points to the sectPr of the new DOM
     {
         std::vector<std::uint8_t> out;
         {
@@ -550,36 +550,36 @@ int main() {
     }
 
     // =========================================================================
-    // A2 (P1-2, P1-3): управляющие символы C0 и встроенный NUL в тексте
+    // A2 (P1-2, P1-3): C0 control characters and an embedded NUL in text
     // =========================================================================
     {
         docxlite::Document doc;
         auto p = doc.add_paragraph();
 
-        // Невалидные для XML 1.0 C0 удаляются; \t и \n сохраняются как <w:tab/> и <w:br/>, \r отбрасывается
+        // C0 characters invalid for XML 1.0 are removed; \t and \n are kept as <w:tab/> and <w:br/>, \r is dropped
         auto run_vt = p.add_run("A\x0B B\x1F");
         TEST_CHECK(run_vt.text() == "A B");
         auto run_all = p.add_run(
             "x\ty\nz\r\nq\x01\x02\x03\x04\x05\x06\x07\x08\x0C\x0E\x0F"
             "\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F");
         TEST_CHECK(run_all.text() == "x\ty\nz\nq");
-        // 0x7F (DEL) и многобайтовый UTF-8 допустимы в XML 1.0 и сохраняются
+        // 0x7F (DEL) and multi-byte UTF-8 are allowed in XML 1.0 and are preserved
         auto run_del = p.add_run("del\x7F! \xD0\xB0\xF0\x9F\x8E\x89");
         TEST_CHECK(run_del.text() == "del\x7F! \xD0\xB0\xF0\x9F\x8E\x89");
 
-        // set_text заменяет содержимое с той же нормализацией (литералы разнесены: иначе \x0Bb
-        // разбирается как шестнадцатеричная escape-последовательность 0x0BB)
-        auto run_set = p.add_run("старое");
+        // set_text replaces content with the same normalization (literals are separated: otherwise \x0Bb
+        // is parsed as the hexadecimal escape sequence 0x0BB)
+        auto run_set = p.add_run("old");
         run_set.set_text("a\x0B" "b\tc\nd");
         TEST_CHECK(run_set.text() == "ab\tc\nd");
 
-        // Уровень 2 (сериализация пакета): C0 в метаданных тоже не попадает в файл
+        // Level 2 (package serialization): C0 in metadata also does not reach the file
         docxlite::DocProperties props;
-        props.title = std::string("Заголовок\x0B с \x1F управлением");
-        props.author = std::string("Автор\x01\x02");
+        props.title = std::string("Title\x0B with \x1F control");
+        props.author = std::string("Author\x01\x02");
         doc.set_properties(props);
         auto header = doc.header();
-        header.add_paragraph(std::string("шапка \x0B\x1F"));
+        header.add_paragraph(std::string("header \x0B\x1F"));
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
@@ -592,14 +592,14 @@ int main() {
         TEST_CHECK(document_xml.find("<w:tab/>") != std::string::npos);
         TEST_CHECK(!has_invalid_xml_control_chars(extract_part(out, "docProps/core.xml")));
         TEST_CHECK(!has_invalid_xml_control_chars(extract_part(out, "docProps/app.xml")));
-        // Колонтитул DocxLite создаёт как word/header{uid}.xml
+        // DocxLite creates the header as word/header{uid}.xml
         const std::vector<std::string> names = list_zip_entries(out);
         TEST_CHECK(count_parts_matching(names, "word/header") == 1);
         for (const std::string& name : names) {
             if (name.find("word/header") == std::string::npos) continue;
             const std::string header_xml = extract_part(out, name.c_str());
             TEST_CHECK(!has_invalid_xml_control_chars(header_xml));
-            TEST_CHECK(header_xml.find("шапка ") != std::string::npos);
+            TEST_CHECK(header_xml.find("header ") != std::string::npos);
         }
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
@@ -608,20 +608,20 @@ int main() {
         TEST_CHECK(reopened.paragraphs().size() == 1);
         TEST_CHECK(reopened.paragraphs()[0].runs().size() == 4);
         TEST_CHECK(reopened.paragraphs()[0].runs()[0].text() == "A B");
-        TEST_CHECK(reopened.properties().title == "Заголовок с  управлением");
-        TEST_CHECK(reopened.properties().author == "Автор");
+        TEST_CHECK(reopened.properties().title == "Title with  control");
+        TEST_CHECK(reopened.properties().author == "Author");
     }
-    // Встроенный NUL: ErrorCode::InvalidArgument вместо молчаливого обрезания до "BEFORE"
+    // Embedded NUL: ErrorCode::InvalidArgument instead of silently truncating to "BEFORE"
     {
         const std::string with_nul = std::string("BEFORE") + '\0' + std::string("AFTER");
 
         docxlite::Document doc;
         auto p = doc.add_paragraph();
-        auto run = p.add_run("прежний текст");
+        auto run = p.add_run("previous text");
         TEST_CHECK(doc.last_error_code() == ErrorCode::Success);
         run.set_text(with_nul);
         TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
-        TEST_CHECK(run.text() == "прежний текст");
+        TEST_CHECK(run.text() == "previous text");
 
         docxlite::Document doc_add;
         auto p_add = doc_add.add_paragraph();
@@ -630,20 +630,20 @@ int main() {
         TEST_CHECK(doc_add.last_error_code() == ErrorCode::InvalidArgument);
         TEST_CHECK(p_add.runs().empty());
 
-        // Paragraph::set_text и TableCell::set_text отклоняют вызов, не опустошая содержимое
+        // Paragraph::set_text and TableCell::set_text reject the call without emptying the content
         docxlite::Document doc_sets;
-        auto p_set = doc_sets.add_paragraph("не трогать");
+        auto p_set = doc_sets.add_paragraph("do not touch");
         p_set.set_text(with_nul);
         TEST_CHECK(doc_sets.last_error_code() == ErrorCode::InvalidArgument);
-        TEST_CHECK(p_set.text() == "не трогать");
+        TEST_CHECK(p_set.text() == "do not touch");
 
         auto tbl = doc_sets.add_table(1, 1);
-        tbl.cell(0, 0).set_text("ячейка");
+        tbl.cell(0, 0).set_text("cell");
         tbl.cell(0, 0).set_text(with_nul);
         TEST_CHECK(doc_sets.last_error_code() == ErrorCode::InvalidArgument);
-        TEST_CHECK(tbl.cell(0, 0).text() == "ячейка\n");
+        TEST_CHECK(tbl.cell(0, 0).text() == "cell\n");
 
-        // Фабрики абзацев (Document / TableCell) отклоняют вызов целиком: абзац не создаётся
+        // Paragraph factories (Document / TableCell) reject the call entirely: no paragraph is created
         auto p_empty = doc_sets.add_paragraph(with_nul);
         TEST_CHECK(!p_empty.is_valid());
         TEST_CHECK(doc_sets.last_error_code() == ErrorCode::InvalidArgument);
@@ -656,39 +656,39 @@ int main() {
         TEST_CHECK(!out.empty());
         docxlite::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
-        TEST_CHECK(reopened.paragraphs()[0].text() == "не трогать");
-        TEST_CHECK(reopened.tables()[0].cell(0, 0).text() == "ячейка\n");
+        TEST_CHECK(reopened.paragraphs()[0].text() == "do not touch");
+        TEST_CHECK(reopened.tables()[0].cell(0, 0).text() == "cell\n");
     }
-    // Значение замены со встроенным NUL не записывается (Mail Merge)
+    // A replacement value with an embedded NUL is not written (Mail Merge)
     {
         docxlite::Document doc;
-        auto p = doc.add_paragraph("Привет, {{name}}!");
-        const std::string nul_value = std::string("Иван") + '\0' + std::string("ов");
-        TEST_CHECK(nul_value.size() == std::size_t{13});
+        auto p = doc.add_paragraph("Hello, {{name}}!");
+        const std::string nul_value = std::string("Ivan") + '\0' + std::string("ov");
+        TEST_CHECK(nul_value.size() == std::size_t{7});
         const std::size_t replaced = p.replace_text("{{name}}", nul_value);
         TEST_CHECK(replaced == 0);
         TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
-        TEST_CHECK(p.text() == "Привет, {{name}}!");
+        TEST_CHECK(p.text() == "Hello, {{name}}!");
 
-        // Остальные пары заменяются, даже если среди них есть невалидная
+        // Other pairs are replaced even if one of them is invalid
         docxlite::Document doc2;
-        auto p2 = doc2.add_paragraph("{{a}} и {{b}}");
+        auto p2 = doc2.add_paragraph("{{a}} and {{b}}");
         const std::pair<std::string_view, std::string_view> pairs[] = {
             {"{{a}}", std::string_view("A\0A", 3)},
             {"{{b}}", "B"},
         };
         TEST_CHECK(p2.replace_all(pairs) == 1);
         TEST_CHECK(doc2.last_error_code() == ErrorCode::InvalidArgument);
-        TEST_CHECK(p2.text() == "{{a}} и B");
+        TEST_CHECK(p2.text() == "{{a}} and B");
     }
-    // escape_xml (данные диаграмм собираются в XML вручную, минуя DOM-сериализацию)
+    // escape_xml (chart data is assembled into XML manually, bypassing DOM serialization)
     {
         docxlite::Document doc;
         docxlite::ChartData chart;
-        chart.title = std::string("Заголовок\x0B диаграммы & < co>\x1F");
+        chart.title = std::string("Chart title\x0B & < co>\x1F");
         chart.categories = {std::string("A\x01"), std::string("B\x1F&"), "C"};
         docxlite::ChartSeries series;
-        series.name = std::string("Серия\x11");
+        series.name = std::string("Series\x11");
         series.values = {1.0, 2.0, 3.0};
         chart.series.push_back(series);
         TEST_CHECK(doc.add_chart(chart, docxlite::Alignment::Center).is_valid());
@@ -702,7 +702,7 @@ int main() {
             if (name.find("charts/chart") == std::string::npos) continue;
             const std::string xml = extract_part(out, name.c_str());
             TEST_CHECK(!has_invalid_xml_control_chars(xml));
-            TEST_CHECK(xml.find("Заголовок диаграммы &amp; &lt; co&gt;") != std::string::npos);
+            TEST_CHECK(xml.find("Chart title &amp; &lt; co&gt;") != std::string::npos);
             TEST_CHECK(xml.find("B&amp;") != std::string::npos);
         }
         TEST_CHECK(all_xml_parts_are_well_formed(out));
@@ -711,14 +711,14 @@ int main() {
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.charts().size() == 1);
         TEST_CHECK(reopened.extract_chart_data(reopened.charts()[0].relationship_id).title ==
-                   "Заголовок диаграммы & < co>");
+                   "Chart title & < co>");
     }
 
     // =========================================================================
-    // A3 (P1-4): merge_cells_horizontal не оставляет осиротевших vMerge Continue
+    // A3 (P1-4): merge_cells_horizontal does not leave orphaned vMerge Continue cells
     // =========================================================================
     {
-        // Вертикальное слияние колонки 1 в строках 0..2; в строке 1 обе ячейки сливаются по горизонтали
+        // Vertical merge of column 1 in rows 0..2; in row 1 both cells are merged horizontally
         docxlite::Document doc;
         auto t = doc.add_table(3, 2);
         t.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
@@ -729,7 +729,7 @@ int main() {
         TEST_CHECK(t.rows()[1].cells().size() == 1);
         TEST_CHECK(t.rows()[1].cells()[0].grid_span() == 2);
         TEST_CHECK(t.cell(0, 1).vertical_merge() == VerticalMergeType::Restart);
-        // Ячейка ниже удалённого Continue получает собственное начало слияния
+        // The cell below the removed Continue gets its own merge start
         TEST_CHECK(t.cell(2, 1).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(!has_orphan_vmerge(t));
 
@@ -744,7 +744,7 @@ int main() {
         TEST_CHECK(rt.cell(2, 1).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(!has_orphan_vmerge(rt));
     }
-    // Цепочка из нескольких Continue ниже удалённого: начало получает только первая
+    // A chain of several Continue cells below the removed one: only the first gets a start
     {
         docxlite::Document doc;
         auto t = doc.add_table(4, 2);
@@ -757,7 +757,7 @@ int main() {
         TEST_CHECK(t.cell(3, 1).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(!has_orphan_vmerge(t));
 
-        // Ниже удалённого Continue нет продолжения — менять нечего
+        // There is no continuation below the removed Continue — nothing to change
         docxlite::Document doc2;
         auto t2 = doc2.add_table(3, 2);
         t2.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
@@ -767,7 +767,7 @@ int main() {
         TEST_CHECK(t2.cell(1, 1).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(!has_orphan_vmerge(t2));
     }
-    // Удаление Restart (прежнее поведение сохранено) и отказ по невалидному диапазону
+    // Removing Restart (previous behavior preserved) and rejection of an invalid range
     {
         docxlite::Document doc;
         auto t = doc.add_table(3, 2);
@@ -788,7 +788,7 @@ int main() {
     }
 
     // =========================================================================
-    // A4 (P1-5): merge_cells_vertical(..., SIZE_MAX) возвращает false, а не бросает исключение
+    // A4 (P1-5): merge_cells_vertical(..., SIZE_MAX) returns false instead of throwing
     // =========================================================================
     {
         const std::size_t max_size = std::numeric_limits<std::size_t>::max();
@@ -828,11 +828,11 @@ int main() {
         TEST_CHECK(!ok);
         TEST_CHECK(table_has_no_vmerge(t));
 
-        // count больше числа строк, но без переполнения — тот же отказ
+        // count exceeds the row count but without overflow — the same rejection
         TEST_CHECK(!t.merge_cells_vertical(0, 0, t.row_count() + 1));
         TEST_CHECK(table_has_no_vmerge(t));
 
-        // Корректные диапазоны по-прежнему работают, в том числе на все строки таблицы
+        // Valid ranges still work, including over all table rows
         TEST_CHECK(t.merge_cells_vertical(1, 1, 3));
         TEST_CHECK(t.cell(1, 1).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(t.cell(3, 1).vertical_merge() == VerticalMergeType::Continue);
@@ -842,10 +842,10 @@ int main() {
     }
 
     // =========================================================================
-    // A5 (P1-6): порядок abstractNum / num в numbering.xml (CT_Numbering)
+    // A5 (P1-6): abstractNum / num ordering in numbering.xml (CT_Numbering)
     // =========================================================================
-    // В numbering.xml открытого документа нет определения нужного типа: новое definition
-    // вставляется перед первым w:num, а новый w:num — перед замыкающим numIdMacAtCleanup
+    // numbering.xml of the opened document has no definition of the required type: the new definition
+    // is inserted before the first w:num, and the new w:num — before the closing numIdMacAtCleanup
     {
         const std::vector<std::uint8_t> archive = build_decimal_only_numbering_docx();
         TEST_CHECK(numbering_order(archive) == "ANC");
@@ -853,7 +853,7 @@ int main() {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.list_numid_is_numbered(1));
-        auto bulleted = doc.add_paragraph("маркированный");
+        auto bulleted = doc.add_paragraph("bulleted");
         bulleted.set_list(docxlite::ListType::Bulleted);
         const int bullet_numid =
             bulleted.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
@@ -872,13 +872,13 @@ int main() {
         TEST_CHECK(reopened.paragraphs()[0].list_type() == docxlite::ListType::Numbered);
         TEST_CHECK(reopened.paragraphs()[1].list_type() == docxlite::ListType::Bulleted);
     }
-    // Сценарий из аудита: маркированный -> save -> open -> нумерованный. Оба типа уже определены
-    // в дефолтном numbering.xml, порядок элементов не нарушается
+    // Audit scenario: bulleted -> save -> open -> numbered. Both types are already defined
+    // in the default numbering.xml, the element order is not violated
     {
         std::vector<std::uint8_t> first;
         {
             docxlite::Document doc;
-            doc.add_paragraph("марки").set_list(docxlite::ListType::Bulleted);
+            doc.add_paragraph("bullets").set_list(docxlite::ListType::Bulleted);
             first = save_to_u8(doc);
         }
         TEST_CHECK(!first.empty());
@@ -886,8 +886,8 @@ int main() {
 
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(first));
-        doc.add_paragraph("номера").set_list(docxlite::ListType::Numbered);
-        doc.add_paragraph("ещё марки").set_list(docxlite::ListType::Bulleted);
+        doc.add_paragraph("numbers").set_list(docxlite::ListType::Numbered);
+        doc.add_paragraph("more bullets").set_list(docxlite::ListType::Bulleted);
         std::vector<std::uint8_t> second = save_to_u8(doc);
         TEST_CHECK(!second.empty());
         TEST_CHECK(numbering_order(second) == "AANN");
@@ -901,7 +901,7 @@ int main() {
     }
 
     // =========================================================================
-    // A6 (P1-7): несколько связей на одну часть колонтитула — без дублей ZIP-записей
+    // A6 (P1-7): several relationships to one header/footer part — no duplicate ZIP entries
     // =========================================================================
     {
         const std::vector<std::uint8_t> archive = build_shared_header_docx("rId4", "rId5");
@@ -912,7 +912,7 @@ int main() {
         TEST_CHECK(doc.sections()[0].has_header());
         TEST_CHECK(doc.sections()[1].has_header());
 
-        // Обе связи указывают на одну часть: правка через вторую связь видна в общем DOM
+        // Both relationships point to one part: an edit through the second relationship is visible in the shared DOM
         docxlite::Header via_rid4 = doc.sections()[0].header();
         docxlite::Header via_rid5 = doc.sections()[1].header();
         TEST_CHECK(via_rid4.is_valid() && via_rid5.is_valid());
@@ -942,8 +942,8 @@ int main() {
         std::vector<std::uint8_t> again = save_to_u8(reopened);
         TEST_CHECK(count_duplicates(list_zip_entries(again)) == 0);
     }
-    // Связь первой записи удаляется из раздела: накопленные связи части (новая картинка в колонтитуле)
-    // передаются выживающей записи с общим DOM, иначе rels части потеряются при save
+    // The relationship of the first record is removed from the section: the part's accumulated relationships (a new header image)
+    // are transferred to the surviving record with the shared DOM, otherwise the part's rels are lost on save
     {
         const std::vector<std::uint8_t> archive = build_shared_header_docx("rId4", "rId5");
         docxlite::Document doc;
@@ -975,8 +975,8 @@ int main() {
     }
 
     // =========================================================================
-    // A7 (P1-8): структура метаданных называется DocProperties (конфликт с макросом windows.h);
-    // проверка самого конфликта с включённым windows.h — в test_windows_header
+    // A7 (P1-8): the metadata structure is named DocProperties (conflict with the windows.h macro);
+    // the conflict check itself with windows.h included is in test_windows_header
     // =========================================================================
     {
         static_assert(std::is_same_v<decltype(std::declval<const docxlite::Document&>().properties()),
@@ -998,7 +998,7 @@ int main() {
     }
 
     // =========================================================================
-    // B1 (P2-9): собственный вывод с высоким коэффициентом сжатия переоткрывается с лимитами по умолчанию
+    // B1 (P2-9): own output with a high compression ratio reopens with default limits
     // =========================================================================
     {
         for (const std::size_t repeat : {std::size_t{100000}, std::size_t{1000000}}) {
@@ -1014,7 +1014,7 @@ int main() {
             TEST_CHECK(reopened.paragraphs()[0].runs().size() == 1);
             TEST_CHECK(reopened.paragraphs()[0].runs()[0].text() == payload);
 
-            // Повторное сохранение и переоткрытие (пересохранение) тоже проходят
+            // Re-saving and reopening (re-saving) also pass
             std::vector<std::uint8_t> again = save_to_u8(reopened);
             docxlite::Document once_more;
             TEST_CHECK(once_more.open_from_memory(again));
@@ -1022,10 +1022,10 @@ int main() {
     }
 
     // =========================================================================
-    // B2 (P2-13): заполнение большой таблицы и remove_row без квадратичности; корректность vMerge
+    // B2 (P2-13): filling a large table and remove_row without quadratic behavior; vMerge correctness
     // =========================================================================
     {
-        // 36 000 ячеек: раньше 717 мс в Release (квадратичный поиск колонки на каждый cell(r,c))
+        // 36 000 cells: used to take 717 ms in Release (quadratic column lookup on every cell(r,c))
         docxlite::Document doc;
         auto t = doc.add_table(600, 60);
         const auto t0 = std::chrono::steady_clock::now();
@@ -1039,8 +1039,8 @@ int main() {
         TEST_CHECK(ms < 8000.0);
         TEST_CHECK(t.cell(599, 59).text() == "R599C59\n");
 
-        // remove_row с пересекающимися вертикальными слияниями: сирот не остаётся.
-        // col0: Restart, Continue, Continue; col2: Restart, Continue (цепочки валидны до удаления)
+        // remove_row with intersecting vertical merges: no orphans remain.
+        // col0: Restart, Continue, Continue; col2: Restart, Continue (chains valid before removal)
         auto t2 = doc.add_table(3, 3);
         t2.cell(0, 0).set_vertical_merge(VerticalMergeType::Restart);
         t2.cell(1, 0).set_vertical_merge(VerticalMergeType::Continue);
@@ -1055,9 +1055,9 @@ int main() {
         TEST_CHECK(t2.cell(2, 2).vertical_merge() == VerticalMergeType::None);
         TEST_CHECK(!has_orphan_vmerge(t2));
 
-        // Случай, найденный фаззингом инвариантов: удаляемая строка — МОСТ (Continue) цепочки.
-        // ряд 2: Restart(col1); ряд 3: Continue(span 1..5); ряд 4: Continue(col4).
-        // Удаление ряда 3 снимает мост продолжения col4: оно получает собственный Restart.
+        // A case found by invariant fuzzing: the removed row is a BRIDGE (Continue) of a chain.
+        // row 2: Restart(col1); row 3: Continue(span 1..5); row 4: Continue(col4).
+        // Removing row 3 removes the continuation bridge of col4: it gets its own Restart.
         auto t3 = doc.add_table(5, 6);
         t3.cell(2, 1).set_vertical_merge(VerticalMergeType::Restart);
         {
@@ -1071,11 +1071,11 @@ int main() {
         TEST_CHECK(t3.remove_row(3));
         TEST_CHECK(t3.row_count() == 4);
         TEST_CHECK(t3.cell(2, 1).vertical_merge() == VerticalMergeType::Restart);
-        // Мост удалён: продолжение col4 замыкается на строке выше без vMerge -> своё начало
+        // The bridge is removed: the continuation of col4 closes onto a row above without vMerge -> its own start
         TEST_CHECK(t3.cell(3, 4).vertical_merge() == VerticalMergeType::Restart);
         TEST_CHECK(!has_orphan_vmerge(t3));
 
-        // Действующий мост сохраняет Continue: удаление среднего Continue не разрывает цепочку
+        // An active bridge keeps Continue: removing the middle Continue does not break the chain
         auto t4 = doc.add_table(4, 1);
         t4.cell(0, 0).set_vertical_merge(VerticalMergeType::Restart);
         t4.cell(1, 0).set_vertical_merge(VerticalMergeType::Continue);
@@ -1089,11 +1089,11 @@ int main() {
     }
 
     // =========================================================================
-    // B3 (P2-10): ориентация по w>h, когда атрибут w:orient отсутствует
+    // B3 (P2-10): orientation by w>h when the w:orient attribute is absent
     // =========================================================================
     {
         const auto landscape_without_orient = minimal_document_xml(
-            "<w:p><w:r><w:t>альбомная страница без w:orient</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>landscape page without w:orient</w:t></w:r></w:p>"
             "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\"/></w:sectPr>");
         const std::vector<std::uint8_t> archive = build_docx({
             {"[Content_Types].xml", content_types_xml()},
@@ -1107,7 +1107,7 @@ int main() {
         TEST_CHECK(doc.page_size().width_pt > doc.page_size().height_pt);
         TEST_CHECK(doc.sections()[0].is_landscape());
 
-        // set_portrait() корректирует геометрию вместо порчи w/h
+        // set_portrait() corrects the geometry instead of corrupting w/h
         doc.set_portrait();
         TEST_CHECK(doc.is_portrait());
         TEST_CHECK(doc.page_size().width_pt < doc.page_size().height_pt);
@@ -1118,7 +1118,7 @@ int main() {
         TEST_CHECK(reopened.is_portrait());
         TEST_CHECK(reopened.page_size().width_pt < reopened.page_size().height_pt);
 
-        // Явный w:orient="portrait" при w>h (странность чужого файла) имеет приоритет над соотношением сторон
+        // An explicit w:orient="portrait" with w>h (a quirk of a foreign file) takes priority over the aspect ratio
         const std::vector<std::uint8_t> odd = build_docx({
             {"[Content_Types].xml", content_types_xml()},
             {"_rels/.rels", minimal_root_rels()},
@@ -1134,7 +1134,7 @@ int main() {
     }
 
     // =========================================================================
-    // B4 (P2-18): insert_row создаёт отсутствующий <w:tblGrid>
+    // B4 (P2-18): insert_row creates a missing <w:tblGrid>
     // =========================================================================
     {
         const std::string table_without_grid =
@@ -1152,7 +1152,7 @@ int main() {
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.tables().size() == 1);
         docxlite::Table t = doc.tables()[0];
-        TEST_CHECK(t.column_widths().empty()); // сетки не было
+        TEST_CHECK(t.column_widths().empty()); // there was no grid
 
         TEST_CHECK(t.insert_row(1).is_valid());
         TEST_CHECK(t.column_widths().size() == 3);
@@ -1167,27 +1167,27 @@ int main() {
     }
 
     // =========================================================================
-    // B5 (P2-11): контракт сносок/комментариев задокументирован; сноска на абзац ячейки
-    // работает и очищается purge_unused_resources после удаления таблицы (правка №5 первого раунда)
+    // B5 (P2-11): the footnote/comment contract is documented; a footnote on a cell paragraph
+    // works and is cleaned up by purge_unused_resources after removing the table (fix #5 of the first round)
     // =========================================================================
     {
         docxlite::Document doc;
         auto tbl = doc.add_table(2, 2);
-        auto cell_para = tbl.cell(1, 1).add_paragraph("абзац внутри ячейки");
+        auto cell_para = tbl.cell(1, 1).add_paragraph("paragraph inside a cell");
         TEST_CHECK(cell_para.is_valid());
 
-        const int fn_id = doc.add_footnote(cell_para, "сноска в ячейке");
+        const int fn_id = doc.add_footnote(cell_para, "footnote in cell");
         TEST_CHECK(fn_id > 0);
         TEST_CHECK(doc.last_error_code() == ErrorCode::Success);
         TEST_CHECK(doc.footnotes().size() == 1);
         TEST_CHECK(doc.footnotes()[0].id == fn_id);
-        TEST_CHECK(doc.footnotes()[0].text == "сноска в ячейке");
+        TEST_CHECK(doc.footnotes()[0].text == "footnote in cell");
 
-        const int en_id = doc.add_endnote(cell_para, "концевая в ячейке");
+        const int en_id = doc.add_endnote(cell_para, "endnote in cell");
         TEST_CHECK(en_id > 0);
         TEST_CHECK(doc.endnotes().size() == 1);
 
-        const int cm_id = doc.add_comment(cell_para, "комментарий в ячейке", "Рец");
+        const int cm_id = doc.add_comment(cell_para, "comment in cell", "Rev");
         TEST_CHECK(cm_id > 0);
         TEST_CHECK(doc.comments().size() == 1);
 
@@ -1196,12 +1196,12 @@ int main() {
         docxlite::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.footnotes().size() == 1);
-        TEST_CHECK(reopened.footnotes()[0].text == "сноска в ячейке");
+        TEST_CHECK(reopened.footnotes()[0].text == "footnote in cell");
         TEST_CHECK(reopened.endnotes().size() == 1);
         TEST_CHECK(reopened.comments().size() == 1);
 
-        // Перекрёстная проверка с правкой №5 первого раунда: удаление таблицы снимает ссылки,
-        // save() (purge_unused_resources) удаляет осиротевшие сноски/концевые сноски/комментарии
+        // Cross-check with fix #5 of the first round: removing the table removes the references,
+        // save() (purge_unused_resources) removes orphaned footnotes/endnotes/comments
         TEST_CHECK(doc.remove_table(tbl));
         TEST_CHECK(doc.tables().empty());
         std::vector<std::uint8_t> purged = save_to_u8(doc);
@@ -1217,7 +1217,7 @@ int main() {
     }
 
     // =========================================================================
-    // B6 (P2-12): remove_row единственной строки оставляет одну пустую строку (задокументировано)
+    // B6 (P2-12): remove_row of the only row leaves one empty row (documented)
     // =========================================================================
     {
         docxlite::Document doc;
@@ -1227,8 +1227,8 @@ int main() {
         TEST_CHECK(t.remove_row(0));
         TEST_CHECK(t.row_count() == 1);
         TEST_CHECK(t.rows()[0].cells().size() == 2);
-        TEST_CHECK(t.cell(0, 0).text() == "\n"); // пустая ячейка: контракт text() добавляет '\n'
-        // Повторные удаления не ломают таблицу и не дают row_count == 0
+        TEST_CHECK(t.cell(0, 0).text() == "\n"); // empty cell: the text() contract appends '\n'
+        // Repeated removals do not break the table and do not yield row_count == 0
         TEST_CHECK(t.remove_row(0));
         TEST_CHECK(t.remove_row(0));
         TEST_CHECK(t.row_count() == 1);
@@ -1240,78 +1240,78 @@ int main() {
     }
 
     // =========================================================================
-    // B9 (P2-16): charts()/extract_chart_data() без повторного разбора — данные переживают roundtrip
+    // B9 (P2-16): charts()/extract_chart_data() without re-parsing — data survives a roundtrip
     // =========================================================================
     {
         docxlite::Document doc;
         docxlite::ChartData chart;
-        chart.title = "Квартальные показатели";
+        chart.title = "Quarterly metrics";
         chart.type = docxlite::ChartType::Line;
         chart.categories = {"Q1", "Q2", "Q3", "Q4"};
         docxlite::ChartSeries s1;
-        s1.name = "Выручка";
+        s1.name = "Revenue";
         s1.values = {10.5, 20.0, 30.25, 40.0};
         docxlite::ChartSeries s2;
-        s2.name = "Затраты";
+        s2.name = "Costs";
         s2.values = {5.0, 8.0, 12.0, 15.0};
         chart.series = {s1, s2};
         chart.width_px = 640.0;
         chart.height_px = 360.0;
         TEST_CHECK(doc.add_chart(chart, docxlite::Alignment::Center).is_valid());
 
-        // Первый вызов: данные из кэша, созданного при add_chart
+        // First call: data from the cache created by add_chart
         const std::vector<docxlite::ChartInfo> infos = doc.charts();
         TEST_CHECK(infos.size() == 1);
-        TEST_CHECK(infos[0].title == "Квартальные показатели");
+        TEST_CHECK(infos[0].title == "Quarterly metrics");
         TEST_CHECK(infos[0].type == docxlite::ChartType::Line);
         TEST_CHECK(infos[0].archive_path.starts_with("word/charts/chart"));
         TEST_CHECK(infos[0].archive_path.ends_with(".xml"));
         const std::string expected_chart_path = infos[0].archive_path;
 
         const docxlite::ChartData cd = doc.extract_chart_data(infos[0].relationship_id);
-        TEST_CHECK(cd.title == "Квартальные показатели");
+        TEST_CHECK(cd.title == "Quarterly metrics");
         TEST_CHECK(cd.type == docxlite::ChartType::Line);
         TEST_CHECK(cd.categories.size() == 4);
         TEST_CHECK(cd.series.size() == 2);
-        TEST_CHECK(cd.series[0].name == "Выручка");
+        TEST_CHECK(cd.series[0].name == "Revenue");
         TEST_CHECK(cd.series[0].values.size() == 4);
         TEST_CHECK(std::abs(cd.series[0].values[2] - 30.25) < 1e-9);
         TEST_CHECK(std::abs(cd.width_px - 640.0) < 1e-9);
 
-        // Roundtrip: после open() данные разобраны один раз из сохранённого XML
+        // Roundtrip: after open() the data is parsed once from the saved XML
         std::vector<std::uint8_t> out = save_to_u8(doc);
         docxlite::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         const std::vector<docxlite::ChartInfo> rinfo = reopened.charts();
         TEST_CHECK(rinfo.size() == 1);
-        TEST_CHECK(rinfo[0].title == "Квартальные показатели");
+        TEST_CHECK(rinfo[0].title == "Quarterly metrics");
         TEST_CHECK(rinfo[0].type == docxlite::ChartType::Line);
         TEST_CHECK(rinfo[0].archive_path == expected_chart_path);
         const docxlite::ChartData rcd = reopened.extract_chart_data(rinfo[0].relationship_id);
         TEST_CHECK(rcd.categories.size() == 4);
         TEST_CHECK(rcd.series.size() == 2);
-        TEST_CHECK(rcd.series[1].name == "Затраты");
+        TEST_CHECK(rcd.series[1].name == "Costs");
         TEST_CHECK(rcd.series[1].values.size() == 4);
         TEST_CHECK(std::abs(rcd.series[1].values[3] - 15.0) < 1e-9);
         TEST_CHECK(std::abs(rcd.height_px - 360.0) < 1e-9);
-        // Поиск по archive_path и target тоже работает
-        TEST_CHECK(reopened.extract_chart_data(expected_chart_path).title == "Квартальные показатели");
-        TEST_CHECK(reopened.extract_chart_data("нет такой диаграммы").title.empty());
+        // Lookup by archive_path and target also works
+        TEST_CHECK(reopened.extract_chart_data(expected_chart_path).title == "Quarterly metrics");
+        TEST_CHECK(reopened.extract_chart_data("no such chart").title.empty());
     }
 
     // =========================================================================
-    // Перекрёстная проверка раундов: A1 (кэш sectPr) не ломает правку №3 первого раунда
-    // (TOC с <w:updateFields/>), а правка №9 первого раунда (пересборка TOC при save)
-    // работает поверх множества вставок абзацев с кэшированной sectPr
+    // Cross-check of rounds: A1 (sectPr cache) does not break fix #3 of the first round
+    // (TOC with <w:updateFields/>), and fix #9 of the first round (TOC rebuild on save)
+    // works on top of many paragraph insertions with a cached sectPr
     // =========================================================================
     {
         docxlite::Document doc;
         doc.add_table_of_contents();
         for (int i = 1; i <= 5; ++i) {
-            auto h = doc.add_paragraph(std::format("Заголовок {}", i));
+            auto h = doc.add_paragraph(std::format("Heading {}", i));
             h.set_heading_level((i % 3) + 1);
         }
-        auto tail = doc.add_paragraph("обычный текст");
+        auto tail = doc.add_paragraph("plain text");
         TEST_CHECK(doc.update_fields_on_open());
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
@@ -1327,11 +1327,11 @@ int main() {
     }
 
     // =========================================================================
-    // Блок C (P3-быстрые): насыщение ID-счётчиков на враждебном входе, чистка m_known_rels в purge,
-    // санитизация w:char у <w:sym>, ширина колонок при cols >= 26
+    // Block C (P3-fast): ID counter saturation on hostile input, m_known_rels cleanup in purge,
+    // w:char sanitization at <w:sym>, column width at cols >= 26
     // =========================================================================
     {
-        // w:id = INT_MAX не переполняет счётчики закладок (UB при +1) и не вызывает застревания/дубликатов
+        // w:id = INT_MAX does not overflow bookmark counters (UB on +1) and does not cause sticking/duplicates
         const std::vector<std::uint8_t> archive = build_docx({
             {"[Content_Types].xml", content_types_xml()},
             {"_rels/.rels", minimal_root_rels()},
@@ -1344,23 +1344,23 @@ int main() {
         TEST_CHECK(doc.open_from_memory(archive));
         const int bm1 = doc.next_bookmark_id();
         const int bm2 = doc.next_bookmark_id();
-        // повторные вызовы возвращают уникальные положительные ID и не дублируют INT_MAX
+        // repeated calls return unique positive IDs and do not duplicate INT_MAX
         TEST_CHECK(bm1 > 0 && bm2 > 0);
         TEST_CHECK(bm1 != std::numeric_limits<int>::max());
         TEST_CHECK(bm2 != std::numeric_limits<int>::max());
         TEST_CHECK(bm1 != bm2);
-        TEST_CHECK(doc.add_bookmark(doc.paragraphs().front(), "после насыщения") > 0);
+        TEST_CHECK(doc.add_bookmark(doc.paragraphs().front(), "after saturation") > 0);
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         docxlite::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
     }
     {
-        // purge_unused_resources чистит m_known_rels: после удаления абзаца с картинкой
-        // и save() связь больше не разрешается через extract_image_data
+        // purge_unused_resources cleans m_known_rels: after removing a paragraph with an image
+        // and save(), the relationship is no longer resolved via extract_image_data
         docxlite::Document doc;
-        doc.add_paragraph("заголовок");
-        auto p = doc.add_paragraph("с картинкой");
+        doc.add_paragraph("heading");
+        auto p = doc.add_paragraph("with an image");
         TEST_CHECK(doc.add_image_from_memory(p, kMinimalPng, sizeof(kMinimalPng), "png", 16.0, 16.0));
         const std::vector<docxlite::ImageInfo> imgs = p.images();
         TEST_CHECK(imgs.size() == 1);
@@ -1375,8 +1375,8 @@ int main() {
         TEST_CHECK(reopened.extract_image_data(imgs[0].relationship_id).empty());
     }
     {
-        // set_symbol: нешестнадцатеричные символы отбрасываются, регистр нормализуется,
-        // длина ограничена 4 цифрами; "#F0FC" остаётся "F0FC"
+        // set_symbol: non-hex characters are dropped, case is normalized,
+        // length is limited to 4 digits; "#F0FC" stays "F0FC"
         docxlite::Document doc;
         auto p = doc.add_paragraph();
         p.add_symbol("Wingdings", "#F0FC");
@@ -1390,11 +1390,11 @@ int main() {
         TEST_CHECK(chars.size() == 4);
         TEST_CHECK(chars[0] == "F0FC");
         TEST_CHECK(chars[1] == "F0FC");
-        TEST_CHECK(chars[2] == "0020"); // нешестнадцатеричный вход -> обязательный по схеме пробел
-        TEST_CHECK(chars[3] == "1234"); // длина ограничена 4 цифрами
+        TEST_CHECK(chars[2] == "0020"); // non-hex input -> schema-mandatory space
+        TEST_CHECK(chars[3] == "1234"); // length limited to 4 digits
     }
     {
-        // Ширина таблицы по умолчанию при большом числе колонок не превышает страницу
+        // The default table width with a large number of columns does not exceed the page
         docxlite::Document doc;
         for (const std::size_t cols : {std::size_t{26}, std::size_t{40}, std::size_t{60}}) {
             auto t = doc.add_table(1, cols);

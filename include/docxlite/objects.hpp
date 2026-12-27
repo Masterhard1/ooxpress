@@ -16,13 +16,13 @@ class Table;
 
 DOCXLITE_SUPPRESS_C4251_PUSH
 
-// Полноценный контейнер текстового поля (TextBox), внутри которого можно размещать
-// форматированные абзацы, списки и таблицы
+// Full-featured text box container (TextBox), inside which you can place
+// formatted paragraphs, lists, and tables
 class DOCXLITE_API TextBox {
     detail::XmlNodeHandle m_shape_handle;
     detail::XmlNodeHandle m_content_handle; // <w:txbxContent>
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     TextBox() noexcept = default;
@@ -50,19 +50,19 @@ public:
     [[nodiscard]] std::string text() const;
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
-    // Добавляет абзац в текстовое поле. Текст со встроенным '\0' — некорректный аргумент:
-    // абзац не создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
+    // Appends a paragraph to the text box. Text with an embedded '\0' is an invalid argument:
+    // no paragraph is created, an invalid Paragraph is returned and ErrorCode::InvalidArgument is set
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
 };
 
-// Полноценная работа с математическими уравнениями Office Math ML (<m:oMath>)
+// Full support for Office Math ML equations (<m:oMath>)
 class DOCXLITE_API Equation {
     detail::XmlNodeHandle m_handle; // <m:oMath>
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     Equation() noexcept = default;
@@ -82,40 +82,40 @@ public:
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
-    // Добавление обычного математического текста/переменных (x, y, sin, cos)
+    // Add plain math text/variables (x, y, sin, cos)
     Equation& add_text(std::string_view text);
 
-    // Дробь вида: числитель / знаменатель
+    // Fraction: numerator / denominator
     Equation& add_fraction(std::string_view numerator, std::string_view denominator);
 
-    // Корень n-й степени (если degree пустое — квадратный корень)
+    // n-th root (if degree is empty — square root)
     Equation& add_radical(std::string_view base, std::string_view degree = "");
 
-    // Верхний индекс (степень: x^2)
+    // Superscript (power: x^2)
     Equation& add_superscript(std::string_view base, std::string_view exponent);
 
-    // Нижний индекс (x_i)
+    // Subscript (x_i)
     Equation& add_subscript(std::string_view base, std::string_view subscript);
 
-    // Одновременный нижний и верхний индексы (x_i^2)
+    // Simultaneous subscript and superscript (x_i^2)
     Equation& add_sub_superscript(std::string_view base, std::string_view subscript, std::string_view exponent);
 
-    // Скобки вокруг выражения (автоматически растягиваются по высоте)
+    // Parentheses around an expression (stretch automatically with height)
     Equation& add_parentheses(std::string_view expression);
 
-    // Определенный интеграл от lower до upper
+    // Definite integral from lower to upper
     Equation& add_integral(std::string_view lower_limit, std::string_view upper_limit, std::string_view integrand);
 
-    // Сумма от lower до upper
+    // Sum from lower to upper
     Equation& add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term);
 
-    // Матрица размерности rows x cols (при rows == 0 или cols == 0 операция игнорируется и фиксируется ошибка)
+    // Matrix of size rows x cols (if rows == 0 or cols == 0 the operation is ignored and the error is recorded)
     Equation& add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells);
 
-    // Текстовое представление формулы
+    // Text representation of the equation
     [[nodiscard]] std::string to_text() const;
 
-    // Сырой XML-код уравнения
+    // Raw XML of the equation
     [[nodiscard]] std::string raw_xml() const;
 };
 

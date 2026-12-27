@@ -1,5 +1,5 @@
-// Загрузка DOCX: Document::open / open_from_memory / create_empty и
-// Document::Impl::load_from_zip_reader (десериализация всех частей OPC).
+// Loading DOCX: Document::open / open_from_memory / create_empty and
+// Document::Impl::load_from_zip_reader (deserialization of all OPC parts).
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -67,7 +67,7 @@ void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string
     m_last_error_info.message = msg;
     m_last_error_info.target_path = target;
     m_last_error_info.system_code = sys_code;
-    // Атомарная копия для неблокирующего чтения в last_error_code() (CORRECTIONS.md, пункт 9)
+    // Atomic copy for non-blocking reads in last_error_code() (CORRECTIONS.md, item 9)
     m_last_error_code.store(code, std::memory_order_release);
 }
 
@@ -193,10 +193,10 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     if (!try_load_optional_xml("docProps/core.xml", m_core_props_doc, m_has_core_props_doc)) return false;
     if (!try_load_optional_xml("docProps/app.xml", m_app_props_doc, m_has_app_props_doc)) return false;
 
-    // Загружаем .rels для сносок, концевых сносок, комментариев и колонтитулов, чтобы сохранять
-    // их при Round-Trip. Путь .rels и база для относительных Target строятся из ФАКТИЧЕСКОГО
-    // каталога части (ECMA-376 Part 2): word/headers/header1.xml -> word/headers/_rels/header1.xml.rels,
-    // Target "media/image1.png" резолвится относительно word/headers
+    // Load .rels for footnotes, endnotes, comments, and headers/footers to preserve
+    // them on Round-Trip. The .rels path and base for relative Targets are built from the ACTUAL
+    // part directory (ECMA-376 Part 2): word/headers/header1.xml -> word/headers/_rels/header1.xml.rels,
+    // Target "media/image1.png" is resolved relative to word/headers
     auto try_load_secondary_rels = [&](std::string_view owner_part,
                                        std::shared_ptr<pugi::xml_document>& out_doc) -> bool {
         const std::filesystem::path part_fs_path(owner_part);
@@ -231,9 +231,9 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             }
             const std::size_t rid_num = extract_max_numeric_id(rid);
             advance_docpr_id_counter(m_next_docpr_id, rid_num);
-            // Числовой индекс Target ("media/image100.png" -> 100) тоже сдвигает счётчик uid:
-            // иначе следующий add_image_from_memory сгенерирует занятый путь и молча затрёт
-            // картинку вторичной части при сохранении
+            // The numeric index of Target ("media/image100.png" -> 100) also advances the uid counter:
+            // otherwise the next add_image_from_memory would generate a taken path and silently overwrite
+            // an image of a secondary part on save
             const std::size_t tgt_num = extract_max_numeric_id(rtarget);
             advance_docpr_id_counter(m_next_docpr_id, tgt_num);
 
@@ -254,9 +254,9 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 m.in_secondary_part = true;
                 m_media.push_back(std::move(m));
             } else if (rmode != "External" && rtype.ends_with("/chart")) {
-                // Диаграммы вторичных частей тоже переживают round-trip: без загрузки /chart
-                // часть теряется из m_charts, extract_chart_data пуст, а архив засоряется
-                // осиротевшими word/charts/chartN.xml и <Override> в [Content_Types].xml
+                // Charts of secondary parts also survive a round-trip: without loading /chart
+                // the part is lost from m_charts, extract_chart_data is empty, and the archive is littered with
+                // orphaned word/charts/chartN.xml and <Override> in [Content_Types].xml
                 EmbeddedChart ch;
                 ch.owner_part = std::string(owner_part);
                 ch.rel_id = rid;
@@ -313,8 +313,8 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
 
     if (m_has_core_props_doc) {
         if (pugi::xml_node cp = find_child_by_local_name(m_core_props_doc, "coreProperties")) {
-            // Отсутствующие в исходном документе поля сбрасываются в пустое значение,
-            // чтобы при сохранении не затирать метаданные дефолтами "DocxLite".
+            // Fields missing in the source document are reset to an empty value,
+            // so as not to overwrite metadata with "DocxLite" defaults on save.
             if (pugi::xml_node n = find_child_by_local_name(cp, "title"))          m_properties.title = n.child_value();
             else m_properties.title.clear();
             if (pugi::xml_node n = find_child_by_local_name(cp, "subject"))        m_properties.subject = n.child_value();
@@ -340,7 +340,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
         }
     }
 
-    // Один итеративный проход по m_body вместо рекурсивных XPath для сбора ID закладок, docPr, sectPr и размеров диаграмм
+    // One iterative pass over m_body instead of recursive XPath to collect bookmark IDs, docPr, sectPr, and chart sizes
     StringMap<HeaderFooterType> hf_type_by_rid;
     StringMap<std::pair<double, double>> chart_size_by_rid;
 
@@ -454,10 +454,10 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                     hf.type = it->second;
                 }
 
-                // Несколько связей (с разными rId) легально могут указывать на одну и ту же часть
-                // колонтитула. Такая запись разделяет DOM и .rels с уже загруженной: правки через
-                // любую из связей видны остальным, а при сохранении часть пишется в архив один раз
-                // (повторяющиеся имена записей строгие ZIP-парсеры считают повреждением архива)
+                // Several relationships (with different rIds) may legitimately point to the same
+                // header/footer part. Such a record shares the DOM and .rels with the already loaded one: edits via
+                // any of the relationships are visible to the others, and on save the part is written to the archive once
+                // (duplicate entry names are treated as archive corruption by strict ZIP parsers)
                 const HeaderFooterEntry* shared_entry = nullptr;
                 for (const auto& existing : m_header_footers) {
                     if (existing.is_header == hf.is_header &&
@@ -540,19 +540,19 @@ bool Document::open(const std::filesystem::path& file_path) {
         return false;
     }
 
-    // Каталог — это не «поврежденный архив», а отдельная ситуация: отдельный код ошибки
+    // A directory is not a "corrupted archive" but a separate situation: a separate error code
     if (std::filesystem::is_directory(file_path, fs_ec)) {
         m_impl->set_error(ErrorCode::NotAFile, "path is a directory, not a docx file", path_u8, 0);
         return false;
     }
 
     ZipReaderGuard reader;
-    // errno мог остаться от предыдущих вызовов (например, от file_size внутри open_file,
-    // упавшего до fopen): без сброса FileAccessDenied ставился по чужому коду ошибки
+    // errno could remain from previous calls (e.g. from file_size inside open_file,
+    // failing before fopen): without resetting, FileAccessDenied was set from a foreign error code
     errno = 0;
     if (!reader.open_file(file_path)) {
-        // Файл, занятый другой программой (например, открытым в Word), даёт EACCES/EBUSY —
-        // это отказ доступа к файлу, а не повреждённый ZIP-архив.
+        // A file locked by another program (e.g. open in Word) gives EACCES/EBUSY —
+        // this is a file access denial, not a corrupted ZIP archive.
         const int open_errno = errno;
         const bool access_problem = (open_errno == EACCES) ||
                                     (open_errno == EAGAIN) ||

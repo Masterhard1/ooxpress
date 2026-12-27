@@ -1,8 +1,8 @@
-// Регрессионные тесты на исправления из CORRECTIONS.md.
-// Каждый блок помечен номером правки, которую он защищает от регрессии.
+// Regression tests for fixes from CORRECTIONS.md.
+// Each block is marked with the number of the fix it guards against regression.
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 
 #if defined(_WIN32)
@@ -40,7 +40,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 
-// Минимальный валидный 1x1 PNG в памяти
+// Minimal valid 1x1 PNG in memory
 constexpr std::uint8_t kMinimalPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -53,14 +53,14 @@ constexpr std::uint8_t kMinimalPng[] = {
     0x42, 0x60, 0x82
 };
 
-// «Вторая» картинка: тот же PNG с испорченным байтом данных
+// The "second" image: the same PNG with one corrupted data byte
 std::vector<std::uint8_t> make_second_png() {
     std::vector<std::uint8_t> data(std::begin(kMinimalPng), std::end(kMinimalPng));
     data[40] ^= 0xFF;
     return data;
 }
 
-// ---- Хелперы сборки/разборки DOCX вручную (miniz) ----
+// ---- Manual DOCX build/extract helpers (miniz) ----
 
 std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, std::string>>& entries) {
     mz_zip_archive zip;
@@ -88,7 +88,7 @@ std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, st
     return result;
 }
 
-// Извлекает часть OPC-контейнера как строку (пустая строка = части нет или ошибка)
+// Extracts an OPC container part as a string (empty string = part missing or error)
 std::string extract_part(const std::vector<std::uint8_t>& docx, const char* part_name) {
     if (docx.empty()) return {};
     mz_zip_archive zip;
@@ -118,7 +118,7 @@ pugi::xml_document parse_xml(const std::string& xml) {
     return doc;
 }
 
-// Первый потомок с заданным локальным именем (итеративно, без рекурсии)
+// First descendant with the given local name (iterative, no recursion)
 pugi::xml_node find_desc(pugi::xml_node root, const char* tag) {
     if (!root) return {};
     std::vector<pugi::xml_node> stack;
@@ -132,8 +132,8 @@ pugi::xml_node find_desc(pugi::xml_node root, const char* tag) {
     return {};
 }
 
-// Проверка, что строка не содержит разрезанной UTF-8 кодовой точки:
-// каждый байт-продолжение (0x80..0xBF) обязан идти за лидирующим байтом
+// Check that the string does not contain a split UTF-8 code point:
+// every continuation byte (0x80..0xBF) must follow a leading byte
 bool is_balanced_utf8(std::string_view s) noexcept {
     bool in_sequence = false;
     std::size_t remaining = 0;
@@ -144,7 +144,7 @@ bool is_balanced_utf8(std::string_view s) noexcept {
             --remaining;
             if (remaining == 0) in_sequence = false;
         } else {
-            if ((uc & 0xC0) == 0x80) return false; // продолжение без начала
+            if ((uc & 0xC0) == 0x80) return false; // continuation without a lead byte
             if ((uc & 0xE0) == 0xC0) { remaining = 1; in_sequence = true; }
             else if ((uc & 0xF0) == 0xE0) { remaining = 2; in_sequence = true; }
             else if ((uc & 0xF8) == 0xF0) { remaining = 3; in_sequence = true; }
@@ -156,7 +156,7 @@ bool is_balanced_utf8(std::string_view s) noexcept {
 std::string cyrillic(std::size_t chars) {
     std::string s;
     s.reserve(chars * 2);
-    for (std::size_t i = 0; i < chars; ++i) s += "\xD0\xB0"; // U+0430, 2 байта UTF-8
+    for (std::size_t i = 0; i < chars; ++i) s += "\xD0\xB0"; // U+0430, 2 UTF-8 bytes
     return s;
 }
 
@@ -194,7 +194,7 @@ std::string minimal_root_rels() {
            "</Relationships>";
 }
 
-// Собирает номера страниц записей оглавления (последний текстовый прогон каждой записи)
+// Collects page numbers of table-of-contents entries (the last text run of each entry)
 std::vector<std::string> toc_entry_page_numbers(const pugi::xml_document& doc_xml) {
     std::vector<std::string> pages;
     pugi::xml_node body = find_desc(doc_xml, "w:body");
@@ -220,24 +220,24 @@ std::vector<std::string> toc_entry_page_numbers(const pugi::xml_document& doc_xm
 
 int main() {
     // =========================================================================
-    // Правка 1: sanitize_bookmark_name не разрезает многобайтовые UTF-8 символы
+    // Fix 1: sanitize_bookmark_name does not split multi-byte UTF-8 characters
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
         auto p = doc.add_paragraph();
 
-        const std::string long_name = cyrillic(30); // 60 байт UTF-8
+        const std::string long_name = cyrillic(30); // 60 UTF-8 bytes
         TEST_CHECK(doc.add_bookmark(p, long_name) >= 0);
         pugi::xml_node bm = find_desc(p.raw_node(), "w:bookmarkStart");
         TEST_CHECK(static_cast<bool>(bm));
         const std::string sanitized = bm.attribute("w:name").as_string();
         TEST_CHECK(sanitized.size() <= 40);
-        TEST_CHECK(sanitized.size() == 40); // 20 полных кириллических символов
+        TEST_CHECK(sanitized.size() == 40); // 20 complete Cyrillic characters
         TEST_CHECK(is_balanced_utf8(sanitized));
-        TEST_CHECK(sanitized == cyrillic(20)); // отрезано по границе кодовой точки
+        TEST_CHECK(sanitized == cyrillic(20)); // cut at a code point boundary
 
-        // Имя, начинающееся с цифры: '_' вписывается в лимит без разреза UTF-8
+        // A name starting with a digit: '_' fits within the limit without splitting UTF-8
         auto p2 = doc.add_paragraph();
         TEST_CHECK(doc.add_bookmark(p2, "1" + cyrillic(25)) >= 0);
         pugi::xml_node bm2 = find_desc(p2.raw_node(), "w:bookmarkStart");
@@ -248,7 +248,7 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 2: внешние изображения (TargetMode="External") не ломают save()
+    // Fix 2: external images (TargetMode="External") do not break save()
     // =========================================================================
     {
         const std::vector<std::uint8_t> src = build_docx({
@@ -268,19 +268,19 @@ int main() {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
         std::vector<std::uint8_t> out;
-        TEST_CHECK(doc.save_to_memory(out)); // до правки: MediaReadFailed
+        TEST_CHECK(doc.save_to_memory(out)); // before the fix: MediaReadFailed
         TEST_CHECK(!out.empty());
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::Success);
     }
 
     // =========================================================================
-    // Правка 3: add_table_of_contents() включает updateFields при открытии в Word
+    // Fix 3: add_table_of_contents() enables updateFields on open in Word
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
         TEST_CHECK(!doc.update_fields_on_open());
-        doc.add_table_of_contents("Оглавление", 3);
+        doc.add_table_of_contents("Table of Contents", 3);
         TEST_CHECK(doc.update_fields_on_open());
 
         std::vector<std::uint8_t> out;
@@ -294,8 +294,8 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 4: add_style() — XSD-порядок CT_Style, удаление устаревшего rPr,
-    // отсутствие basedOn="Normal" у символьного стиля
+    // Fix 4: add_style() — CT_Style XSD order, removal of a stale rPr,
+    // no basedOn="Normal" for a character style
     // =========================================================================
     {
         docxlite::Document doc;
@@ -312,12 +312,12 @@ int main() {
         def.text_style = ts;
         doc.add_style(def);
 
-        // Обновление того же стиля без text_style: старый rPr обязан исчезнуть
+        // Updating the same style without text_style: the old rPr must disappear
         docxlite::StyleDefinition def2 = def;
         def2.text_style = {};
         doc.add_style(def2);
 
-        // Символьный стиль с дефолтным based_on="Normal": basedOn запрещён (ECMA-376 §17.7.4.3)
+        // Character style with the default based_on="Normal": basedOn is forbidden (ECMA-376 §17.7.4.3)
         docxlite::StyleDefinition char_def;
         char_def.style_id = "MyCharStyle";
         char_def.is_character_style = true;
@@ -348,57 +348,57 @@ int main() {
         int prev_rank = 0;
         for (pugi::xml_node child : style_node.children()) {
             const int r = rank_of(child.name());
-            TEST_CHECK(r != 99); // только элементы, разрешённые схемой для наших стилей
-            TEST_CHECK(r > prev_rank); // строгий XSD-порядок
+            TEST_CHECK(r != 99); // only elements allowed by the schema for our styles
+            TEST_CHECK(r > prev_rank); // strict XSD order
             prev_rank = r;
         }
-        TEST_CHECK(!static_cast<bool>(style_node.child("w:rPr"))); // устаревший rPr удалён
+        TEST_CHECK(!static_cast<bool>(style_node.child("w:rPr"))); // stale rPr removed
 
         TEST_CHECK(static_cast<bool>(char_style_node));
         TEST_CHECK(!static_cast<bool>(char_style_node.child("w:basedOn")));
     }
 
     // =========================================================================
-    // Правка 5: комментарии в колонтитулах не теряются; правки/комментарии
-    // в сносках принимаются accept_all_revisions_and_strip_comments()
+    // Fix 5: comments in headers/footers are not lost; revisions/comments
+    // in footnotes are accepted by accept_all_revisions_and_strip_comments()
     // =========================================================================
     {
-        // 5a. Комментарий, заякоренный в колонтитуле, должен пережить save()
+        // 5a. A comment anchored in a header/footer must survive save()
         docxlite::Document doc;
         doc.create_empty();
         auto hdr = doc.sections().front().header(docxlite::HeaderFooterType::Default);
-        docxlite::Paragraph hdr_para = hdr.add_paragraph("Текст в колонтитуле");
-        TEST_CHECK(doc.add_comment(hdr_para, "Замечание рецензента", "Ревьюер") >= 0);
+        docxlite::Paragraph hdr_para = hdr.add_paragraph("Header text");
+        TEST_CHECK(doc.add_comment(hdr_para, "Reviewer comment", "Reviewer") >= 0);
 
         std::vector<std::uint8_t> out;
         TEST_CHECK(doc.save_to_memory(out));
         docxlite::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.comments().size() == 1);
-        TEST_CHECK(reopened.comments().front().text == "Замечание рецензента");
+        TEST_CHECK(reopened.comments().front().text == "Reviewer comment");
     }
     {
-        // 5b. Непринятые правки и ссылки на комментарии внутри footnotes.xml
+        // 5b. Unaccepted revisions and comment references inside footnotes.xml
         const std::string footnotes_xml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             "<w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
             "<w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"
             "<w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"
-            "<w:footnote w:id=\"1\"><w:p><w:r><w:ins><w:r><w:t>вставка</w:t></w:r></w:ins></w:r>"
+            "<w:footnote w:id=\"1\"><w:p><w:r><w:ins><w:r><w:t>insert</w:t></w:r></w:ins></w:r>"
             "<w:commentRangeStart w:id=\"5\"/><w:r><w:commentReference w:id=\"5\"/></w:r>"
             "<w:commentRangeEnd w:id=\"5\"/></w:p></w:footnote>"
             "</w:footnotes>";
         const std::string comments_xml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
-            "<w:comment w:id=\"5\" w:author=\"A\"><w:p><w:r><w:t>комментарий в сноске</w:t></w:r></w:p></w:comment>"
+            "<w:comment w:id=\"5\" w:author=\"A\"><w:p><w:r><w:t>footnote comment</w:t></w:r></w:p></w:comment>"
             "</w:comments>";
 
         const std::vector<std::uint8_t> src = build_docx({
             {"[Content_Types].xml", minimal_content_types()},
             {"_rels/.rels", minimal_root_rels()},
             {"word/document.xml",
-             minimal_document_xml("<w:p><w:r><w:t>тело</w:t></w:r>"
+             minimal_document_xml("<w:p><w:r><w:t>body</w:t></w:r>"
                                   "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>")},
             {"word/footnotes.xml", footnotes_xml},
             {"word/comments.xml", comments_xml},
@@ -416,21 +416,21 @@ int main() {
         TEST_CHECK(saved_footnotes.find("w:ins") == std::string::npos);
         TEST_CHECK(saved_footnotes.find("commentReference") == std::string::npos);
         TEST_CHECK(saved_footnotes.find("commentRangeStart") == std::string::npos);
-        TEST_CHECK(extract_part(out, "word/comments.xml").empty()); // comments.xml удалён
+        TEST_CHECK(extract_part(out, "word/comments.xml").empty()); // comments.xml removed
         TEST_CHECK(doc.comments().empty());
     }
 
     // =========================================================================
-    // Правка 6: OpenXML toggle-флаги (w:val="0") корректно включаются сеттерами
+    // Fix 6: OpenXML toggle flags (w:val="0") are enabled correctly by setters
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
 
         auto p = doc.add_paragraph();
-        auto r = p.add_run("текст");
+        auto r = p.add_run("text");
 
-        // Имитируем прогоны/абзацы из файлов Word с явно выключенными флагами
+        // Simulate runs/paragraphs from Word files with explicitly disabled flags
         pugi::xml_node r_node = r.raw_node();
         pugi::xml_node rPr = r_node.prepend_child("w:rPr");
         rPr.append_child("w:b").append_attribute("w:val") = "0";
@@ -480,7 +480,7 @@ int main() {
         TEST_CHECK(cell.no_wrap());
     }
     {
-        // Section: w:titlePg w:val="0" не считается включённым; set_columns сбрасывает equalWidth
+        // Section: w:titlePg w:val="0" is not treated as enabled; set_columns resets equalWidth
         docxlite::Document doc;
         doc.create_empty();
         auto sect = doc.sections().front();
@@ -503,9 +503,9 @@ int main() {
         docxlite::ColumnsConfig cfg2 = cfg;
         cfg2.equal_width = false;
         sect.set_columns(cfg2);
-        TEST_CHECK(!static_cast<bool>(cols.attribute("w:equalWidth"))); // сброшен, а не "0"
+        TEST_CHECK(!static_cast<bool>(cols.attribute("w:equalWidth"))); // cleared, not "0"
 
-        // columns() понимает ST_OnOff в форматах "true"/"on"/"false"/"off"
+        // columns() understands ST_OnOff in "true"/"on"/"false"/"off" formats
         if (!cols.attribute("w:sep")) cols.append_attribute("w:sep");
         cols.attribute("w:sep") = "true";
         if (!cols.attribute("w:equalWidth")) cols.append_attribute("w:equalWidth");
@@ -520,18 +520,18 @@ int main() {
         TEST_CHECK(!read.equal_width);
         cols.remove_attribute("w:equalWidth");
         read = sect.columns();
-        TEST_CHECK(read.equal_width); // отсутствует = true (дефолт ECMA-376)
+        TEST_CHECK(read.equal_width); // absent = true (ECMA-376 default)
     }
 
     // =========================================================================
-    // Правка 8: пустой infix не приклеивает NUMPAGES к PAGE
+    // Fix 8: an empty infix does not glue NUMPAGES to PAGE
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
 
         auto p1 = doc.add_paragraph();
-        p1.add_page_number_fields("Стр. ", "", ".");
+        p1.add_page_number_fields("Page ", "", ".");
         std::set<std::string> instrs1;
         for (pugi::xml_node fld : p1.raw_node().children("w:fldSimple")) {
             instrs1.insert(fld.attribute("w:instr").as_string());
@@ -540,7 +540,7 @@ int main() {
         TEST_CHECK(!instrs1.contains("NUMPAGES"));
 
         auto p2 = doc.add_paragraph();
-        p2.add_page_number_fields("Стр. ", " из ", "");
+        p2.add_page_number_fields("Page ", " of ", "");
         std::set<std::string> instrs2;
         for (pugi::xml_node fld : p2.raw_node().children("w:fldSimple")) {
             instrs2.insert(fld.attribute("w:instr").as_string());
@@ -550,17 +550,17 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 9: refresh_tables_of_contents()
+    // Fix 9: refresh_tables_of_contents()
     // =========================================================================
     {
-        // 9a. Continuous-разрыв раздела не увеличивает номер страницы
+        // 9a. A Continuous section break does not increase the page number
         docxlite::Document doc_cont;
         doc_cont.create_empty();
         doc_cont.add_table_of_contents("", 3);
-        auto h1 = doc_cont.add_paragraph("Глава один");
+        auto h1 = doc_cont.add_paragraph("Chapter one");
         h1.set_heading_level(1);
         doc_cont.add_section_break(docxlite::SectionBreakType::Continuous);
-        auto h2 = doc_cont.add_paragraph("Глава два");
+        auto h2 = doc_cont.add_paragraph("Chapter two");
         h2.set_heading_level(1);
         doc_cont.refresh_table_of_contents();
 
@@ -571,16 +571,16 @@ int main() {
         TEST_CHECK(pages_cont.size() == 2);
         if (pages_cont.size() == 2) {
             TEST_CHECK(pages_cont[0] == "1");
-            TEST_CHECK(pages_cont[1] == "1"); // continuous: страница не выросла
+            TEST_CHECK(pages_cont[1] == "1"); // continuous: page did not advance
         }
 
         docxlite::Document doc_next;
         doc_next.create_empty();
         doc_next.add_table_of_contents("", 3);
-        auto n1 = doc_next.add_paragraph("Глава один");
+        auto n1 = doc_next.add_paragraph("Chapter one");
         n1.set_heading_level(1);
-        doc_next.add_section_break(); // nextPage по умолчанию
-        auto n2 = doc_next.add_paragraph("Глава два");
+        doc_next.add_section_break(); // nextPage by default
+        auto n2 = doc_next.add_paragraph("Chapter two");
         n2.set_heading_level(1);
         doc_next.refresh_table_of_contents();
 
@@ -595,13 +595,13 @@ int main() {
         }
     }
     {
-        // 9b. Удаление всех заголовков обновляет оглавление, а не оставляет устаревшие записи
+        // 9b. Removing all headings updates the TOC instead of leaving stale entries
         docxlite::Document doc;
         doc.create_empty();
         doc.add_table_of_contents("", 3);
-        auto h1 = doc.add_paragraph("Первая глава");
+        auto h1 = doc.add_paragraph("First chapter");
         h1.set_heading_level(1);
-        auto h2 = doc.add_paragraph("Вторая глава");
+        auto h2 = doc.add_paragraph("Second chapter");
         h2.set_heading_level(1);
 
         std::vector<docxlite::Paragraph> headings;
@@ -616,11 +616,11 @@ int main() {
         TEST_CHECK(doc.save_to_memory(out));
         pugi::xml_document doc_xml = parse_xml(extract_part(out, "word/document.xml"));
         const auto pages = toc_entry_page_numbers(doc_xml);
-        TEST_CHECK(pages.empty()); // устаревших записей нет
+        TEST_CHECK(pages.empty()); // no stale entries
         pugi::xml_node body = find_desc(doc_xml, "w:body");
         pugi::xml_node sdt_content = find_desc(find_desc(body, "w:sdt"), "w:sdtContent");
         TEST_CHECK(static_cast<bool>(sdt_content));
-        // заглушка на месте записей (текст прогона внутри sdtContent)
+        // placeholder in place of entries (run text inside sdtContent)
         bool has_placeholder = false;
         std::vector<pugi::xml_node> stack;
         for (pugi::xml_node c = sdt_content.first_child(); c; c = c.next_sibling()) stack.push_back(c);
@@ -628,7 +628,7 @@ int main() {
             pugi::xml_node cur = stack.back();
             stack.pop_back();
             if (std::string_view(cur.name()) == "w:t" &&
-                std::string_view(cur.text().as_string()).find("не найдены") != std::string_view::npos) {
+                std::string_view(cur.text().as_string()).find("were found") != std::string_view::npos) {
                 has_placeholder = true;
                 break;
             }
@@ -637,11 +637,11 @@ int main() {
         TEST_CHECK(has_placeholder);
     }
     {
-        // 9c. Служебная закладка _GoBack не используется как якорь гиперссылки TOC
+        // 9c. The service bookmark _GoBack is not used as a TOC hyperlink anchor
         docxlite::Document doc;
         doc.create_empty();
         doc.add_table_of_contents("", 3);
-        auto h = doc.add_paragraph("Глава с GoBack");
+        auto h = doc.add_paragraph("Chapter with GoBack");
         h.set_heading_level(1);
         pugi::xml_node p_node = h.raw_node();
         pugi::xml_node bm = p_node.append_child("w:bookmarkStart");
@@ -662,23 +662,23 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 10: движок шаблонов (Mail Merge)
+    // Fix 10: template engine (Mail Merge)
     // =========================================================================
     {
-        // 10a. Клонирование строк перегенерирует wp:docPr/@id и пары закладок
+        // 10a. Cloning rows regenerates wp:docPr/@id and bookmark pairs
         docxlite::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
         tbl.cell(0, 0).paragraphs().front().add_run("{{#items}}");
         auto content_para = tbl.cell(1, 0).paragraphs().front();
-        content_para.add_run("Строка {{name}}");
+        content_para.add_run("Row {{name}}");
         TEST_CHECK(doc.add_image_from_memory(content_para, kMinimalPng, sizeof(kMinimalPng), "png", 32.0, 32.0));
         TEST_CHECK(doc.add_bookmark(content_para, "bm_template") >= 0);
         tbl.cell(2, 0).paragraphs().front().add_run("{{/items}}");
 
         const std::vector<docxlite::TemplateRowData> rows = {
-            {{"name", "Альфа"}},
-            {{"name", "Бета"}},
+            {{"name", "Alpha"}},
+            {{"name", "Beta"}},
         };
         const std::size_t ops = doc.render_template({}, {{"items", rows}});
         TEST_CHECK(ops > 0);
@@ -708,18 +708,18 @@ int main() {
             }
             for (pugi::xml_node c = cur.first_child(); c; c = c.next_sibling()) stack.push_back(c);
         }
-        TEST_CHECK(docpr_count == 2); // по картинке в каждой из двух клонированных строк
-        TEST_CHECK(docpr_ids.size() == docpr_count); // все id уникальны
+        TEST_CHECK(docpr_count == 2); // one picture in each of the two cloned rows
+        TEST_CHECK(docpr_ids.size() == docpr_count); // all ids are unique
         TEST_CHECK(bm_start_ids.size() == 2);
-        TEST_CHECK(bm_start_ids == bm_end_ids); // пары bookmarkStart/End согласованы
+        TEST_CHECK(bm_start_ids == bm_end_ids); // bookmarkStart/End pairs are consistent
         TEST_CHECK(std::set<std::string>(bm_start_ids.begin(), bm_start_ids.end()).size() == 2);
 
-        // Нет остатков тегов блока
+        // No block tag remnants
         TEST_CHECK(extract_part(out, "word/document.xml").find("{{#items}}") == std::string::npos);
         TEST_CHECK(extract_part(out, "word/document.xml").find("{{name}}") == std::string::npos);
     }
     {
-        // 10b. Fallback-ключи ($key) работают даже если {{key}} в абзаце уже сработал
+        // 10b. Fallback keys ($key) work even if {{key}} in the paragraph has already fired
         docxlite::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
@@ -745,7 +745,7 @@ int main() {
         TEST_CHECK(merged.find("{{name}}") == std::string::npos);
     }
     {
-        // 10c. Данные строки подставляются в VML (v:textpath/@string) клонированных строк
+        // 10c. Row data is substituted into VML (v:textpath/@string) of cloned rows
         docxlite::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
@@ -774,7 +774,7 @@ int main() {
             stack.pop_back();
             if (std::string_view(cur.name()) == "v:textpath") {
                 const std::string_view s = cur.attribute("string").as_string();
-                TEST_CHECK(s == "VML"); // подставлены данные строки, а не глобальные/плейсхолдер
+                TEST_CHECK(s == "VML"); // row data substituted, not global/placeholder
                 if (s == "VML") vml_replaced = true;
             }
             for (pugi::xml_node c = cur.first_child(); c; c = c.next_sibling()) stack.push_back(c);
@@ -784,39 +784,39 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 11: геометрия сетки таблиц
+    // Fix 11: table grid geometry
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
 
-        // 11a. Вертикальное слияние отклоняет строки с разными gridSpan
+        // 11a. Vertical merge rejects rows with different gridSpan
         auto tbl = doc.add_table(2, 3);
-        TEST_CHECK(tbl.merge_cells_horizontal(0, 0, 2)); // строка 0: [span2][1]
-        TEST_CHECK(!tbl.merge_cells_vertical(0, 0, 2));  // span 2 vs span 1 — отказ
+        TEST_CHECK(tbl.merge_cells_horizontal(0, 0, 2)); // row 0: [span2][1]
+        TEST_CHECK(!tbl.merge_cells_vertical(0, 0, 2));  // span 2 vs span 1 — rejected
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(tbl.cell(0, 0).vertical_merge() == docxlite::VerticalMergeType::None);
         TEST_CHECK(tbl.cell(1, 0).vertical_merge() == docxlite::VerticalMergeType::None);
 
-        // 11b. Отказ, когда покрывающая ячейка начинается раньше целевой колонки
+        // 11b. Rejection when the covering cell starts before the target column
         auto tbl2 = doc.add_table(2, 3);
-        TEST_CHECK(tbl2.merge_cells_horizontal(0, 0, 2)); // строка 0: [span2][1][1]
-        TEST_CHECK(!tbl2.merge_cells_vertical(1, 0, 2));  // колонка 1 в строке 0 «начинается» в 0
+        TEST_CHECK(tbl2.merge_cells_horizontal(0, 0, 2)); // row 0: [span2][1][1]
+        TEST_CHECK(!tbl2.merge_cells_vertical(1, 0, 2));  // column 1 in row 0 "starts" at 0
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
 
-        // 11c. merge_range транзакционен на невыровненной сетке
+        // 11c. merge_range is transactional on a misaligned grid
         auto tbl3 = doc.add_table(2, 3);
-        TEST_CHECK(tbl3.merge_cells_horizontal(0, 0, 3)); // строка 0 целиком одной ячейкой
+        TEST_CHECK(tbl3.merge_cells_horizontal(0, 0, 3)); // row 0 is one whole cell
         TEST_CHECK(!tbl3.merge_range(0, 1, 1, 2));
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
-        TEST_CHECK(tbl3.rows()[1].cells().size() == 3); // строка 1 не испорчена
+        TEST_CHECK(tbl3.rows()[1].cells().size() == 3); // row 1 is not corrupted
         TEST_CHECK(tbl3.cell(1, 0).grid_span() == 1);
 
-        // 11d. set_column_widths с коротким вектором не удаляет gridCol
+        // 11d. set_column_widths with a short vector does not remove gridCol
         auto tbl4 = doc.add_table(2, 4);
         TEST_CHECK(tbl4.column_count() == 4);
         tbl4.set_column_widths({100.0});
-        TEST_CHECK(tbl4.column_count() == 4); // сетка не съёжилась
+        TEST_CHECK(tbl4.column_count() == 4); // the grid did not shrink
         pugi::xml_node grid = find_desc(tbl4.raw_node(), "w:tblGrid");
         std::size_t grid_cols = 0;
         for ([[maybe_unused]] pugi::xml_node gc : grid.children("w:gridCol")) ++grid_cols;
@@ -826,10 +826,10 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 12a: списки на существующих файлах (numbering.xml с «перевёрнутыми» numId)
+    // Fix 12a: lists in existing files (numbering.xml with "swapped" numIds)
     // =========================================================================
     {
-        // numId=1 -> decimal, numId=2 -> bullet (наоборот относительно дефолта DocxLite)
+        // numId=1 -> decimal, numId=2 -> bullet (opposite of the DocxLite default)
         const std::string numbering_xml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -847,7 +847,7 @@ int main() {
             {"[Content_Types].xml", minimal_content_types()},
             {"_rels/.rels", minimal_root_rels()},
             {"word/document.xml",
-             minimal_document_xml("<w:p><w:r><w:t>абзац</w:t></w:r></w:p>")},
+             minimal_document_xml("<w:p><w:r><w:t>paragraph</w:t></w:r></w:p>")},
             {"word/numbering.xml", numbering_xml},
         });
 
@@ -857,15 +857,15 @@ int main() {
         p_num.set_list(docxlite::ListType::Numbered, 0);
         TEST_CHECK(p_num.list_type() == docxlite::ListType::Numbered);
         const int num_id_num = p_num.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
-        TEST_CHECK(num_id_num == 1); // существующее decimal-определение, а не зашитая 2
+        TEST_CHECK(num_id_num == 1); // existing decimal definition, not hardcoded 2
 
-        auto p_bul = doc.add_paragraph("маркированный");
+        auto p_bul = doc.add_paragraph("bulleted");
         p_bul.set_list(docxlite::ListType::Bulleted, 0);
         TEST_CHECK(p_bul.list_type() == docxlite::ListType::Bulleted);
         const int num_id_bul = p_bul.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
         TEST_CHECK(num_id_bul == 2);
 
-        // Round-Trip: обновлённый numbering.xml сохраняется и тип списка читается заново
+        // Round-Trip: the updated numbering.xml is saved and the list type is read again
         std::vector<std::uint8_t> out;
         TEST_CHECK(doc.save_to_memory(out));
         const std::string saved_numbering = extract_part(out, "word/numbering.xml");
@@ -878,14 +878,14 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 12b: водяной знак ставится во ВСЕ секции
+    // Fix 12b: the watermark is placed in ALL sections
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
-        doc.add_section_break(); // две секции
+        doc.add_section_break(); // two sections
         TEST_CHECK(doc.sections().size() == 2);
-        doc.set_watermark("Конфиденциально");
+        doc.set_watermark("Confidential");
 
         for (auto& sect : doc.sections()) {
             auto hdr = sect.header(docxlite::HeaderFooterType::Default);
@@ -908,7 +908,7 @@ int main() {
     }
 
     // =========================================================================
-    // Правка 12c: rId коллизии между document.xml.rels и footnotes.xml.rels
+    // Fix 12c: rId collisions between document.xml.rels and footnotes.xml.rels
     // =========================================================================
     {
         const std::vector<std::uint8_t> image_b = make_second_png();
@@ -964,18 +964,18 @@ int main() {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
 
-        // «rId1» обязан указывать на картинку из document.xml.rels, а не из footnotes.xml.rels
+        // "rId1" must point to the image from document.xml.rels, not from footnotes.xml.rels
         const std::vector<std::uint8_t> via_rid = doc.extract_image_data("rId1");
         TEST_CHECK(via_rid.size() == sizeof(kMinimalPng));
         TEST_CHECK(std::equal(via_rid.begin(), via_rid.end(), kMinimalPng));
 
-        // По полному архивному пути по-прежнему находит обе картинки
+        // By full archive path both images are still found
         const std::vector<std::uint8_t> via_path = doc.extract_image_data("word/media/image2.png");
         TEST_CHECK(via_path == image_b);
     }
 
     // =========================================================================
-    // Правка 12d: метаданные не затираются дефолтами; связи docProps добавляются в _rels/.rels
+    // Fix 12d: metadata is not overwritten by defaults; docProps relationships are added to _rels/.rels
     // =========================================================================
     {
         const std::vector<std::uint8_t> src = build_docx({
@@ -993,7 +993,7 @@ int main() {
              "<cp:coreProperties "
              "xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" "
              "xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
-             "<dc:subject>Только тема</dc:subject>"
+             "<dc:subject>Subject only</dc:subject>"
              "</cp:coreProperties>"},
             {"docProps/app.xml",
              "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -1005,11 +1005,11 @@ int main() {
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
 
-        // Отсутствующие поля не подменяются дефолтами "DocxLite"
+        // Missing fields are not substituted with "DocxLite" defaults
         TEST_CHECK(doc.properties().title.empty());
         TEST_CHECK(doc.properties().author.empty());
         TEST_CHECK(doc.properties().company.empty());
-        TEST_CHECK(doc.properties().subject == "Только тема");
+        TEST_CHECK(doc.properties().subject == "Subject only");
         TEST_CHECK(doc.properties().application == "SomeApp");
 
         std::vector<std::uint8_t> out;
@@ -1029,37 +1029,37 @@ int main() {
         if (title_node) {
             TEST_CHECK(std::string_view(title_node.text().as_string()).empty());
         }
-        TEST_CHECK(std::string_view(cp.child("dc:subject").text().as_string()) == "Только тема");
+        TEST_CHECK(std::string_view(cp.child("dc:subject").text().as_string()) == "Subject only");
 
         const std::string app = extract_part(out, "docProps/app.xml");
         TEST_CHECK(app.find(">SomeApp<") != std::string::npos);
     }
 
     // =========================================================================
-    // Правка 12e: insert_paragraph_before/after для абзаца не из body — ошибка, а не тихий сбой
+    // Fix 12e: insert_paragraph_before/after for a paragraph not from body — an error, not a silent failure
     // =========================================================================
     {
         docxlite::Document doc;
         doc.create_empty();
-        auto in_body = doc.add_paragraph("абзац в body");
+        auto in_body = doc.add_paragraph("paragraph in body");
         auto tbl = doc.add_table(1, 1);
         auto p_cell = tbl.cell(0, 0).paragraphs().front();
 
-        auto before = doc.insert_paragraph_before(p_cell, "до");
+        auto before = doc.insert_paragraph_before(p_cell, "before");
         TEST_CHECK(!before.is_valid());
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
 
-        auto after = doc.insert_paragraph_after(p_cell, "после");
+        auto after = doc.insert_paragraph_after(p_cell, "after");
         TEST_CHECK(!after.is_valid());
         TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
 
-        // Для прямого потомка body вставка по-прежнему работает
-        auto ok_para = doc.insert_paragraph_after(in_body, "нормальный");
+        // For a direct child of body insertion still works
+        auto ok_para = doc.insert_paragraph_after(in_body, "normal");
         TEST_CHECK(ok_para.is_valid());
     }
 
     // =========================================================================
-    // Правка 12f: файл, занятый другой программой (EACCES) -> FileAccessDenied
+    // Fix 12f: a file locked by another program (EACCES) -> FileAccessDenied
     // =========================================================================
 #if defined(_WIN32)
     {
@@ -1070,10 +1070,10 @@ int main() {
             f << "PK\x03\x04stub-not-a-real-zip";
         }
 
-        // Открываем файл без разрешения совместного доступа (как это делает Word)
+        // Open the file without sharing permissions (as Word does)
         HANDLE h = CreateFileW(locked.c_str(),
                                GENERIC_READ,
-                               0, // dwShareMode = 0: никакой совместный доступ
+                               0, // dwShareMode = 0: no sharing at all
                                nullptr,
                                OPEN_EXISTING,
                                FILE_ATTRIBUTE_NORMAL,
@@ -1084,7 +1084,7 @@ int main() {
             TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::FileAccessDenied);
             CloseHandle(h);
         } else {
-            // Не удалось заблокировать файл (нет прав) — тест пропускается без ошибки
+            // Could not lock the file (no permissions) — the test is skipped without error
         }
 
         std::error_code ec;

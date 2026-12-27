@@ -22,20 +22,20 @@
 namespace docxlite::detail {
 
 // ============================================================================
-// Ref-Counted AnchorBlock (защита от Use-After-Free без глобальных утечек)
+// Ref-Counted AnchorBlock (Use-After-Free protection without global leaks)
 // ============================================================================
 struct AnchorBlock {
     std::atomic<Document*> owner{nullptr};
     std::atomic<std::size_t> ref_count{1};
-    // Эпоха DOM: увеличивается при каждом структурном удалении поддеревьев (remove_table,
-    // remove_paragraph, remove_row, clear, set_text/remove_run с удалением поддеревьев и т.п.).
-    // Обёртки захватывают значение при создании
+    // DOM epoch: incremented on every structural subtree removal (remove_table,
+    // remove_paragraph, remove_row, clear, set_text/remove_run with subtree removal, etc.).
+    // Wrappers capture the value at creation time
     std::atomic<std::uint64_t> dom_epoch{0};
-    // Tombstone-реестр удалённых узлов: указатель -> эпоха удаления. is_valid() обёртки
-    // проверяет, не был ли ЕЁ узел удалён после захвата эпохи (защита от Use-After-Free
-    // на освобождённых pugixml-узлах). Указатели из реестра могут переиспользоваться
-    // аллокатором pugixml: повторная вставка с новой эпохой перезаписывает tombstone,
-    // а запись с эпохой МЕНЬШЕ захваченной не инвалидирует обёртку, созданную после reuse
+    // Tombstone registry of retired nodes: pointer -> removal epoch. A wrapper's is_valid()
+    // checks whether ITS node was retired after the epoch was captured (Use-After-Free protection
+    // on freed pugixml nodes). Pointers in the registry may be reused by the pugixml allocator:
+    // a re-insertion with a new epoch overwrites the tombstone, and an entry with an epoch SMALLER
+    // than the captured one does not invalidate a wrapper created after the reuse
     mutable std::shared_mutex retired_mutex;
     std::unordered_map<const void*, std::uint64_t> retired_nodes;
 
@@ -62,7 +62,7 @@ DocumentAnchor create_document_anchor(Document* initial_owner) noexcept {
     try {
         auto* block = new AnchorBlock(initial_owner);
         DocumentAnchor anchor(block);
-        anchor_release(block); // Балансируем начальный ref_count = 1
+        anchor_release(block); // Balance the initial ref_count = 1
         return anchor;
     } catch (...) {
         return DocumentAnchor{};
@@ -85,8 +85,8 @@ void anchor_bump_dom_epoch(AnchorBlock* block) noexcept {
     }
 }
 
-// Верхняя граница tombstone-реестра: при длительном churn (сотни тысяч create/remove) реестр
-// сбрасывается целиком — защита от неограниченного роста памяти ценой потери старых tombstone
+// Upper bound of the tombstone registry: under long-lived churn (hundreds of thousands of create/remove)
+// the whole registry is cleared — protection against unbounded memory growth at the cost of losing old tombstones
 constexpr std::size_t kMaxRetiredNodes = 262144;
 
 bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept {
@@ -156,7 +156,7 @@ template <std::size_t N>
     return fallback_rank;
 }
 
-// Отсортированные по алфавиту таблицы рангов для XSD sequence стандарта ECMA-376
+// Alphabetically sorted rank tables for ECMA-376 XSD sequences
 constexpr auto kRPrRanks = std::to_array<TagRankEntry>({
     {"w:b", 30},
     {"w:bCs", 35},
@@ -484,7 +484,7 @@ bool resolve_safe_opc_target(std::string_view target,
     std::vector<std::string_view> stack;
     stack.reserve(8);
 
-    // Если target начинается с '/', он задан от корня OPC-контейнера; иначе — относительно base_dir
+    // If target starts with '/', it is given from the OPC container root; otherwise — relative to base_dir
     if (target.front() == '/') {
         target.remove_prefix(1);
     } else if (!base_dir.empty()) {
@@ -512,7 +512,7 @@ bool resolve_safe_opc_target(std::string_view target,
 
         if (seg == "..") {
             if (stack.empty()) {
-                // Попытка выйти выше корня ZIP-архива (Path Traversal)
+                // Attempt to escape above the ZIP archive root (Path Traversal)
                 return false;
             }
             stack.pop_back();
@@ -556,7 +556,7 @@ double parse_double_invariant(std::string_view sv, double default_val) noexcept 
 
     double result = default_val;
     const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), result);
-    // Требуем полный разбор: частичный («12abc» -> 12) молча подставлял бы мусорные значения
+    // Require a full parse: a partial one ("12abc" -> 12) would silently substitute garbage values
     if (ec == std::errc{} && ptr == sv.data() + sv.size() && std::isfinite(result)) {
         return result;
     }
@@ -674,9 +674,9 @@ namespace {
     return b >= 0x80 && b <= 0xBF;
 }
 
-// Возвращает длину валидной по RFC 3629 последовательности UTF-8 (1..4) с позиции pos,
-// -3 для запрещённых в XML 1.0 не-символов U+FFFE (EF BF BE) / U+FFFF (EF BF BF),
-// либо 0, если последовательность с позиции pos невалидна
+// Returns the length of an RFC 3629-valid UTF-8 sequence (1..4) at position pos,
+// -3 for the XML 1.0 non-characters U+FFFE (EF BF BE) / U+FFFF (EF BF BF),
+// or 0 if the sequence at position pos is invalid
 [[nodiscard]] int utf8_xml_seq_len(std::string_view s, std::size_t pos) noexcept {
     const std::size_t n = s.size();
     const auto b0 = static_cast<unsigned char>(s[pos]);
@@ -699,7 +699,7 @@ namespace {
             const auto b2 = static_cast<unsigned char>(s[pos + 2]);
             if (is_utf8_cont(b1) && is_utf8_cont(b2)) {
                 if (b0 == 0xEF && b1 == 0xBF && (b2 == 0xBE || b2 == 0xBF)) {
-                    return -3; // U+FFFE / U+FFFF запрещены в XML 1.0 Char
+                    return -3; // U+FFFE / U+FFFF are forbidden in XML 1.0 Char
                 }
                 return 3;
             }
@@ -707,7 +707,7 @@ namespace {
         return 0;
     }
     if (b0 == 0xED) {
-        // Только U+D000..U+D7FF (b1 в 0x80..0x9F); U+D800..U+DFFF — запрещённые UTF-16-суррогаты
+        // Only U+D000..U+D7FF (b1 in 0x80..0x9F); U+D800..U+DFFF are forbidden UTF-16 surrogates
         if (pos + 2 < n) {
             const auto b1 = static_cast<unsigned char>(s[pos + 1]);
             const auto b2 = static_cast<unsigned char>(s[pos + 2]);
@@ -745,7 +745,7 @@ namespace {
     return 0;
 }
 
-// Длина максимального невалидного подпути (Unicode maximal subpart), начинающегося в pos
+// Length of the maximal invalid subpart (Unicode maximal subpart) starting at pos
 [[nodiscard]] std::size_t invalid_utf8_subpart_len(std::string_view s, std::size_t pos) noexcept {
     const std::size_t n = s.size();
     const auto b0 = static_cast<unsigned char>(s[pos]);
@@ -797,7 +797,7 @@ namespace {
     return 1;
 }
 
-// Длина валидной последовательности UTF-8 после предварительной санитизации
+// Length of a valid UTF-8 sequence after preliminary sanitization
 [[nodiscard]] std::size_t utf8_sequence_length(char c) noexcept {
     const auto uc = static_cast<unsigned char>(c);
     if (uc < 0x80) return 1;
@@ -873,7 +873,7 @@ std::string sanitize_bookmark_name(std::string_view name) {
         utf8_storage = sanitize_utf8_xml(name);
         name = utf8_storage;
     }
-    // Закладки Word не допускают управляющих символов C0 (\x01–\x1F)
+    // Word bookmarks do not allow C0 control characters (\x01–\x1F)
     bool has_c0 = false;
     for (char c : name) {
         if (is_invalid_xml_char(c)) {
@@ -898,8 +898,8 @@ std::string sanitize_bookmark_name(std::string_view name) {
     }
     if (name.empty()) return {};
 
-    // Лимит в 40 байт соблюдается, но резка выполняется по границе UTF-8 кодовой точки,
-    // чтобы не получить невалидный XML с разрезанной многобайтовой последовательностью.
+    // The 40-byte limit is enforced, but truncation is done at a UTF-8 code point boundary,
+    // to avoid producing invalid XML with a split multi-byte sequence.
     std::string res;
     res.reserve(std::min<std::size_t>(name.size(), 40));
     for (std::size_t i = 0; i < name.size(); ) {
@@ -916,7 +916,7 @@ std::string sanitize_bookmark_name(std::string_view name) {
     }
     if (!res.empty() && std::isdigit(static_cast<unsigned char>(res.front()))) {
         if (res.size() >= 40) {
-            // Убираем последнюю кодовую точку целиком, чтобы '_' уложился в лимит.
+            // Remove the last code point entirely so that '_' fits within the limit.
             std::size_t last = res.size() - 1;
             while (last > 0 && (static_cast<unsigned char>(res[last]) & 0xC0) == 0x80) {
                 --last;
@@ -1048,7 +1048,7 @@ bool validate_table_dimensions(std::size_t rows,
         return fail(std::format("table size ({}x{}) exceeds allowed limit of {} cells", rows, cols, kMaxTableCells));
     }
     const SecurityLimits effective_limits = limits ? *limits : SecurityLimits{};
-    // Минимальный объём компактного XML одной строки: <w:tr> + cols * <w:tc><w:tcPr><w:tcW .../></w:tcPr><w:p/></w:tc> + </w:tr>
+    // Minimal size of a compact single-row XML: <w:tr> + cols * <w:tc><w:tcPr><w:tcW .../></w:tcPr><w:p/></w:tc> + </w:tr>
     const std::size_t min_row_xml_bytes = 11 + 66 * cols;
     if (rows > effective_limits.max_single_part_bytes / min_row_xml_bytes) {
         return fail(std::format("table size ({}x{}) exceeds safety limit max_single_part_bytes ({} bytes)",
@@ -1302,8 +1302,8 @@ pugi::xml_node set_toggle_child(pugi::xml_node parent, const char* name, bool en
     }
     pugi::xml_node node = parent.child(name);
     if (!node) node = parent.append_child(name);
-    // Явный w:val="0"/"false"/"off" в существующем узле (например, из файла Word) означал
-    // выключенный флаг и без удаления перебивал бы включение.
+    // An explicit w:val="0"/"false"/"off" in an existing node (e.g. from a Word file) meant
+    // the flag was off and, without removal, would override enabling it.
     node.remove_attribute("w:val");
     return node;
 }
@@ -1340,9 +1340,9 @@ void init_table_structure(pugi::xml_node t, std::size_t rows, std::size_t cols) 
 
     pugi::xml_node grid = ensure_tblGrid(t);
     while (pugi::xml_node gc = grid.first_child()) grid.remove_child(gc);
-    // Суммарная ширина по умолчанию ≈ область текста A4 (450 пт). Нижний порог колонки —
-    // 180 twips (9 пт): прежний порог 720 с подъёмом до 1440 давал при cols ≥ 26 таблицы
-    // шире страницы
+    // Default total width ≈ the A4 text area (450 pt). The lower column threshold is
+    // 180 twips (9 pt): the previous threshold of 720 rising to 1440 gave tables wider than
+    // the page at cols ≥ 26
     long long default_col_w = (cols > 0) ? pt_to_twip(450.0 / static_cast<double>(cols)) : 2400;
     if (default_col_w < 180) default_col_w = 180;
     for (std::size_t c = 0; c < cols; ++c) {
@@ -1456,10 +1456,10 @@ std::string serialize_xml_doc(const pugi::xml_document& doc,
                               bool pretty_print) {
     StringXmlWriter writer;
     writer.xml.reserve(reserve_bytes);
-    // format_skip_control_chars — единая защита всего пакета от невалидных для XML 1.0 ссылок
-    // вида &#11;/&#31;. Узлы DOM хранят произвольные байты (атрибуты, docProps, колонтитулы,
-    // значения шаблонизатора); без флага pugixml сериализует C0-управляющие так, что Word
-    // отказывается открывать файл. \t, \n, \r допустимы и не затрагиваются
+    // format_skip_control_chars — a single package-wide guard against references invalid for XML 1.0
+    // such as &#11;/&#31;. DOM nodes store arbitrary bytes (attributes, docProps, headers/footers,
+    // template engine values); without the flag pugixml serializes C0 controls so that Word
+    // refuses to open the file. \t, \n, \r are allowed and unaffected
     const unsigned int flags = pugi::format_skip_control_chars |
                                (pretty_print ? pugi::format_default : pugi::format_raw);
     if (pretty_print) {
@@ -1467,9 +1467,9 @@ std::string serialize_xml_doc(const pugi::xml_document& doc,
     } else {
         doc.save(writer, "", flags);
     }
-    // Страховка на уровне сериализации всего пакета: pugixml не проверяет UTF-8 при разборе
-    // входных файлов, поэтому битые многобайтовые последовательности (суррогаты, усечённые байты,
-    // U+FFFE/U+FFFF) могли бы попасть в выходной XML из нетронутых атрибутов или загруженных узлов
+    // Package-wide serialization safeguard: pugixml does not validate UTF-8 when parsing
+    // input files, so broken multi-byte sequences (surrogates, truncated bytes,
+    // U+FFFE/U+FFFF) could enter the output XML from untouched attributes or loaded nodes
     if (!is_valid_utf8_xml(writer.xml)) {
         return sanitize_utf8_xml(writer.xml);
     }
@@ -1541,8 +1541,8 @@ bool uses_list_numbering(const pugi::xml_node& root) noexcept {
 }
 
 bool uses_dynamic_fields(const pugi::xml_node& root) noexcept {
-    // Один обход DOM: три имени полей проверяются в каждом посещённом узле
-    // (вместо трёх полных обходов через find_descendant)
+    // Single DOM traversal: three field names are checked in every visited node
+    // (instead of three full traversals via find_descendant)
     bool found = false;
     for_each_descendant(root, [&](pugi::xml_node cur) noexcept -> bool {
         const std::string_view name = cur.name();

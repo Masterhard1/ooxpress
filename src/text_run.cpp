@@ -39,9 +39,9 @@ std::string TextRun::text() const {
 
 void TextRun::set_text(std::string_view new_text) {
     if (!is_valid()) return;
-    // Встроенный NUL легален для std::string, но узлы pugixml хранят C-строки: запись молча
-    // обрезала бы текст до первого '\0'. Такая строка — ошибка вызывающего кода (бинарные данные
-    // вместо текста), поэтому вызов отклоняется, а прежнее содержимое прогона не трогается
+    // An embedded NUL is legal for std::string, but pugixml nodes store C strings: writing it would
+    // silently truncate the text at the first '\0'. Such a string is a caller error (binary data
+    // instead of text), so the call is rejected and the previous run content is left untouched
     if (report_embedded_nul(new_text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
 
@@ -61,9 +61,9 @@ void TextRun::set_text(std::string_view new_text) {
 
     if (new_text.empty()) return;
 
-    // Разбиваем входной текст на сегменты по '\n' и '\t', отбрасывая '\r' (нормализация CRLF),
-    // управляющие символы, недопустимые в XML 1.0, и заменяя битые UTF-8 последовательности на U+FFFD
-    // (иначе Word/MSXML отказываются открывать файл).
+    // Split the input text into segments by '\n' and '\t', dropping '\r' (CRLF normalization),
+    // control characters not allowed in XML 1.0, and replacing broken UTF-8 sequences with U+FFFD
+    // (otherwise Word/MSXML refuse to open the file).
     std::string utf8_storage;
     std::string_view clean_text = new_text;
     if (!is_valid_utf8_xml(new_text)) {
@@ -541,8 +541,8 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
     while (pugi::xml_node t = node.child("w:t")) node.remove_child(t);
     pugi::xml_node s = ensure_child(node, "w:sym");
     set_attr_utf8(s, "w:font", font_name);
-    // w:char — ST_ShortHexNumber (1..4 шестнадцатеричных цифры): нешестнадцатеричные символы
-    // входа отбрасываются, длина ограничивается четырьмя, регистр нормализуется в верхний
+    // w:char — ST_ShortHexNumber (1..4 hex digits): non-hex input characters
+    // are dropped, the length is limited to four, and case is normalized to upper
     std::string ch;
     ch.reserve(4);
     for (const char c : clean_hex(char_hex)) {
@@ -551,7 +551,7 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
         if (!std::isxdigit(uc)) continue;
         ch.push_back(static_cast<char>(std::toupper(uc)));
     }
-    if (ch.empty()) ch = "0020"; // w:char обязателен по схеме; пустой вход даёт пробел
+    if (ch.empty()) ch = "0020"; // w:char is required by the schema; empty input yields a space
     ensure_attr(s, "w:char").set_value(ch.c_str());
 }
 

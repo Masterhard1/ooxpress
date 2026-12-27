@@ -41,8 +41,8 @@ int main() {
     docxlite::Document doc;
     doc.create_empty();
 
-    // 1. Свойства абзаца и проверка XSD-порядка в <w:pPr>
-    auto p = doc.add_paragraph("1. Архитектура подсистемы");
+    // 1. Paragraph properties and XSD ordering check in <w:pPr>
+    auto p = doc.add_paragraph("1. Subsystem architecture");
     p.set_indent(18.0, 12.0, 24.0);
     p.set_alignment(docxlite::Alignment::Justify);
     p.set_spacing(12.0, 6.0, 1.25);
@@ -77,14 +77,14 @@ int main() {
         prev_rank = current_rank;
     }
 
-    // 2. Закладки (Bookmarks) и внутренние/внешние гиперссылки
+    // 2. Bookmarks and internal/external hyperlinks
     const int bm_id = doc.add_bookmark(p, "sec_architecture");
     TEST_CHECK(bm_id > 0);
 
-    auto p_links = doc.add_paragraph("См. также: ");
-    doc.add_internal_hyperlink(p_links, "Перейти к архитектуре", "sec_architecture", {}, "Внутренний переход");
+    auto p_links = doc.add_paragraph("See also: ");
+    doc.add_internal_hyperlink(p_links, "Go to architecture", "sec_architecture", {}, "Internal link");
     p_links.add_run(" | ");
-    doc.add_hyperlink(p_links, "Стандарт ECMA-376", "https://www.ecma-international.org", {}, "Официальный сайт");
+    doc.add_hyperlink(p_links, "ECMA-376 standard", "https://www.ecma-international.org", {}, "Official website");
 
     auto bookmarks = doc.bookmarks();
     TEST_CHECK(bookmarks.size() == 1);
@@ -94,7 +94,7 @@ int main() {
     auto links = doc.hyperlinks();
     TEST_CHECK(links.size() == 2);
     TEST_CHECK(links[0].anchor == "sec_architecture");
-    TEST_CHECK(links[0].text == "Перейти к архитектуре");
+    TEST_CHECK(links[0].text == "Go to architecture");
     TEST_CHECK(links[1].url == "https://www.ecma-international.org");
     TEST_CHECK(!links[1].relationship_id.empty());
 

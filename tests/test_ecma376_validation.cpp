@@ -5,7 +5,7 @@
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
@@ -43,7 +43,7 @@ void check(bool cond, const char* expr, int line, std::string_view detail = "") 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 #define TEST_CHECK_MSG(cond, msg) check((cond), #cond, __LINE__, (msg))
 
-// Ранжирование тегов внутри <w:rPr> согласно ECMA-376 Part 1 (CT_RPr)
+// Tag ranking inside <w:rPr> per ECMA-376 Part 1 (CT_RPr)
 int rank_rPr(std::string_view name) noexcept {
     if (name == "w:rStyle")          return 10;
     if (name == "w:rFonts")          return 20;
@@ -88,7 +88,7 @@ int rank_rPr(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <w:pPr> согласно ECMA-376 Part 1 (CT_PPr)
+// Tag ranking inside <w:pPr> per ECMA-376 Part 1 (CT_PPr)
 int rank_pPr(std::string_view name) noexcept {
     if (name == "w:pStyle")              return 10;
     if (name == "w:keepNext")            return 20;
@@ -129,7 +129,7 @@ int rank_pPr(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <w:tcPr> согласно ECMA-376 Part 1 (CT_TcPr)
+// Tag ranking inside <w:tcPr> per ECMA-376 Part 1 (CT_TcPr)
 int rank_tcPr(std::string_view name) noexcept {
     if (name == "w:cnfStyle")      return 10;
     if (name == "w:tcW")           return 20;
@@ -152,7 +152,7 @@ int rank_tcPr(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <w:tblPr> согласно ECMA-376 Part 1 (CT_TblPr)
+// Tag ranking inside <w:tblPr> per ECMA-376 Part 1 (CT_TblPr)
 int rank_tblPr(std::string_view name) noexcept {
     if (name == "w:tblStyle")            return 10;
     if (name == "w:tblpPr")              return 20;
@@ -175,7 +175,7 @@ int rank_tblPr(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <w:sectPr> согласно ECMA-376 Part 1 (CT_SectPr)
+// Tag ranking inside <w:sectPr> per ECMA-376 Part 1 (CT_SectPr)
 int rank_sectPr(std::string_view name) noexcept {
     if (name == "w:headerReference") return 10;
     if (name == "w:footerReference") return 20;
@@ -202,7 +202,7 @@ int rank_sectPr(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <Properties> (docProps/app.xml) согласно shared-documentPropertiesExtended.xsd
+// Tag ranking inside <Properties> (docProps/app.xml) per shared-documentPropertiesExtended.xsd
 int rank_app_props(std::string_view name) noexcept {
     if (name == "Template")             return 10;
     if (name == "Manager")              return 20;
@@ -234,7 +234,7 @@ int rank_app_props(std::string_view name) noexcept {
     return 999;
 }
 
-// Ранжирование тегов внутри <c:pieChart> согласно dml-chart.xsd (CT_PieChart)
+// Tag ranking inside <c:pieChart> per dml-chart.xsd (CT_PieChart)
 int rank_pie_chart(std::string_view name) noexcept {
     if (name == "c:varyColors")    return 10;
     if (name == "c:ser")           return 20;
@@ -307,7 +307,7 @@ void validate_xml_tree_ecma376(const pugi::xml_document& doc, std::string_view p
 }
 
 #ifndef _WIN32
-// Безопасный запуск внешнего процесса через fork + execvp без интерпретатора командной оболочки (защита от Command Injection)
+// Safe launch of an external process via fork + execvp without a shell interpreter (Command Injection protection)
 int run_process_no_shell(const char* prog, const std::vector<std::string>& args) {
     pid_t pid = fork();
     if (pid < 0) return -1;
@@ -428,7 +428,7 @@ int main() {
     tbl.cell(2, 2).set_text("99.9%");
     TEST_CHECK(tbl.merge_cells_vertical(0, 1, 2));
 
-    // TextBox с таблицей (проверяем, что w:txbxContent оканчивается на <w:p>)
+    // TextBox with a table (check that w:txbxContent ends with <w:p>)
     TextBox tb = doc.add_text_box({.width_pt = 260.0, .height_pt = 90.0});
     tb.add_paragraph("Box Header", {.bold = true});
     Table tb_tbl = tb.add_table(1, 2);
@@ -457,7 +457,7 @@ int main() {
     bar_chart.series.push_back({"Throughput", {120.0, 185.0, 240.0}});
     doc.add_chart(bar_chart);
 
-    // Круговая диаграмма — проверяет порядок c:varyColors -> c:ser -> c:firstSliceAng по dml-chart.xsd
+    // Pie chart — checks the order c:varyColors -> c:ser -> c:firstSliceAng per dml-chart.xsd
     ChartData pie_chart;
     pie_chart.title = "Workload Share";
     pie_chart.type = ChartType::Pie;
@@ -465,7 +465,7 @@ int main() {
     pie_chart.series.push_back({"Share", {50.0, 35.0, 15.0}});
     doc.add_chart(pie_chart);
 
-    // Встроенное PNG-изображение — проверяет совместимость ZIP-записи медиафайла с Word и LibreOffice
+    // Embedded PNG image — checks compatibility of the media ZIP entry with Word and LibreOffice
     constexpr std::uint8_t kTinyPng[] = {
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -523,13 +523,13 @@ int main() {
         }
     }
 
-    // Проверяем все диаграммы word/charts/*.xml (включая c:pieChart XSD sequence) и флаги ZIP-записей
+    // Check all charts word/charts/*.xml (including the c:pieChart XSD sequence) and ZIP entry flags
     const mz_uint total_entries = mz_zip_reader_get_num_files(&zip);
     int validated_charts = 0;
     for (mz_uint i = 0; i < total_entries; ++i) {
         mz_zip_archive_file_stat st{};
         if (mz_zip_reader_file_stat(&zip, i, &st)) {
-            // Защита от несовместимой с Word/LibreOffice комбинации STORED (method=0) + Data Descriptor (0x0008)
+            // Protection against the Word/LibreOffice-incompatible combination STORED (method=0) + Data Descriptor (0x0008)
             TEST_CHECK_MSG(!(st.m_method == 0 && (st.m_bit_flag & 0x0008)),
                            std::string("STORED + Data Descriptor on ") + st.m_filename);
             std::string_view fname(st.m_filename);

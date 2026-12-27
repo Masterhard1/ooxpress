@@ -16,11 +16,11 @@ class Document;
 
 DOCXLITE_SUPPRESS_C4251_PUSH
 
-// Полноценный контейнер верхнего или нижнего колонтитула (<w:hdr> / <w:ftr>)
+// Full-featured header or footer container (<w:hdr> / <w:ftr>)
 class DOCXLITE_API HeaderFooter {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
-    std::uint64_t m_dom_epoch = 0; // Эпоха DOM при создании (см. DocumentAnchor::dom_epoch)
+    std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
 
 public:
     HeaderFooter() noexcept = default;
@@ -43,16 +43,16 @@ public:
     void clear();
 
     [[nodiscard]] std::vector<Paragraph> paragraphs() const;
-    // Добавляет абзац в конец колонтитула. Текст со встроенным '\0' — некорректный аргумент:
-    // абзац не создаётся, возвращается невалидный Paragraph и ErrorCode::InvalidArgument
+    // Appends a paragraph to the end of the header/footer. Text with an embedded '\0' is an invalid argument:
+    // no paragraph is created, an invalid Paragraph is returned and ErrorCode::InvalidArgument is set
     Paragraph add_paragraph(std::string_view text = "", const TextStyle& style = {});
 
     [[nodiscard]] std::vector<Table> tables() const;
-    // Добавляет таблицу в конец колонтитула; за ней добавляется замыкающий пустой <w:p>,
-    // как того требует Word для истории, оканчивающейся таблицей
+    // Appends a table to the end of the header/footer; a trailing empty <w:p> is added after it,
+    // as Word requires for a story that ends with a table
     Table add_table(size_t rows, size_t cols);
 
-    // Добавление абзаца с динамической нумерацией (например, "Страница " / " из ")
+    // Adds a paragraph with dynamic page numbering (e.g. "Page " / " of ")
     Paragraph add_page_number(Alignment align = Alignment::Right,
                               std::string_view prefix = "",
                               std::string_view infix = "",

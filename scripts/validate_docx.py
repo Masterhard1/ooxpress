@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Автоматический валидатор пакетов .docx для CI/CD пайплайна DocxLite:
-1. Всегда проверяет целостность ZIP-контейнера, защиту от Zip Slip, наличие
-   обязательных OPC-частей и синтаксическую корректность всех XML/.rels-файлов
-   средствами стандартной библиотеки Python (даже если xmllint не установлен).
-2. Прогоняет все XML-файлы внутри архива через `xmllint --noout` (и `--schema`,
-   если передан каталог с официальными XSD-схемами ECMA-376 Transitional).
-3. Выполняет Headless-конвертацию в PDF через `libreoffice --headless --convert-to pdf`
-   и проверяет код возврата, заголовок `%PDF-` и ненулевой размер PDF.
+Automatic .docx package validator for the DocxLite CI/CD pipeline:
+1. Always checks ZIP container integrity, Zip Slip protection, presence of
+   mandatory OPC parts, and syntax validity of all XML/.rels files
+   using the Python standard library (even if xmllint is not installed).
+2. Runs all XML files inside the archive through `xmllint --noout` (and `--schema`,
+   if a directory with the official ECMA-376 Transitional XSD schemas is passed).
+3. Performs headless PDF conversion via `libreoffice --headless --convert-to pdf`
+   and checks the exit code, the `%PDF-` header, and a non-zero PDF size.
 """
 
 import argparse
@@ -29,7 +29,7 @@ MANDATORY_OPC_FILES = [
     "word/_rels/document.xml.rels",
 ]
 
-# Сопоставление частей пакета .docx с корневыми XSD-схемами ECMA-376 4th/5th Edition
+# Mapping of .docx package parts to root ECMA-376 4th/5th Edition XSD schemas
 XSD_PART_MAPPING = {
     "[Content_Types].xml": "opc-contentTypes.xsd",
     "_rels/.rels": "opc-relationships.xsd",
@@ -47,7 +47,7 @@ XSD_PART_MAPPING = {
 
 
 def _is_safe_zip_member(name: str) -> bool:
-    """Проверяет имя записи ZIP на отсутствие Zip Slip / Path Traversal."""
+    """Checks a ZIP entry name for absence of Zip Slip / Path Traversal."""
     if not name or "\x00" in name or "\\" in name or ":" in name:
         return False
     if name.startswith("/"):
@@ -59,7 +59,7 @@ def _is_safe_zip_member(name: str) -> bool:
 
 
 def _safe_extract_zip(zf: zipfile.ZipFile, dest_dir: Path) -> bool:
-    """Безопасно извлекает архив, блокируя попытки записи за пределы dest_dir."""
+    """Safely extracts the archive, blocking write attempts outside dest_dir."""
     dest_root = dest_dir.resolve()
     for info in zf.infolist():
         if not _is_safe_zip_member(info.filename):
@@ -95,7 +95,7 @@ def validate_zip_and_xml(
     with tempfile.TemporaryDirectory(prefix="docxlite_xsd_") as tmp_dir:
         tmp_path = Path(tmp_dir)
 
-        # 1. Обязательная проверка ZIP-контейнера и структуры OPC (выполняется всегда, независимо от xmllint)
+        # 1. Mandatory ZIP container and OPC structure check (always runs, regardless of xmllint)
         try:
             with zipfile.ZipFile(docx_path, "r") as zf:
                 bad_file = zf.testzip()
@@ -121,7 +121,7 @@ def validate_zip_and_xml(
             print(f"[ERROR] Invalid ZIP archive {docx_path}: {exc}", file=sys.stderr)
             return False
 
-        # 2. Базовая проверка well-formed XML для всех .xml и .rels через встроенный парсер Python
+        # 2. Basic well-formed XML check for all .xml and .rels via the built-in Python parser
         xml_files: list[tuple[Path, str]] = []
         for root, _, files in os.walk(tmp_path):
             for fname in sorted(files):
@@ -139,7 +139,7 @@ def validate_zip_and_xml(
                     return False
                 xml_files.append((full_path, rel_path))
 
-        # 3. Расширенная валидация через xmllint (+ XSD-схемы, если указан --xsd-dir)
+        # 3. Extended validation via xmllint (+ XSD schemas if --xsd-dir is given)
         if not xmllint_bin:
             print(f"[WARN] xmllint not found in PATH; built-in ZIP & XML checks passed for {docx_path.name}.")
             return True

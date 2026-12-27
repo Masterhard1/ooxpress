@@ -1,14 +1,14 @@
-// Регрессионные тесты на исправления 4-го раунда аудита (CORRECTIONS.md, пункты 4-8):
-//   - Пункт 4: Second-Order Template Injection в табличном Mail Merge (fallback-ключи)
-//     и в DrawingML/VML (однопроходный матчинг по непересекающимся позициям);
-//   - Пункт 5: кросс-документный Paragraph — все методы Document возвращают ошибку
-//     и не мутируют чужой DOM;
-//   - Пункт 6: uid-счётчик учитывает числовой индекс Target вторичных .rels; диаграммы
-//     колонтитулов переживают round-trip; .rels колонтитула в подкаталоге находятся;
-//   - Пункт 7: вложенная таблица ≥8 строк + set_text — без UAF; is_valid() обёрток
-//     удалённых узлов — false, чужие обёртки остаются валидными;
-//   - Пункт 8: ODR-изоляция pugixml/miniz — проверки линковки (см. tmp-проект consumer),
-//     здесь не тестируется.
+// Regression tests for fixes of the 4th audit round (CORRECTIONS.md, items 4-8):
+//   - Item 4: Second-Order Template Injection in table Mail Merge (fallback keys)
+//     and in DrawingML/VML (single-pass matching over non-overlapping positions);
+//   - Item 5: cross-document Paragraph — all Document methods return an error
+//     and do not mutate another DOM;
+//   - Item 6: the uid counter accounts for the numeric Target index of secondary .rels; charts
+//     of headers/footers survive a round-trip; header .rels in a subdirectory are found;
+//   - Item 7: nested table of >= 8 rows + set_text — no UAF; is_valid() of wrappers over
+//     removed nodes is false, other wrappers remain valid;
+//   - Item 8: ODR isolation of pugixml/miniz — link checks (see the tmp consumer project),
+//     not tested here.
 #include "docxlite/docxlite.hpp"
 #include "pugixml.hpp"
 #include "docxlite_miniz_prefix.h"
@@ -164,7 +164,7 @@ std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
 
-// ——— Пункт 4a: fallback-ключи Mail Merge не прогоняются повторно по подставленным значениям ———
+// ——— Item 4a: Mail Merge fallback keys are not re-run over substituted values ———
 
 void run_mail_merge_no_second_order() {
     std::printf("-- mail merge: no second-order injection via fallback keys\n");
@@ -187,21 +187,21 @@ void run_mail_merge_no_second_order() {
 
     const std::string email_text = t.cell(1, 0).text();
     const std::string domain_text = t.cell(1, 1).text();
-    // Значение подстановки не пересканируется: «ceo@domain.com» не превращается в «ceoINJECTED.com»
+    // The substitution value is not re-scanned: "ceo@domain.com" does not turn into "ceoINJECTED.com"
     TEST_CHECK(email_text.find("ceo@domain.com") != std::string::npos);
     TEST_CHECK(email_text.find("ceoINJECTED.com") == std::string::npos);
-    // Литеральный fallback-ключ в соседней ячейке по-прежнему заменяется независимо
+    // A literal fallback key in the neighboring cell is still replaced independently
     TEST_CHECK(domain_text.find("INJECTED") != std::string::npos);
 }
 
-// ——— Пункт 4b: DrawingML/VML — однопроходный матчинг, значение не раскрывается повторно ———
+// ——— Item 4b: DrawingML/VML — single-pass matching, a value is not expanded again ———
 
 void run_drawing_vml_no_second_order() {
     std::printf("-- drawing/vml: single-pass replacement, no chained expansion\n");
     docxlite::Document doc;
     docxlite::Paragraph p = doc.add_paragraph("body");
 
-    // White-box: добавляем в тело минимальный DrawingML с <a:t> и VML <v:textpath>
+    // White-box: add minimal DrawingML with <a:t> and VML <v:textpath> to the body
     pugi::xml_node body = doc.paragraphs().empty()
         ? pugi::xml_node{}
         : pugi::xml_node{static_cast<pugi::xml_node_struct*>(p.raw_handle().internal_ptr)}.parent();
@@ -229,14 +229,14 @@ void run_drawing_vml_no_second_order() {
     });
     TEST_CHECK(ops >= 2);
 
-    // Значение {{k1}} содержит {{k2}} — повторного раскрытия быть не должно
+    // The value {{k1}} contains {{k2}} — there must be no re-expansion
     const std::string a_text = a_t.text().as_string();
     TEST_CHECK(a_text == "shape:value-with-{{k2}}");
     const std::string tp_text = v_textpath.attribute("string").as_string();
     TEST_CHECK(tp_text == "watermark:value-with-{{k2}}");
 }
 
-// ——— Пункт 5: кросс-документный Paragraph отклоняется, чужой DOM не мутируется ———
+// ——— Item 5: a cross-document Paragraph is rejected, the foreign DOM is not mutated ———
 
 void run_cross_document_paragraph_rejected() {
     std::printf("-- cross-document paragraph is rejected with InvalidArgument\n");
@@ -259,22 +259,22 @@ void run_cross_document_paragraph_rejected() {
     TEST_CHECK(doc1.last_error_code() == docxlite::ErrorCode::InvalidArgument);
     TEST_CHECK(doc2.last_error_code() == docxlite::ErrorCode::Success);
 
-    // Чужой DOM не изменился
+    // The foreign DOM did not change
     const docxlite::Paragraph p2_after = doc2.paragraphs().front();
     TEST_CHECK(p2_after.text() == "doc2-p");
     TEST_CHECK(p2_after.runs().size() == runs_before);
 
-    // Чужой документ сохраняется без висячих ссылок
+    // The foreign document saves without dangling references
     TEST_CHECK(!save_to_u8(doc2).empty());
 }
 
-// ——— Пункт 6: колонтитул в подкаталоге, uid по Target, диаграмма вторичной части ———
+// ——— Item 6: header in a subdirectory, uid by Target, secondary part chart ———
 
 void run_secondary_parts_load_save() {
     std::printf("-- subdir header rels, uid from Target index, chart round-trip\n");
 
-    // Колонтитул лежит в word/headers/, его .rels — в word/headers/_rels/,
-    // связи: rId1 -> media/image100.png, rId2 -> ../charts/chart1.xml
+    // The header lives in word/headers/, its .rels — in word/headers/_rels/,
+    // relationships: rId1 -> media/image100.png, rId2 -> ../charts/chart1.xml
     const std::string header_rels = std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Relationships xmlns=\"{}\">"
@@ -367,8 +367,8 @@ void run_secondary_parts_load_save() {
     TEST_CHECK(doc.open_from_memory(archive));
     TEST_CHECK(doc.header().text().find("SubDirHeader") != std::string::npos);
 
-    // uid-счётчик продвинут числовым индексом Target (image100): новая картинка
-    // получает image101, а не затирает word/media/image100.png колонтитула
+    // The uid counter advanced by the numeric index of Target (image100): a new image
+    // gets image101 rather than overwriting the header's word/media/image100.png
     const auto paras = doc.paragraphs();
     TEST_CHECK(!paras.empty());
     TEST_CHECK(doc.add_image_from_memory(paras.front(), kMinimalPng, sizeof(kMinimalPng), "png", 32.0, 32.0));
@@ -377,16 +377,16 @@ void run_secondary_parts_load_save() {
     TEST_CHECK(!out.empty());
     const auto entries = list_entries(out);
 
-    // .rels колонтитула в подкаталоге найдены и сохранены
+    // Header .rels in a subdirectory are found and saved
     TEST_CHECK(has_entry(entries, "word/headers/_rels/header1.xml.rels"));
     TEST_CHECK(count_entries_named(entries, "word/media/image100.png") == 1);
     TEST_CHECK(has_entry(entries, "word/media/image101.png"));
 
-    // Картинка колонтитула не перезаписана
+    // The header image is not overwritten
     const std::string image100 = extract_part(out, "word/media/image100.png");
     TEST_CHECK(image100 == png_bytes);
 
-    // Диаграмма вторичной части пережила round-trip: часть, Override и связь на месте
+    // The secondary part chart survived the round-trip: part, Override, and relationship are in place
     TEST_CHECK(has_entry(entries, "word/charts/chart1.xml"));
     const std::string ct = extract_part(out, "[Content_Types].xml");
     TEST_CHECK(ct.find("/word/charts/chart1.xml") != std::string::npos);
@@ -396,7 +396,7 @@ void run_secondary_parts_load_save() {
     TEST_CHECK(out_header.find("SubDirHeader") != std::string::npos);
 }
 
-// ——— Пункт 7a: вложенная таблица ≥8 строк + set_text — без UAF, кэш сброшен ———
+// ——— Item 7a: nested table of >= 8 rows + set_text — no UAF, cache reset ———
 
 void run_nested_table_set_text_no_uaf() {
     std::printf("-- nested table >=8 rows + cell set_text: no UAF, cache invalidated\n");
@@ -407,21 +407,21 @@ void run_nested_table_set_text_no_uaf() {
     for (std::size_t r = 0; r < 8; ++r) {
         inner.cell(r, 0).set_text(std::format("inner-row-{}", r));
     }
-    // Прогрев кэша структуры таблиц (порог 8 строк)
+    // Warm up the table structure cache (threshold 8 rows)
     TEST_CHECK(inner.cell(7, 0).text().find("inner-row-7") != std::string::npos);
     TEST_CHECK(inner.cell(3, 0).text().find("inner-row-3") != std::string::npos);
 
-    // Удаление поддерева с закэшированной вложенной таблицей
+    // Removing a subtree with a cached nested table
     outer.cell(0, 0).set_text("replaced");
 
-    // Кэш сброшен: обращения идут по DOM и не падают, содержимое корректно
+    // The cache is reset: accesses go via the DOM and do not crash, content is correct
     TEST_CHECK(outer.cell(0, 0).text().find("replaced") != std::string::npos);
     TEST_CHECK(doc.tables().size() == 1);
     TEST_CHECK(doc.tables().front().cell(0, 0).text().find("replaced") != std::string::npos);
     TEST_CHECK(doc.paragraphs().front().text() == "before");
 }
 
-// ——— Пункт 7b: is_valid() обёрток удалённых узлов — false, чужие обёртки валидны ———
+// ——— Item 7b: is_valid() of wrappers over removed nodes is false, other wrappers are valid ———
 
 void run_wrapper_validity_after_removals() {
     std::printf("-- wrapper validity: removed nodes invalid, unrelated wrappers valid\n");
@@ -432,10 +432,10 @@ void run_wrapper_validity_after_removals() {
     TEST_CHECK(p_removed.is_valid() && p_keep.is_valid());
 
     TEST_CHECK(doc.remove_paragraph(p_removed));
-    TEST_CHECK(!p_removed.is_valid());   // обёртка удалённого узла
-    TEST_CHECK(p_keep.is_valid());       // чужая обёртка не задета
+    TEST_CHECK(!p_removed.is_valid());   // wrapper of a removed node
+    TEST_CHECK(p_keep.is_valid());       // the other wrapper is not affected
 
-    // Таблица: строка и вся таблица
+    // Table: a row and the whole table
     docxlite::Table t = doc.add_table(3, 1);
     for (std::size_t r = 0; r < 3; ++r) {
         t.cell(r, 0).set_text(std::format("row{}", r));
@@ -443,23 +443,23 @@ void run_wrapper_validity_after_removals() {
     docxlite::TableRow row0 = t.rows().front();
     TEST_CHECK(row0.is_valid());
     TEST_CHECK(t.remove_row(0));
-    TEST_CHECK(!row0.is_valid());        // обёртка удалённой строки
+    TEST_CHECK(!row0.is_valid());        // wrapper of a removed row
 
     TEST_CHECK(doc.remove_table(t));
-    TEST_CHECK(!t.is_valid());           // обёртка удалённой таблицы
+    TEST_CHECK(!t.is_valid());           // wrapper of a removed table
 
-    // clear(): все обёртки тела инвалидируются
+    // clear(): all body wrappers are invalidated
     docxlite::Paragraph before_clear = doc.paragraphs().front();
     TEST_CHECK(before_clear.is_valid());
     doc.clear();
     TEST_CHECK(!before_clear.is_valid());
 
-    // Обёртки, созданные после удаления, валидны
+    // Wrappers created after removal are valid
     docxlite::Paragraph fresh = doc.add_paragraph("fresh");
     TEST_CHECK(fresh.is_valid());
     TEST_CHECK(fresh.text() == "fresh");
 
-    // Document::clear не затронул новый документ и его обёртки
+    // Document::clear did not affect the new document and its wrappers
     docxlite::Document other;
     docxlite::Paragraph other_p = other.add_paragraph("other");
     TEST_CHECK(other_p.is_valid());

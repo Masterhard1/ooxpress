@@ -34,10 +34,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# clang-cl при /W4 включает -Wmissing-designated-field-initializers: частичная инициализация
-# designated-initializer'ами, когда остальные поля имеют default member initializers, — валидный
-# C++20. Предупреждение подавляется по той же причине, что и -Wno-missing-field-initializers
-# в GCC/Clang-ветке ниже
+# clang-cl with /W4 enables -Wmissing-designated-field-initializers: partial initialization
+# by designated-initializers when the remaining fields have default member initializers is valid
+# C++20. The warning is suppressed for the same reason as -Wno-missing-field-initializers
+# in the GCC/Clang branch below
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     set(DOCXLITE_CLANGCL_SUPPRESS_OPTIONS /clang:-Wno-missing-designated-field-initializers)
 else()
@@ -46,14 +46,14 @@ endif()
 
 
 
-# PROJECT_IS_TOP_LEVEL вычисляется командой project() начиная с CMake 3.21;
-# на CMake 3.20 считаем корневую сборку top-level (fallback для старых генераторов)
+# PROJECT_IS_TOP_LEVEL is computed by project() starting from CMake 3.21;
+# on CMake 3.20 we treat the root build as top-level (fallback for older generators)
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
     set(PROJECT_IS_TOP_LEVEL ON)
 endif()
 
-# Тесты, примеры и бенчмарки собираются только в корневом проекте; потребители через
-# add_subdirectory() получают чистую библиотеку без вспомогательных целей
+# Tests, examples, and benchmarks are built only in the root project; consumers via
+# add_subdirectory() get a clean library without auxiliary targets
 option(BUILD_SHARED_LIBS "Build DocxLite as a shared library (DLL / .so / .dylib)" OFF)
 
 option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ${PROJECT_IS_TOP_LEVEL})
@@ -70,9 +70,9 @@ option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsani
 
 
 
-# Библиотека использует std::shared_mutex / std::mutex: на Linux тулчейнах со старым glibc
-# статическая линковка требует флаги потоков — Threads::Threads подключается PRIVATE (CORRECTIONS.md,
-# пункт 11), поэтому find_package нужен всегда, а не только при сборке тестов
+# The library uses std::shared_mutex / std::mutex: on Linux toolchains with old glibc
+# static linking requires thread flags — Threads::Threads is linked PRIVATE (CORRECTIONS.md,
+# item 11), so find_package is needed always, not only when building tests
 find_package(Threads REQUIRED)
 
 if(DOCXLITE_BUILD_TESTS)
@@ -283,7 +283,7 @@ endif()
 
 
 
-# Изоляция заголовков: внешние потребители получают ТОЛЬКО include/
+# Header isolation: external consumers get ONLY include/
 
 target_include_directories(DocxLite
 
@@ -483,7 +483,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
 
 if(DOCXLITE_BUILD_TESTS)
 
-    # 1. Black-box тесты строго через публичный API (проверяют чистоту ABI, производительность и многопоточность)
+# 1. Black-box tests strictly through the public API (verify ABI purity, performance, and multithreading)
 
     set(DOCXLITE_PUBLIC_TEST_TARGETS
 
@@ -527,11 +527,11 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    # 2. Внутренние white-box тесты ядра (используют DOCXLITE_INTERNAL_TEST для инспекции DOM).
+# 2. Core white-box tests (use DOCXLITE_INTERNAL_TEST to inspect the DOM).
 
-    # Объектные файлы DocxLiteVendor подключаются к тестам только при BUILD_SHARED_LIBS=ON,
+# DocxLiteVendor object files are linked to tests only with BUILD_SHARED_LIBS=ON,
 
-    # так как в статической сборке они уже встроены в архив libDocxLite.a / DocxLite.lib.
+# since in a static build they are already embedded in libDocxLite.a / DocxLite.lib.
 
     set(DOCXLITE_WHITEBOX_TEST_TARGETS
 
@@ -611,7 +611,7 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    # 3. Цели фаззинга (tests/fuzz/)
+# 3. Fuzzing targets (tests/fuzz/)
 
     set(DOCXLITE_FUZZ_TARGETS
 

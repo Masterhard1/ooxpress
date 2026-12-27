@@ -1,5 +1,5 @@
-// Document и Section: ядро DOM, lifecycle, счётчики ID, ошибки, свойства,
-// секции/разрывы/параметры страницы, passthrough колонтитулов, абзацы и таблицы.
+// Document and Section: DOM core, lifecycle, ID counters, errors, properties,
+// sections/breaks/page settings, header/footer passthrough, paragraphs, and tables.
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -24,8 +24,8 @@ using namespace detail;
 
 namespace {
 
-// Ориентация страницы по <w:pgSz>: явный атрибут w:orient; если он отсутствует — по соотношению
-// сторон (сторонние генераторы не всегда пишут w:orient, задавая альбомную страницу как w > h)
+// Page orientation per <w:pgSz>: the explicit w:orient attribute; if absent — by the aspect
+// ratio (third-party generators do not always write w:orient, specifying a landscape page as w > h)
 [[nodiscard]] PageOrientation orientation_of_pg_sz(pugi::xml_node sz) noexcept {
     if (!sz) return PageOrientation::Portrait;
     if (pugi::xml_attribute orient = sz.attribute("w:orient"); !orient.empty()) {
@@ -83,7 +83,7 @@ void Section::set_page_size(PageSizePreset preset, PageOrientation orientation) 
 
 void Section::set_page_size(double width_pt, double height_pt, PageOrientation orientation) {
     if (!is_valid()) return;
-    // Отрицательные, NaN и запредельные значения клампятся в диапазон геометрии страницы
+    // Negative, NaN, and out-of-range values are clamped to the page geometry range
     width_pt = clamp_page_measure_pt(width_pt, kMinPageSizePt);
     height_pt = clamp_page_measure_pt(height_pt, kMinPageSizePt);
     pugi::xml_node sect = to_node(m_sect_handle);
@@ -136,7 +136,7 @@ void Section::set_page_margins(const PageMargins& margins) {
     if (!is_valid()) return;
     pugi::xml_node sect = to_node(m_sect_handle);
     pugi::xml_node mar = ensure_child(sect, "w:pgMar");
-    // Отрицательные, NaN и запредельные значения клампятся: поля — в [0 .. kMaxPageGeometryPt] pt
+    // Negative, NaN, and out-of-range values are clamped: margins — to [0 .. kMaxPageGeometryPt] pt
     const auto margin_twips = [](double pt) noexcept {
         return pt_to_twip(clamp_page_measure_pt(pt, kMinPageMarginPt));
     };
@@ -202,7 +202,7 @@ ColumnsConfig Section::columns() const {
     if (!is_valid()) return res;
     pugi::xml_node cols = to_node(m_sect_handle).child("w:cols");
     if (!cols) return res;
-    // w:sep / w:equalWidth — ST_OnOff атрибуты: допускают "1"/"0", "true"/"false", "on"/"off"
+    // w:sep / w:equalWidth are ST_OnOff attributes: they allow "1"/"0", "true"/"false", "on"/"off"
     auto attribute_toggle = [](pugi::xml_attribute a, bool default_val) noexcept {
         if (!a) return default_val;
         std::string_view v = a.as_string();
@@ -302,7 +302,7 @@ bool Section::different_first_page() const noexcept {
 
 Document::Document() : m_impl(std::make_unique<Impl>()) {
     m_impl->m_self = this;
-    create_empty(); // create_empty() сам вызывает reset_state() -> rotate_anchor() ровно 1 раз
+    create_empty(); // create_empty() itself calls reset_state() -> rotate_anchor() exactly once
 }
 
 Document::~Document() {
@@ -334,9 +334,9 @@ detail::DocumentAnchor Document::self_anchor() const noexcept {
     return m_impl ? m_impl->m_active_anchor : detail::DocumentAnchor{};
 }
 
-// Мост между Table (table.cpp) и Document::Impl: полное определение PIMPL — в detail/document_impl.hpp
+// Bridge between Table (table.cpp) and Document::Impl: the full PIMPL definition is in detail/document_impl.hpp
 detail::TableStructureCache* detail::table_structure_cache(Document* doc) noexcept {
-    // moved-from Document (m_impl == nullptr) и документы без Impl кэша не имеют
+    // A moved-from Document (m_impl == nullptr) and documents without an Impl have no cache
     return (doc && doc->m_impl) ? &doc->m_impl->m_table_cache : nullptr;
 }
 
@@ -424,9 +424,9 @@ std::string Document::last_error() const {
 
 ErrorCode Document::last_error_code() const noexcept {
     if (!m_impl) return ErrorCode::InvalidArgument;
-    // Неблокирующее чтение: код дублируется в атомарном поле (см. m_last_error_code),
-    // set_error() публикует его с release, здесь читаем с acquire. Гонки данных нет;
-    // при одновременной записи допустим лишь устаревший код диагностического геттера
+    // Non-blocking read: the code is duplicated in an atomic field (see m_last_error_code),
+    // set_error() publishes it with release, here we read with acquire. There is no data race;
+    // under a concurrent write, only a stale code from the diagnostic getter is possible
     return m_impl->m_last_error_code.load(std::memory_order_acquire);
 }
 
@@ -471,7 +471,7 @@ bool Document::list_numid_is_numbered(int num_id) const {
             }
         }
     }
-    // Без numbering.xml дефолтный numbering.xml DocxLite использует numId 1 = bullet, 2 = decimal
+    // Without numbering.xml, the default numbering.xml of DocxLite uses numId 1 = bullet, 2 = decimal
     return num_id == 2;
 }
 
@@ -574,13 +574,13 @@ void Document::clear() {
     for (pugi::xml_node c = m_impl->m_body.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
         if (c != sect) {
-            // Tombstone для каждого удалённого поддерева: обёртки на его узлы невалидны
+            // Tombstone for every removed subtree: wrappers on its nodes are invalid
             anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), c);
             m_impl->m_body.remove_child(c);
         }
         c = next;
     }
-    // Удалены все таблицы тела документа (sectPr сохранён — кэш sectPr не трогаем)
+    // All tables of the document body have been removed (sectPr is preserved — the sectPr cache is not touched)
     m_impl->m_table_cache.clear();
 }
 
@@ -610,9 +610,9 @@ void Document::add_section_break(SectionBreakType type) {
     sort_sect_pr(prev_sect);
     sort_pPr(pPr);
 
-    // Изолируем колонтитулы новой секции от предыдущей: убираем скопированные ссылки
-    // w:headerReference/w:footerReference из body_sect. По ECMA-376 новая секция визуально
-    // наследует их ("Link to Previous"), а при явном вызове header()/footer() получит свой XML.
+    // Isolate the new section's headers/footers from the previous one: remove the copied
+    // w:headerReference/w:footerReference from body_sect. Per ECMA-376 the new section visually
+    // inherits them ("Link to Previous"), and on an explicit header()/footer() call gets its own XML.
     for (pugi::xml_node c = body_sect.first_child(); c;) {
         pugi::xml_node next = c.next_sibling();
         std::string_view cname = c.name();
@@ -732,8 +732,8 @@ bool Document::different_first_page() const noexcept {
 
 void Document::set_different_odd_even_pages(bool different) {
     if (!m_impl) return;
-    // evenAndOddHeaders живёт в word/settings.xml (см. write_to_zip_writer) — в w:sectPr ему нечего
-    // делать, поэтому правка секций здесь не требуется: флаг применяется при сохранении
+    // evenAndOddHeaders lives in word/settings.xml (see write_to_zip_writer) — it has no place in w:sectPr,
+    // so no section editing is needed here: the flag is applied on save
     m_impl->m_different_odd_even = different;
 }
 
@@ -761,8 +761,8 @@ std::vector<Paragraph> Document::paragraphs() const {
 
 Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!m_impl) return Paragraph{};
-    // Текст со встроенным NUL — некорректный аргумент: вызов отклоняется целиком (невалидный
-    // Paragraph + ErrorCode::InvalidArgument), абзац не создаётся — как и add_table(0, 0)
+    // Text with an embedded NUL is an invalid argument: the call is rejected entirely (invalid
+    // Paragraph + ErrorCode::InvalidArgument), no paragraph is created — same as add_table(0, 0)
     if (report_embedded_nul(text, m_impl->m_active_anchor)) return Paragraph{};
     m_impl->ensure_body_initialized();
     pugi::xml_node sect = m_impl->sect_pr();
@@ -777,8 +777,8 @@ Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style)
 Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string_view text, const TextStyle& style) {
     if (!m_impl) return Paragraph{};
     if (!m_impl->m_body || !target) return add_paragraph(text, style);
-    // target обязан быть прямым потомком body текущего документа: для абзаца из таблицы,
-    // колонтитула или TextBox вставка невозможна (pugixml молча вернул бы пустой узел).
+    // target must be a direct child of body of the current document: for a paragraph from a table,
+    // header/footer, or TextBox insertion is impossible (pugixml would silently return an empty node).
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
         m_impl->set_error(ErrorCode::InvalidArgument,
                           "target paragraph is not a direct child of the current document body");
@@ -793,7 +793,7 @@ Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string
 Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_view text, const TextStyle& style) {
     if (!m_impl) return Paragraph{};
     if (!m_impl->m_body || !target) return add_paragraph(text, style);
-    // См. insert_paragraph_before: target обязан быть прямым потомком body.
+    // See insert_paragraph_before: target must be a direct child of body.
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
         m_impl->set_error(ErrorCode::InvalidArgument,
                           "target paragraph is not a direct child of the current document body");
@@ -808,11 +808,11 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 bool Document::remove_paragraph(const Paragraph& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
     pugi::xml_node victim = to_node(target.raw_handle());
-    // Tombstone удалённого поддерева: обёртки на его узлы (абзац, прогоны, TextBox-таблицы)
-    // становятся невалидными (is_valid() == false)
+    // Tombstone of the removed subtree: wrappers on its nodes (paragraph, runs, TextBox tables)
+    // become invalid (is_valid() == false)
     anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
     const bool ok = m_impl->m_body.remove_child(victim);
-    // Дескриптор мог указывать на любой прямой потомок body (в т.ч. sectPr или таблицу) — сбрасываем кэши
+    // The handle could point to any direct child of body (including sectPr or a table) — reset the caches
     m_impl->invalidate_dom_caches();
     return ok;
 }
@@ -852,10 +852,10 @@ Table Document::add_table(size_t rows, size_t cols) {
 bool Document::remove_table(const Table& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
     pugi::xml_node victim = to_node(target.raw_handle());
-    // См. remove_paragraph: tombstone удалённого поддерева инвалидирует обёртки на его узлы
+    // See remove_paragraph: the tombstone of the removed subtree invalidates wrappers on its nodes
     anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
     const bool ok = m_impl->m_body.remove_child(victim);
-    // См. remove_paragraph: дескриптор мог указывать на любой прямой потомок body
+    // See remove_paragraph: the handle could point to any direct child of body
     m_impl->invalidate_dom_caches();
     return ok;
 }

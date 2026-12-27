@@ -20,7 +20,7 @@ Paragraph::Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept
 namespace {
 
 struct TextNodeSegment {
-    pugi::xml_node node; // <w:t> либо разделительный узел (<w:br/>, <w:cr/>, <w:tab/>)
+    pugi::xml_node node; // <w:t> or a separator node (<w:br/>, <w:cr/>, <w:tab/>)
     std::string text;
     std::size_t start_offset = 0;
     std::size_t end_offset = 0;
@@ -61,7 +61,7 @@ struct TextNodeSegment {
            sv.find('\r') != std::string_view::npos;
 }
 
-// Сравнивает два XML-поддерева с ограничением глубины рекурсии (защита от Stack Overflow)
+// Compares two XML subtrees with a recursion depth limit (Stack Overflow protection)
 [[nodiscard]] bool xml_nodes_equal_ignoring_lang(pugi::xml_node a,
                                                  pugi::xml_node b,
                                                  std::size_t depth = 0) noexcept {
@@ -129,7 +129,7 @@ void merge_t_nodes_in_run(pugi::xml_node r) {
     }
 }
 
-// Записывает текст в существующий <w:t>, разворачивая '\n' -> <w:br/>, '\t' -> <w:tab/> и удаляя '\r'
+// Writes text into an existing <w:t>, expanding '\n' -> <w:br/>, '\t' -> <w:tab/> and removing '\r'
 void set_t_node_text_with_controls(pugi::xml_node t_node, std::string_view text) {
     pugi::xml_node r = t_node.parent();
     if (!r) return;
@@ -181,7 +181,7 @@ void set_t_node_text_with_controls(pugi::xml_node t_node, std::string_view text)
     }
     flush_buf(!used_initial_t);
 
-    // Если исходный t_node остался пустым, а после него были вставлены <w:br/>/<w:tab/>, удаляем пустой <w:t>
+    // If the original t_node remained empty while <w:br/>/<w:tab/> were inserted after it, remove the empty <w:t>
     if (used_initial_t && std::strlen(t_node.child_value()) == 0 && t_node != cursor) {
         r.remove_child(t_node);
     }
@@ -215,8 +215,8 @@ void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
         merge_t_nodes_in_run(curr);
         pugi::xml_node next = curr.next_sibling();
 
-        // Аккумулятор: текст склеиваемых прогонов накапливается в std::string и записывается
-        // в <w:t> один раз в конце, а не копируется целиком на каждой итерации (иначе O(L·N))
+        // Accumulator: the text of merged runs is accumulated in std::string and written
+        // to <w:t> once at the end, rather than copied entirely on every iteration (otherwise O(L·N))
         std::string combined;
         bool merged_any = false;
         while (next && is_pure_text_run(next)) {
@@ -370,8 +370,8 @@ std::vector<TextRun> Paragraph::runs() const {
 
 TextRun Paragraph::add_run(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return TextRun{};
-    // Текст со встроенным NUL не записывается вовсе (см. TextRun::set_text): не оставляем
-    // в абзаце пустой прогон, а возвращаем невалидный TextRun с ErrorCode::InvalidArgument
+    // Text with an embedded NUL is not written at all (see TextRun::set_text): we do not leave
+    // an empty run in the paragraph, but return an invalid TextRun with ErrorCode::InvalidArgument
     if (report_embedded_nul(text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
@@ -385,8 +385,8 @@ bool Paragraph::remove_run(const TextRun& run) {
     if (!is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node victim = to_node(run.raw_handle());
-    // Tombstone и сброс кэша ДО remove_child: pugixml освобождает поддерево сразу при удалении.
-    // Прогон мог содержать TextBox с таблицей ≥8 строк (закэшированной)
+    // Tombstone and cache reset BEFORE remove_child: pugixml frees the subtree immediately on removal.
+    // The run could contain a TextBox with a table of >= 8 rows (cached)
     if (subtree_contains_table(victim)) {
         invalidate_table_structure_cache(document());
     }
@@ -396,7 +396,7 @@ bool Paragraph::remove_run(const TextRun& run) {
 
 void Paragraph::set_text(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return;
-    // Проверка ДО очистки содержимого: текст с NUL отклоняется, абзац не опустошается
+    // Check BEFORE clearing the content: text with NUL is rejected, the paragraph is not emptied
     if (report_embedded_nul(text, m_doc_anchor)) return;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node pPr = node.child("w:pPr");
@@ -441,8 +441,8 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     if (!is_valid() || replacements.empty()) return 0;
     pugi::xml_node node = to_node(m_handle);
 
-    // Быстрая предварительная проверка без мутации DOM: если ни один плейсхолдер не встречается в тексте абзаца,
-    // сразу выходим без лишнего coalesce_runs()
+    // Fast pre-check without mutating the DOM: if no placeholder occurs in the paragraph text,
+    // exit immediately without an extra coalesce_runs()
     std::string quick_text;
     collect_paragraph_visible_text(node, quick_text);
     if (quick_text.empty()) return 0;
@@ -473,8 +473,8 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     bool invalid_replacement = false;
     for (const auto& [ph, repl] : replacements) {
         if (ph.empty()) continue;
-        // Значение замены со встроенным NUL не записывается (см. TextRun::set_text): плейсхолдер
-        // остаётся на месте, иначе замена молча обрезалась бы до первого '\0'
+        // A replacement value with an embedded NUL is not written (see TextRun::set_text): the placeholder
+        // stays in place, otherwise the replacement would be silently truncated at the first '\0'
         if (repl.find('\0') != std::string_view::npos) {
             invalid_replacement = true;
             continue;
@@ -694,8 +694,8 @@ ListType Paragraph::list_type() const noexcept {
     if (!numPr) return ListType::None;
     const int num_id = numPr.child("w:numId").attribute("w:val").as_int(0);
     if (num_id <= 0) return ListType::None;
-    // Тип списка определяется семантически по numbering.xml: numId в существующих
-    // файлах Word может ссылаться на любое определение, а не только на 1/2.
+    // The list type is determined semantically via numbering.xml: numId in existing
+    // Word files may reference any definition, not just 1/2.
     if (const Document* doc = document()) {
         return doc->list_numid_is_numbered(num_id) ? ListType::Numbered : ListType::Bulleted;
     }
@@ -715,9 +715,9 @@ void Paragraph::set_list(ListType type, int level) {
         pPr.remove_child("w:numPr");
         return;
     }
-    // numId не зашит: берём существующее (или добавляем новое) определение списка
-    // нужного типа в word/numbering.xml, чтобы списки работали и на файлах Word,
-    // где numId 1/2 могут означать другой тип или отсутствовать вовсе.
+    // numId is not hardcoded: take an existing (or add a new) list definition
+    // of the required type in word/numbering.xml, so lists work on Word files as well,
+    // where numId 1/2 may mean another type or be absent altogether.
     int num_id = (type == ListType::Numbered) ? 2 : 1;
     if (Document* doc = document()) {
         num_id = doc->ensure_list_definition(type);
@@ -730,8 +730,8 @@ void Paragraph::set_list(ListType type, int level) {
 
 TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     if (!is_valid()) return TextRun{};
-    // Проверка ДО выделения ID и построения drawing: иначе метод оставил бы частичную
-    // фигуру без текста при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    // Check BEFORE ID allocation and drawing construction: otherwise the method would leave a partial
+    // shape without text when the text is rejected (CORRECTIONS.md, item 10)
     if (report_embedded_nul(shape.text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node r = node.append_child("w:r");
@@ -1109,8 +1109,8 @@ TextRun Paragraph::add_bookmarked_run(std::string_view bookmark_name,
                                       const TextStyle& style,
                                       int bookmark_id) {
     if (!is_valid()) return TextRun{};
-    // Проверка ДО выделения ID и добавления закладки: иначе метод оставил бы пустую
-    // закладку при отклонённом тексте (CORRECTIONS.md, пункт 10)
+    // Check BEFORE ID allocation and bookmark addition: otherwise the method would leave an empty
+    // bookmark when the text is rejected (CORRECTIONS.md, item 10)
     if (report_embedded_nul(text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
     Document* doc = document();
@@ -1246,8 +1246,8 @@ void Paragraph::add_page_number_fields(std::string_view prefix,
                                        const TextStyle& style) {
     if (!prefix.empty()) add_run(prefix, style);
     add_page_number(style);
-    // NUMPAGES — поле «всего страниц»: без разделителя infix склейка PAGE+NUMPAGES
-    // дала бы «Стр. 210» вместо «Стр. 2», поэтому при пустом infix не добавляется.
+    // NUMPAGES — the "total pages" field: without an infix separator, gluing PAGE+NUMPAGES
+    // would give "Page 210" instead of "Page 2", so it is not added when infix is empty.
     if (!infix.empty()) {
         add_run(infix, style);
         add_total_pages(style);

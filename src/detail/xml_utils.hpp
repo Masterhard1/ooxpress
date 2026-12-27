@@ -20,14 +20,14 @@
 
 namespace docxlite::detail {
 
-// Vendored pugixml живет в docxlite_pugi (см. vendor/pugixml/pugixml.hpp); внутри
-// docxlite::detail имя pugi — alias на изолированный namespace (CORRECTIONS.md, пункт 8)
+// Vendored pugixml lives in docxlite_pugi (see vendor/pugixml/pugixml.hpp); inside
+// docxlite::detail the name pugi is an alias to the isolated namespace (CORRECTIONS.md, item 8)
 namespace pugi = docxlite_pugi::pugi;
 
-// Максимальная глубина обхода дерева XML для защиты от Stack Overflow DoS
+// Maximum XML tree traversal depth to protect against Stack Overflow DoS
 inline constexpr std::size_t kMaxDomDepth = 256;
 
-// Мост между непрозрачным дескриптором публичного API (XmlNodeHandle) и pugi::xml_node
+// Bridge between the opaque public API handle (XmlNodeHandle) and pugi::xml_node
 [[nodiscard]] inline XmlNodeHandle to_handle(pugi::xml_node node) noexcept {
     return XmlNodeHandle{node.internal_object()};
 }
@@ -36,20 +36,20 @@ inline constexpr std::size_t kMaxDomDepth = 256;
     return pugi::xml_node{static_cast<pugi::xml_node_struct*>(handle.internal_ptr)};
 }
 
-// Фабрика и обновление владельца для ref-counted якоря DocumentAnchor (без глобальных утечек памяти)
+// Factory and owner update for the ref-counted DocumentAnchor (no global memory leaks)
 [[nodiscard]] DocumentAnchor create_document_anchor(Document* initial_owner) noexcept;
 void anchor_set_owner(AnchorBlock* block, Document* new_owner) noexcept;
 
-// Текущая эпоха DOM документа (см. dom_epoch в AnchorBlock) и её инкремент при структурных удалениях
+// Current document DOM epoch (see dom_epoch in AnchorBlock) and its increment on structural removals
 [[nodiscard]] std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
 void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
 
-// Регистрирует все узлы поддерева как удалённые (tombstone с текущей эпохой DOM): обёртки,
-// созданные до этого удаления и указывающие на узлы поддерева, становятся невалидными
+// Registers all nodes of a subtree as retired (tombstone with the current DOM epoch): wrappers
+// created before this removal and pointing to the subtree nodes become invalid
 void anchor_retire_subtree(AnchorBlock* block, pugi::xml_node subtree) noexcept;
 
-// Прозрачный хешер и компаратор C++20 для гетерогенного поиска (Heterogeneous Lookup)
-// в std::unordered_set и std::unordered_map без аллокации временных std::string
+// Transparent hasher and comparator (C++20) for Heterogeneous Lookup
+// in std::unordered_set and std::unordered_map without allocating temporary std::string
 struct TransparentStringHash {
     using is_transparent = void;
 
@@ -69,32 +69,32 @@ using StringSet = std::unordered_set<std::string, TransparentStringHash, std::eq
 template <typename ValueT>
 using StringMap = std::unordered_map<std::string, ValueT, TransparentStringHash, std::equal_to<>>;
 
-// Безопасная кроссплатформенная конвертация std::filesystem::path в UTF-8 std::string
+// Safe cross-platform conversion of std::filesystem::path to a UTF-8 std::string
 [[nodiscard]] std::string path_to_utf8(const std::filesystem::path& p);
 
-// Безопасное разрешение и нормализация относительного OPC-пути Target относительно базового каталога
-// (например, "../customXml/item1.xml" из "word" -> "customXml/item1.xml").
-// Возвращает false при попытке выйти за пределы корня архива или при наличии запрещенных символов.
+// Safe resolution and normalization of a relative OPC Target path against a base directory
+// (e.g. "../customXml/item1.xml" from "word" -> "customXml/item1.xml").
+// Returns false on an attempt to escape the archive root or when forbidden characters are present.
 [[nodiscard]] bool resolve_safe_opc_target(std::string_view target,
                                            std::string_view base_dir,
                                            std::string& out_resolved);
 
-// Удобная обертка нормализации OPC-пути (возвращает пустую строку, если путь небезопасен)
+// Convenience wrapper for OPC path normalization (returns an empty string if the path is unsafe)
 [[nodiscard]] std::string normalize_opc_target(std::string_view target, std::string_view default_dir = "word");
 
-// Локаленезависимый парсинг вещественных чисел (игнорирует LC_NUMERIC)
+// Locale-independent parsing of floating-point numbers (ignores LC_NUMERIC)
 [[nodiscard]] double parse_double_invariant(std::string_view sv, double default_val = 0.0) noexcept;
 
-// C++20 концепт для арифметических типов (целых и вещественных)
+// C++20 concept for arithmetic types (integral and floating-point)
 template <typename T>
 concept Arithmetic = std::integral<T> || std::floating_point<T>;
 
-// C++20 концепт для функций ранжирования XML-тегов по XSD-последовательностям
+// C++20 concept for XML tag ranking functions over XSD sequences
 template <typename Fn>
 concept TagRanker = std::regular_invocable<Fn, const char*> &&
                     std::convertible_to<std::invoke_result_t<Fn, const char*>, int>;
 
-// Безопасное масштабирование и округление вещественных величин с защитой от UB при NaN / Infinity / переполнении
+// Safe scaling and rounding of floating-point values protected from UB on NaN / Infinity / overflow
 [[nodiscard]] inline long long safe_scale_round(double val,
                                                 double factor,
                                                 long long min_allowed = -1'000'000'000'000LL,
@@ -108,7 +108,7 @@ concept TagRanker = std::regular_invocable<Fn, const char*> &&
     return static_cast<long long>(std::llround(clamped));
 }
 
-// Конвертация единиц измерения ECMA-376
+// Conversion of ECMA-376 units of measure
 template <Arithmetic T>
 inline long long pt_to_twip(T pt) noexcept {
     return safe_scale_round(static_cast<double>(pt), 20.0);
@@ -118,15 +118,15 @@ inline double twip_to_pt(long long twip) noexcept {
     return static_cast<double>(twip) / 20.0;
 }
 
-// Диапазон геометрии страницы при записи в w:pgSz / w:pgMar (пункты). Сторона страницы — не меньше
-// 1 pt, поля и отступы колонтитулов могут быть нулевыми; верхняя граница общая. Схема допускает
-// знаковые twips, но Word считает повреждением файл с отрицательными или запредельными значениями
+// Page geometry range when writing w:pgSz / w:pgMar (points). A page side is at least
+// 1 pt, margins and header/footer offsets may be zero; the upper bound is shared. The schema allows
+// signed twips, but Word treats a file with negative or out-of-range values as corrupted
 inline constexpr double kMinPageSizePt = 1.0;
 inline constexpr double kMinPageMarginPt = 0.0;
 inline constexpr double kMaxPageGeometryPt = 100000.0;
 
-// Клампинг длины в пунктах перед записью в w:pgSz / w:pgMar. NaN даёт нижнюю границу диапазона
-// (std::clamp оставил бы NaN, и в атрибут ушёл бы 0)
+// Clamping of a length in points before writing w:pgSz / w:pgMar. NaN yields the lower range bound
+// (std::clamp would leave NaN, and 0 would end up in the attribute)
 [[nodiscard]] inline double clamp_page_measure_pt(double pt, double min_pt) noexcept {
     return std::isnan(pt) ? min_pt : std::clamp(pt, min_pt, kMaxPageGeometryPt);
 }
@@ -163,9 +163,9 @@ inline double fiftieths_to_pct(long long val) noexcept {
     return static_cast<double>(val) / 50.0;
 }
 
-// Итеративный безаллокационный обход всех потомков DOM с защитой от переполнения стека (kMaxDomDepth).
-// Посетитель fn(pugi::xml_node) может возвращать void или bool (false = остановить обход).
-// Внимание: fn не должен удалять текущий посещаемый узел или его предков во время обхода.
+// Iterative allocation-free traversal of all DOM descendants protected from stack overflow (kMaxDomDepth).
+// The visitor fn(pugi::xml_node) may return void or bool (false = stop traversal).
+// Note: fn must not remove the currently visited node or its ancestors during traversal.
 template <typename Fn>
 inline void for_each_descendant(pugi::xml_node root, Fn&& fn, std::size_t max_depth = kMaxDomDepth) {
     if (!root) return;
@@ -197,7 +197,7 @@ inline void for_each_descendant(pugi::xml_node root, Fn&& fn, std::size_t max_de
     }
 }
 
-// Обобщенная сортировка дочерних узлов DOM-дерева с однократным предвычислением рангов
+// Generic sorting of DOM tree child nodes with one-time precomputation of ranks
 template <TagRanker RankFn>
 inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     if (!parent) return;
@@ -236,21 +236,21 @@ inline void sort_children_by_rank(pugi::xml_node parent, RankFn rank_fn) {
     }
 }
 
-// Быстрый итеративный безаллокационный поиск первого вложенного узла по имени тега (защищен от глубокой рекурсии)
+// Fast iterative allocation-free search for the first nested node by tag name (protected from deep recursion)
 [[nodiscard]] pugi::xml_node find_descendant(pugi::xml_node root, const char* tag_name) noexcept;
 
-// Содержит ли поддерево таблицу <w:tbl> (включая таблицы внутри TextBox). Определяет,
-// требуется ли сброс кэша структуры таблиц и инкремент эпохи DOM при удалении поддерева
+// Whether the subtree contains a <w:tbl> table (including tables inside a TextBox). Determines
+// whether the table structure cache must be invalidated and the DOM epoch incremented on subtree removal
 [[nodiscard]] bool subtree_contains_table(pugi::xml_node root) noexcept;
 
-// Потокобезопасные генераторы уникальных ID для объектов DrawingML и закладок
+// Thread-safe unique ID generators for DrawingML objects and bookmarks
 [[nodiscard]] std::size_t generate_unique_drawing_id() noexcept;
 void ensure_min_drawing_id(std::size_t min_id) noexcept;
 
 [[nodiscard]] int generate_unique_bookmark_id() noexcept;
 void ensure_min_bookmark_id(int min_id) noexcept;
 
-// Строковые, временные и валидационные утилиты
+// String, time, and validation utilities
 [[nodiscard]] std::string_view clean_hex(std::string_view hex) noexcept;
 [[nodiscard]] std::string sanitize_hex_color(std::string_view hex, std::string_view fallback = "auto");
 [[nodiscard]] std::string sanitize_bookmark_name(std::string_view name);
@@ -259,60 +259,59 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 [[nodiscard]] bool is_valid_highlight_color(std::string_view val) noexcept;
 [[nodiscard]] std::string current_iso8601_utc();
 [[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
-// Ключ в нижнем регистре ASCII для регистронезависимых OPC-путей (ECMA-376 Part 2):
-// имена частей контейнера сверяются без учёта регистра (m_removed_archive_files, written_files)
+// Lowercase ASCII key for case-insensitive OPC paths (ECMA-376 Part 2):
+// container part names are compared case-insensitively (m_removed_archive_files, written_files)
 [[nodiscard]] std::string ascii_lower_key(std::string_view s);
 [[nodiscard]] std::string_view local_name(std::string_view qname) noexcept;
 
-// Символ недопустим в XML 1.0 (production Char): управляющие C0, кроме \t, \n, \r.
-// Такие символы запрещено записывать ни сырыми байтами, ни ссылками &#N; — Word и LibreOffice
-// отказываются открывать файл
+// Character not allowed in XML 1.0 (production Char): C0 controls except \t, \n, \r.
+// Such characters are forbidden both as raw bytes and as &#N; references — Word and LibreOffice
+// refuse to open the file
 [[nodiscard]] constexpr bool is_invalid_xml_char(char c) noexcept {
     const auto uc = static_cast<unsigned char>(c);
     return uc < 0x20 && uc != '\t' && uc != '\n' && uc != '\r';
 }
 
-// Проверяет корректность UTF-8 по RFC 3629 и допустимость кодовых точек в XML 1.0 (Char):
-// отвергает переполненные (overlong) последовательности, UTF-16-суррогаты (U+D800..U+DFFF),
-// значения > U+10FFFF, усечённые/висячие байты и запрещённые в XML 1.0 не-символы U+FFFE/U+FFFF
+// Validates UTF-8 per RFC 3629 and code point validity in XML 1.0 (Char):
+// rejects overlong sequences, UTF-16 surrogates (U+D800..U+DFFF),
+// values > U+10FFFF, truncated/dangling bytes, and the XML 1.0 non-characters U+FFFE/U+FFFF
 [[nodiscard]] bool is_valid_utf8_xml(std::string_view s) noexcept;
 
-// Заменяет невалидные UTF-8 последовательности (суррогаты, усечённые, overlong, > U+10FFFF,
-// висячие байты продолжения) и не-символы U+FFFE/U+FFFF на U+FFFD ("\xEF\xBF\xBD")
+// dangling continuation bytes) and the non-characters U+FFFE/U+FFFF with U+FFFD ("\xEF\xBF\xBD")
 [[nodiscard]] std::string sanitize_utf8_xml(std::string_view s);
 
-// Дополнительно удаляет управляющие символы C0, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F)
+// Also removes C0 control characters not allowed in XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F)
 [[nodiscard]] std::string sanitize_xml_utf8(std::string_view s);
 
-// Записывает строковый атрибут XML с гарантией валидного UTF-8 и без C0-символов
-// (без лишних аллокаций на валидном входе)
+// Writes an XML string attribute guaranteed to be valid UTF-8 and free of C0 characters
+// (without extra allocations on valid input)
 void set_attr_utf8(pugi::xml_node node, const char* attr_name, std::string_view value);
 
-// Верхние границы размерности таблицы при генерации через add_table():
-// 63 колонки — жёсткий предел спецификации Microsoft Word;
-// 100 000 строк / 1 000 000 ячеек — защита от OOM при произвольных аргументах (SIZE_MAX и т.п.)
+// Upper table dimension bounds when generating via add_table():
+// 63 columns — the hard limit of the Microsoft Word specification;
+// 100 000 rows / 1 000 000 cells — OOM protection against arbitrary arguments (SIZE_MAX, etc.)
 inline constexpr std::size_t kMaxTableColumns = 63;
 inline constexpr std::size_t kMaxTableRows = 100'000;
 inline constexpr std::size_t kMaxTableCells = 1'000'000;
 
-// Проверяет корректность размеров создаваемой таблицы (1 <= cols <= 63, 1 <= rows <= 100 000,
-// rows * cols <= 1 000 000 и совместимость минимального XML-скелета с max_single_part_bytes).
-// При нарушении регистрирует ErrorCode::InvalidArgument во владельце документа и возвращает false
+// Validates the dimensions of a table being created (1 <= cols <= 63, 1 <= rows <= 100 000,
+// rows * cols <= 1 000 000 and the minimal XML skeleton fits within max_single_part_bytes).
+// On violation records ErrorCode::InvalidArgument in the document owner and returns false
 [[nodiscard]] bool validate_table_dimensions(std::size_t rows,
                                              std::size_t cols,
                                              const DocumentAnchor& anchor,
                                              const SecurityLimits* limits = nullptr,
                                              std::string_view container_label = {});
 
-// Проверяет текст на встроенный NUL. Узлы DOM хранят C-строки, и запись такого текста молча
-// обрезалась бы до первого '\0', поэтому вызывающий метод обязан отклонить вызов, ничего не меняя.
-// При наличии NUL регистрирует ErrorCode::InvalidArgument во владельце документа (если якорь
-// привязан) и возвращает true; вызывается ДО любых мутаций DOM
+// Checks text for an embedded NUL. DOM nodes store C strings, and writing such text would be silently
+// truncated at the first '\0', so the calling method must reject the call without changing anything.
+// If NUL is present, records ErrorCode::InvalidArgument in the document owner (if the anchor
+// is bound) and returns true; called BEFORE any DOM mutations
 bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor);
 
-// Экранирует &, <, >, ", ' для вставки в текст элемента или значение атрибута.
-// Управляющие символы, недопустимые в XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F), удаляются —
-// так же ведут себя основные генераторы DOCX; \t, \n, \r допустимы и сохраняются
+// Escapes &, <, >, ", ' for insertion into element text or an attribute value.
+// Control characters not allowed in XML 1.0 (\x01–\x08, \x0B, \x0C, \x0E–\x1F) are removed —
+// the same way major DOCX generators behave; \t, \n, \r are allowed and kept
 [[nodiscard]] std::string escape_xml(std::string_view s);
 [[nodiscard]] bool needs_xml_space_preserve(std::string_view s) noexcept;
 
@@ -325,7 +324,7 @@ bool report_embedded_nul(std::string_view text, const DocumentAnchor& anchor);
 [[nodiscard]] const char* alignment_to_jc_val(Alignment align) noexcept;
 [[nodiscard]] Alignment jc_val_to_alignment(std::string_view val) noexcept;
 
-// Работа с DOM-узлами pugixml
+// pugixml DOM node utilities
 pugi::xml_node ensure_child(pugi::xml_node parent, const char* name);
 pugi::xml_node find_child_by_local_name(pugi::xml_node parent, std::string_view expected_local) noexcept;
 pugi::xml_node ensure_root_element(pugi::xml_document& doc, const char* default_qname, std::string_view expected_local);
@@ -339,14 +338,14 @@ pugi::xml_node ensure_tblPr(pugi::xml_node tbl);
 pugi::xml_node ensure_tblGrid(pugi::xml_node tbl);
 
 [[nodiscard]] bool check_openxml_toggle(pugi::xml_node node) noexcept;
-// Включение/выключение OpenXML toggle-флага (w:b, w:i, w:titlePg и т.п.).
-// enable=true: возвращает существующий узел, СНИМАЯ явный w:val="0"/"false" (из файла Word),
-// либо создаёт новый узел; enable=false: удаляет узел целиком.
+// Enabling/disabling an OpenXML toggle flag (w:b, w:i, w:titlePg, etc.).
+// enable=true: returns the existing node, CLEARING an explicit w:val="0"/"false" (from a Word file),
+// or creates a new node; enable=false: removes the node entirely.
 pugi::xml_node set_toggle_child(pugi::xml_node parent, const char* name, bool enable);
 void write_border_node(pugi::xml_node b, const Border& border, bool include_space = true);
 void init_table_structure(pugi::xml_node tbl, std::size_t rows, std::size_t cols);
 
-// Сортировка дочерних узлов в строгом соответствии с XSD sequence стандарта ECMA-376
+// Child node sorting strictly following ECMA-376 XSD sequences
 void sort_rPr(pugi::xml_node rPr);
 void sort_pPr(pugi::xml_node pPr);
 void sort_borders_node(pugi::xml_node bdr);
@@ -359,7 +358,7 @@ void sort_pg_borders(pugi::xml_node borders);
 void sort_settings(pugi::xml_node settings);
 void sort_app_props(pugi::xml_node props);
 
-// Сериализация XML и вспомогательные функции документа
+// XML serialization and document helper functions
 struct StringXmlWriter : pugi::xml_writer {
     std::string xml;
     void write(const void* data, size_t size) override {

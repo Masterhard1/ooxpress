@@ -32,8 +32,8 @@ double elapsed_ms(std::chrono::steady_clock::time_point start) noexcept {
 int main() {
     using clock = std::chrono::steady_clock;
 
-    // 1. Стресс-тест жизненного цикла DocumentAnchor: 5000 созданий и разрушений
-    // (под ASan/LSan подтверждает отсутствие утечек памяти, которые раньше были в g_anchor_pool)
+    // 1. DocumentAnchor lifecycle stress test: 5000 creations and destructions
+    // (under ASan/LSan confirms the absence of memory leaks that used to be in g_anchor_pool)
     const auto t_anchor = clock::now();
     {
         for (int i = 0; i < 5000; ++i) {
@@ -45,8 +45,8 @@ int main() {
     }
     const double ms_anchor = elapsed_ms(t_anchor);
 
-    // 2. Генерация крупного документа (1000 абзацев + таблица 300x8) и массовое удаление 500 абзацев
-    // (проверяет O(N) поведение ленивого GC ресурсов вместо O(N^2))
+    // 2. Generate a large document (1000 paragraphs + a 300x8 table) and bulk-delete 500 paragraphs
+    // (checks the O(N) behavior of lazy resource GC instead of O(N^2))
     const auto t_dom = clock::now();
     std::vector<std::byte> archive_bytes;
     {
@@ -57,12 +57,12 @@ int main() {
         created.reserve(1000);
         for (int i = 0; i < 1000; ++i) {
             created.push_back(doc.add_paragraph(
-                std::format("Абзац нагрузки №{} с форматированием", i),
+                std::format("Load paragraph #{} with formatting", i),
                 {.bold = (i % 5 == 0), .font_size_pt = 10.5, .color_hex = "1F4E79"}
             ));
         }
 
-        // Удаляем каждый второй абзац (500 удалений подряд)
+        // Remove every second paragraph (500 removals in a row)
         for (std::size_t i = 0; i < created.size(); i += 2) {
             TEST_CHECK(doc.remove_paragraph(created[i]));
         }
@@ -81,7 +81,7 @@ int main() {
     }
     const double ms_dom_save = elapsed_ms(t_dom);
 
-    // 3. Обратная загрузка крупного архива из памяти и проверка целостности
+    // 3. Load the large archive back from memory and check integrity
     const auto t_open = clock::now();
     {
         docxlite::Document doc;
@@ -94,22 +94,22 @@ int main() {
     }
     const double ms_open = elapsed_ms(t_open);
 
-    // 4. Массовый табличный Mail Merge (400 строк) + глобальные замены в 200 абзацах без совпадений
+    // 4. Bulk table Mail Merge (400 rows) + global replacements in 200 paragraphs without matches
     const auto t_merge = clock::now();
     {
         docxlite::Document doc;
         doc.create_empty();
 
         for (int i = 0; i < 200; ++i) {
-            doc.add_paragraph(std::format("Статический абзац без плейсхолдеров №{}", i));
+            doc.add_paragraph(std::format("Static paragraph without placeholders #{}", i));
         }
-        doc.add_paragraph("Клиент: {{client}}, договор №{{doc_id}}");
+        doc.add_paragraph("Client: {{client}}, contract #{{doc_id}}");
 
         auto tbl = doc.add_table(2, 4);
         tbl.cell(0, 0).set_text("ID", {.bold = true});
-        tbl.cell(0, 1).set_text("Наименование", {.bold = true});
-        tbl.cell(0, 2).set_text("Кол-во", {.bold = true});
-        tbl.cell(0, 3).set_text("Сумма", {.bold = true});
+        tbl.cell(0, 1).set_text("Item", {.bold = true});
+        tbl.cell(0, 2).set_text("Qty", {.bold = true});
+        tbl.cell(0, 3).set_text("Total", {.bold = true});
 
         tbl.cell(1, 0).set_text("{{#rows}}{{id}}");
         tbl.cell(1, 1).set_text("{{name}}");
@@ -121,14 +121,14 @@ int main() {
         for (int i = 1; i <= 400; ++i) {
             rows.push_back({
                 {"id", std::to_string(i)},
-                {"name", std::format("Позиция спецификации #{}", i)},
+                {"name", std::format("Specification item #{}", i)},
                 {"qty", std::to_string((i % 10) + 1)},
                 {"sum", std::format("{}.00", i * 100)}
             });
         }
 
         std::unordered_map<std::string, std::string> globals = {
-            {"{{client}}", "ООО «Бенчмарк»"},
+            {"{{client}}", "Benchmark LLC"},
             {"{{doc_id}}", "PERF-2026-01"}
         };
 

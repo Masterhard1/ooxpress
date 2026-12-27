@@ -51,9 +51,9 @@ class DocxLiteConan(ConanFile):
 
     def generate(self):
         tc = CMakeToolchain(self)
-        # Каталоги tests/, examples/ и benchmarks/ не входят в exports_sources —
-        # соответствующие опции должны быть выключены, иначе cmake.configure() упадёт
-        # на отсутствующих исходниках
+        # The tests/, examples/, and benchmarks/ directories are not part of exports_sources —
+        # the corresponding options must be disabled, otherwise cmake.configure() fails
+        # on missing sources
         tc.variables["DOCXLITE_BUILD_TESTS"] = False
         tc.variables["DOCXLITE_BUILD_EXAMPLES"] = False
         tc.variables["DOCXLITE_BUILD_BENCHMARKS"] = False

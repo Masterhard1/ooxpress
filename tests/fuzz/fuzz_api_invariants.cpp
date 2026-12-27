@@ -1,14 +1,14 @@
-// Фаззер инвариантов публичного API (CORRECTIONS.md, пункты 2-6):
-//   - режим 0 (P1-A): граничные и враждебные размеры add_table во всех 4 перегрузках;
-//   - режим 1 (P1-B): произвольные вызовы API на перемещённом (moved-from) Document;
-//   - режим 2 (P2-C): враждебные ID (INT_MAX, SIZE_MAX, UINT32_MAX, отрицательные) при загрузке + генерация новых ID;
-//   - режим 3 (P2-D): невалидный UTF-8, суррогаты, усечённые последовательности, C0 и NUL во всех текстовых/атрибутных входах;
-//   - режим 4 (P2-E): add_image(path, ...) на несуществующих, пустых и валидных файлах.
+// Public API invariants fuzzer (CORRECTIONS.md, items 2-6):
+//   - mode 0 (P1-A): boundary and hostile add_table sizes in all 4 overloads;
+//   - mode 1 (P1-B): arbitrary API calls on a moved-from Document;
+//   - mode 2 (P2-C): hostile IDs (INT_MAX, SIZE_MAX, UINT32_MAX, negative) on load + new ID generation;
+//   - mode 3 (P2-D): invalid UTF-8, surrogates, truncated sequences, C0 and NUL in all text/attribute inputs;
+//   - mode 4 (P2-E): add_image(path, ...) on nonexistent, empty, and valid files.
 //
-// Работает в трёх режимах:
-//   - с -DDOCXLITE_LIBFUZZER_BUILD=1 (Clang libFuzzer);
-//   - с путём к файлу корпуса в argv[1] (или несколькими файлами argv[1..N]);
-//   - без аргументов — встроенный детерминированный smoke-набор (64 итерации по всем 5 режимам) в ctest.
+// Runs in three modes:
+//   - with -DDOCXLITE_LIBFUZZER_BUILD=1 (Clang libFuzzer);
+//   - with a corpus file path in argv[1] (or several files argv[1..N]);
+//   - without arguments — a built-in deterministic smoke set (64 iterations over all 5 modes) in ctest.
 #include <docxlite/docxlite.hpp>
 
 #include <chrono>
@@ -52,7 +52,7 @@ constexpr std::uint8_t kMinimalPng[] = {
     0x42, 0x60, 0x82
 };
 
-// Независимая строгая проверка UTF-8 (RFC 3629) + XML 1.0 Char
+// Independent strict UTF-8 (RFC 3629) + XML 1.0 Char validation
 bool is_strict_valid_utf8(std::string_view s) noexcept {
     auto is_cont = [](unsigned char b) noexcept { return b >= 0x80 && b <= 0xBF; };
     for (std::size_t i = 0; i < s.size(); ) {
@@ -123,8 +123,8 @@ std::uint64_t read_u64(const std::uint8_t* data, std::size_t size, std::size_t o
     return v;
 }
 
-// Минимальный сборщик несжатого ZIP (метод 0 = STORE) без внешних зависимостей
-// для фаззинга open_from_memory на произвольных XML-мутациях (ID, битый UTF-8)
+// Minimal uncompressed ZIP writer (method 0 = STORE) without external dependencies
+// for fuzzing open_from_memory on arbitrary XML mutations (IDs, broken UTF-8)
 std::vector<std::uint8_t> build_stored_zip(const std::vector<std::pair<std::string, std::string>>& files) {
     auto push_u16 = [](std::vector<std::uint8_t>& dst, std::uint16_t v) {
         dst.push_back(static_cast<std::uint8_t>(v & 0xFF));
@@ -236,7 +236,7 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
         check(tbl.row_count() == rows && tbl.column_count() == cols, "P1-A: table geometry");
     }
 
-    // Проверяем вложенные перегрузки на тех же границах
+    // Check nested overloads at the same boundaries
     docxlite::Table host = doc.add_table(1, 1);
     docxlite::Table nested = host.cell(0, 0).add_table(rows, cols);
     docxlite::Table hdr_tbl = doc.header().add_table(rows, cols);
@@ -287,11 +287,11 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     if (ops & 0x20) { a = std::move(a); } // self-move-assign
     if (ops & 0x40) { check(!a.add_image("no_such_file.png", 10.0, 10.0), "P1-B: add_image on moved-from"); }
 
-    // Приёмник b остался полностью работоспособным
+    // The destination b remained fully functional
     check(b.paragraphs().size() == 1, "P1-B: move destination preserved content");
     check(b.save_to_memory(out), "P1-B: move destination is saveable");
 
-    // Повторная инициализация перемещённого объекта
+    // Re-initialization of the moved-from object
     a = std::move(b);
     check(a.paragraphs().size() == 1, "P1-B: reinitialization via move-assign");
     check(b.last_error_code() == docxlite::ErrorCode::InvalidArgument, "P1-B: former destination became moved-from");
@@ -300,7 +300,7 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
 void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
     static constexpr const char* kHostileIds[] = {
         "2147483647",          // INT_MAX
-        "2147483645",          // INT_MAX - 2 (граница насыщения)
+        "2147483645",          // INT_MAX - 2 (saturation boundary)
         "18446744073709551615",// SIZE_MAX
         "4294967295",          // UINT32_MAX
         "4294967296",          // UINT32_MAX + 1
@@ -371,14 +371,14 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
 }
 
 void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
-    // Комбинируем полезную нагрузку фаззера со специальными битыми UTF-8 последовательностями
+    // Combine the fuzzer payload with special broken UTF-8 sequences
     std::string payload;
     if (size > 1) {
         const std::size_t cap = std::min<std::size_t>(size - 1, 2048);
         payload.assign(reinterpret_cast<const char*>(data + 1), cap);
     }
     if (size > 2 && (data[2] & 1)) {
-        payload += "\xED\xA0\x80\xE2\x82\xC0\xAF\xF4\x90\x80\x80\xEF\xBF\xBE\xEF\xBF\xBF Привет \xF0\x9F\x9A\x80";
+        payload += "\xED\xA0\x80\xE2\x82\xC0\xAF\xF4\x90\x80\x80\xEF\xBF\xBE\xEF\xBF\xBF Hello \xF0\x9F\x9A\x80";
     }
 
     docxlite::Document doc;
@@ -502,12 +502,12 @@ int main(int argc, char** argv) {
         return g_violations == 0 ? 0 : 1;
     }
 
-    // Детерминированный smoke-прогон: 5 шаблонов × все ключевые граничные комбинации
+    // Deterministic smoke run: 5 templates x all key boundary combinations
     const std::uint8_t table_cases[][19] = {
         {0, 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF, 3,0,0,0,0,0,0,0, 6, 2}, // SIZE_MAX x 3
         {0, 1,0,0,0,0,0,0,0, 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF, 1, 7}, // 1 x SIZE_MAX
-        {0, 1,0,0,0,0,0,0,0, 64,0,0,0,0,0,0,0, 1, 3},                        // 1 x 64 (предел Word)
-        {0, 1,0,0,0,0,0,0,0, 63,0,0,0,0,0,0,0, 1, 2},                        // 1 x 63 (граница OK)
+        {0, 1,0,0,0,0,0,0,0, 64,0,0,0,0,0,0,0, 1, 3},                        // 1 x 64 (Word limit)
+        {0, 1,0,0,0,0,0,0,0, 63,0,0,0,0,0,0,0, 1, 2},                        // 1 x 63 (OK boundary)
         {0, 0xFF,0xFF,0xFF,0xFF,0,0,0,0, 3,0,0,0,0,0,0,0, 6, 2},             // UINT32_MAX x 3
         {0, 0xA1,0x86,0x01,0,0,0,0,0, 1,0,0,0,0,0,0,0, 5, 1},                // 100001 x 1
         {0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0, 1},                         // 0 x 1

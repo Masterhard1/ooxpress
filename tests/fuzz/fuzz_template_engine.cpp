@@ -1,7 +1,7 @@
-// Фаззер шаблонизатора с сериализацией (CORRECTIONS.md, блок D): после render_template
-// документ обязан сохраняться и переоткрываться (roundtrip-инвариант правок 1-го раунда
-// по табличному Mail Merge и текущего раунда по нормализации текста).
-// main() принимает путь к корпусному файлу в argv[1].
+// Template engine fuzzer with serialization (CORRECTIONS.md, block D): after render_template
+// the document must save and reopen (roundtrip invariant of the 1st-round fixes
+// for table Mail Merge and the current round for text normalization).
+// main() takes a corpus file path in argv[1].
 #include <docxlite/docxlite.hpp>
 
 #include <cstddef>
@@ -61,7 +61,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     (void)doc.render_template(globals, {{"items", rows}});
 
-    // Сериализация после мутаций + roundtrip
+    // Serialization after mutations + roundtrip
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "save_to_memory after render_template");
     if (!out.empty()) {
@@ -75,7 +75,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
 #ifndef DOCXLITE_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
-    // Без аргументов — зашитый образец (smoke-тест ctest); с argv[1] — чтение корпусного файла
+    // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {

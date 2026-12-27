@@ -4,7 +4,7 @@
 #include <cstdint>
 
 // ============================================================================
-// Поддержка динамической (Shared / DLL) и статической линковки (DOCXLITE_API)
+// Dynamic (Shared / DLL) and static linking support (DOCXLITE_API)
 // ============================================================================
 #if defined(DOCXLITE_STATIC_DEFINE)
 #  define DOCXLITE_API
@@ -26,7 +26,7 @@
 #  endif
 #endif
 
-// Макросы подавления предупреждения MSVC C4251 для приватных STL-полей (например, std::unique_ptr<Impl>)
+// Macros suppressing MSVC warning C4251 for private STL fields (e.g. std::unique_ptr<Impl>)
 #if defined(_MSC_VER)
 #  define DOCXLITE_SUPPRESS_C4251_PUSH __pragma(warning(push)) __pragma(warning(disable : 4251))
 #  define DOCXLITE_SUPPRESS_C4251_POP  __pragma(warning(pop))
@@ -35,8 +35,8 @@
 #  define DOCXLITE_SUPPRESS_C4251_POP
 #endif
 
-// Безопасный мост для внутренних white-box тестов:
-// Включается В ГЛОБАЛЬНОЙ ОБЛАСТИ (до namespace), чтобы не ломать <variant>, <format> и std::
+// Safe bridge for internal white-box tests:
+// Included in the GLOBAL SCOPE (before namespace) so as not to break <variant>, <format>, and std::
 #if defined(DOCXLITE_INTERNAL_TEST) && !defined(HEADER_PUGIXML_HPP)
 #  include "pugixml.hpp"
 #endif
@@ -47,9 +47,9 @@ class Document;
 
 namespace docxlite::detail {
 
-// Непрозрачный контрольный блок якоря владельца Document с атомарным подсчетом ссылок.
-// Освобождается автоматически при уничтожении Document и всех ссылающихся на него оберток,
-// не допуская утечек памяти и не экспортируя STL-типы через границу ABI/DLL.
+// Opaque control block of the Document owner anchor with atomic reference counting.
+// Freed automatically when Document and all wrappers referencing it are destroyed,
+// preventing memory leaks without exporting STL types across the ABI/DLL boundary.
 struct AnchorBlock;
 
 DOCXLITE_API void anchor_retain(AnchorBlock* block) noexcept;
@@ -57,13 +57,13 @@ DOCXLITE_API void anchor_release(AnchorBlock* block) noexcept;
 DOCXLITE_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
 DOCXLITE_API std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
 DOCXLITE_API void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
-// true, если узел был удалён (tombstone) ПОСЛЕ эпохи since_epoch — обёртка с захваченной
-// эпохой, указывающая на этот узел, невалидна
+// true if the node was retired (tombstone) AFTER epoch since_epoch — a wrapper holding this
+// epoch and pointing to that node is invalid
 DOCXLITE_API bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept;
 
-// Легковесная RAII-ссылка на контрольный блок Document (размером ровно sizeof(void*)).
-// Переживает std::move(Document) и автоматически обнуляется при переоткрытии документа
-// (open / open_from_memory / create_empty) и при разрушении ~Document().
+// Lightweight RAII reference to the Document control block (sized exactly sizeof(void*)).
+// Survives std::move(Document) and is automatically reset when the document is reopened
+// (open / open_from_memory / create_empty) and on ~Document().
 class DOCXLITE_API DocumentAnchor {
     AnchorBlock* m_block = nullptr;
 
@@ -109,21 +109,21 @@ public:
         return m_block ? anchor_get_owner(m_block) : nullptr;
     }
 
-    // Возвращает true, если обертка либо не привязана к Document (standalone),
-    // либо ее владелец Document все еще жив и не был переоткрыт.
+    // Returns true if the wrapper is either not bound to a Document (standalone),
+    // or its owner Document is still alive and has not been reopened.
     [[nodiscard]] bool is_alive_or_unbound() const noexcept {
         return !m_block || anchor_get_owner(m_block) != nullptr;
     }
 
-    // Текущая эпоха DOM документа: увеличивается при каждом структурном удалении поддеревьев
-    // (remove_table/remove_paragraph/remove_row/clear/setText с удалением вложенных таблиц).
-    // Обёртки сравнивают её с захваченной при создании — несовпадение означает, что узел,
-    // на который указывает дескриптор, мог быть освобождён (защита от Use-After-Free)
+    // Current document DOM epoch: incremented on every structural subtree removal
+    // (remove_table/remove_paragraph/remove_row/clear/set_text that removes nested tables).
+    // Wrappers compare it with the value captured at creation — a mismatch means the node
+    // the handle points to could have been freed (Use-After-Free protection)
     [[nodiscard]] std::uint64_t dom_epoch() const noexcept {
         return m_block ? anchor_dom_epoch(m_block) : 0;
     }
 
-    // Инкремент эпохи DOM: вызывается владельцем после структурных удалений поддеревьев
+    // DOM epoch increment: called by the owner after structural subtree removals
     void bump_dom_epoch() noexcept {
         if (m_block) anchor_bump_dom_epoch(m_block);
     }
@@ -140,13 +140,13 @@ public:
     }
 };
 
-// Псевдоним для обратной совместимости с внутренним и публичным API
+// Compatibility alias for the internal and public API
 using DocumentAnchorPtr = DocumentAnchor;
 
-// Layout-совместимый непрозрачный дескриптор XML-узла.
-// Полностью изолирует публичные заголовки и ABI от внутренней структуры pugixml.
-// Намеренно не помечается DOCXLITE_API, так как полностью header-only и содержит
-// условные inline-методы для white-box тестов (DOCXLITE_INTERNAL_TEST).
+// Layout-compatible opaque XML node handle.
+// Fully isolates public headers and ABI from the internal pugixml structure.
+// Deliberately not marked DOCXLITE_API since it is fully header-only and contains
+// conditional inline methods for white-box tests (DOCXLITE_INTERNAL_TEST).
 struct XmlNodeHandle {
     void* internal_ptr = nullptr;
 

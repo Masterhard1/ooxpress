@@ -10,31 +10,31 @@ int main() {
     docxlite::Document doc;
     doc.create_empty();
 
-    // 1. Формируем документ-шаблон (в реальном сценарии его можно загрузить через doc.open("template.docx"))
+    // 1. Build the template document (in a real scenario it can be loaded via doc.open("template.docx"))
     auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-    hdr.add_paragraph("Счет-фактура № {{invoice_no}} от {{invoice_date}}", {.bold = false, .italic = true, .color_hex = "595959"});
+    hdr.add_paragraph("Invoice # {{invoice_no}} dated {{invoice_date}}", {.bold = false, .italic = true, .color_hex = "595959"});
 
     doc.set_watermark("{{doc_status}}");
 
-    auto title = doc.add_paragraph("СЧЕТ НА ОПЛАТУ № {{invoice_no}}");
+    auto title = doc.add_paragraph("INVOICE # {{invoice_no}}");
     title.set_heading_level(1);
 
-    // Демонстрация устойчивости к разбиению плейсхолдера на несколько <w:r>
+    // Demonstration of resilience to a placeholder split across several <w:r>
     auto p_client = doc.add_paragraph();
-    p_client.add_run("Заказчик: ", {.bold = true});
+    p_client.add_run("Customer: ", {.bold = true});
     p_client.add_run("{{cust", {.color_hex = "1F4E79"});
     p_client.add_run("omer_");
     p_client.add_run("name}}");
 
-    doc.add_paragraph("Реквизиты и адрес доставки:\n{{customer_address}}");
+    doc.add_paragraph("Details and shipping address:\n{{customer_address}}");
 
-    // Таблица позиций с блочными тегами итерации {{#items}} ... {{/items}}
+    // Line-item table with block iteration tags {{#items}} ... {{/items}}
     auto tbl = doc.add_table(2, 4);
     tbl.set_column_widths({40.0, 220.0, 80.0, 120.0});
     tbl.cell(0, 0).set_text("№", {.bold = true, .color_hex = "FFFFFF"});
-    tbl.cell(0, 1).set_text("Наименование работ / лицензий", {.bold = true, .color_hex = "FFFFFF"});
-    tbl.cell(0, 2).set_text("Кол-во", {.bold = true, .color_hex = "FFFFFF"});
-    tbl.cell(0, 3).set_text("Стоимость", {.bold = true, .color_hex = "FFFFFF"});
+    tbl.cell(0, 1).set_text("Work / license item", {.bold = true, .color_hex = "FFFFFF"});
+    tbl.cell(0, 2).set_text("Qty", {.bold = true, .color_hex = "FFFFFF"});
+    tbl.cell(0, 3).set_text("Price", {.bold = true, .color_hex = "FFFFFF"});
 
     tbl.cell(1, 0).set_text("{{#items}}{{idx}}");
     tbl.cell(1, 1).set_text("{{name}}");
@@ -42,23 +42,23 @@ int main() {
     tbl.cell(1, 3).set_text("{{total}}{{/items}}");
 
     auto tb = doc.add_text_box({.width_pt = 420.0, .height_pt = 65.0, .rounded_corners = true});
-    tb.add_paragraph("Итого к оплате: {{grand_total}}\nКомментарий: {{payment_terms}}", {.bold = true});
+    tb.add_paragraph("Total due: {{grand_total}}\nComment: {{payment_terms}}", {.bold = true});
 
-    // 2. Заполняем шаблон данными за один вызов render_template()
+    // 2. Fill the template with data in a single render_template() call
     std::unordered_map<std::string, std::string> fields = {
         {"{{invoice_no}}", "DL-2026/1107"},
-        {"{{invoice_date}}", "07 ноября 2026 г."},
-        {"{{doc_status}}", "ОРИГИНАЛ"},
-        {"{{customer_name}}", "АО «ТехноПромСистемы»"},
-        {"{{customer_address}}", "119021, г. Москва\nОболенский пер., д. 10, стр. 2\nИНН 7700123456"},
+        {"{{invoice_date}}", "November 7, 2026"},
+        {"{{doc_status}}", "ORIGINAL"},
+        {"{{customer_name}}", "TechPromSystems JSC"},
+        {"{{customer_address}}", "119021, Moscow\nObolensky Lane 10, bldg. 2\nINN 7700123456"},
         {"{{grand_total}}", "490 000,00 ₽"},
-        {"{{payment_terms}}", "НДС не облагается. Срок оплаты — 10 рабочих дней."}
+        {"{{payment_terms}}", "VAT is not applicable. Payment term — 10 business days."}
     };
 
     std::vector<docxlite::TemplateRowData> items = {
-        {{"idx", "1"}, {"name", "Лицензия DocxLite Enterprise Server"}, {"qty", "2 шт."}, {"total", "300 000,00 ₽"}},
-        {{"idx", "2"}, {"name", "Модуль генерации отчетов Tables Pro\n(включая техническую поддержку 12 мес.)"}, {"qty", "1 компл."}, {"total", "140 000,00 ₽"}},
-        {{"idx", "3"}, {"name", "Консультационные услуги по интеграции"}, {"qty", "10 ч."}, {"total", "50 000,00 ₽"}}
+        {{"idx", "1"}, {"name", "DocxLite Enterprise Server license"}, {"qty", "2 pcs"}, {"total", "300,000.00 RUB"}},
+        {{"idx", "2"}, {"name", "Tables Pro report generation module\n(includes 12 months of technical support)"}, {"qty", "1 set"}, {"total", "140,000.00 RUB"}},
+        {{"idx", "3"}, {"name", "Consulting services for integration"}, {"qty", "10 h"}, {"total", "50,000.00 RUB"}}
     };
 
     doc.render_template(fields, {{"items", items}});

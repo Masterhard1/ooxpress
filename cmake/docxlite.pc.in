@@ -1,6 +1,6 @@
 prefix=@CMAKE_INSTALL_PREFIX@
 exec_prefix=${prefix}
-# FULL-пути корректны и при абсолютных CMAKE_INSTALL_LIBDIR/INCLUDEDIR (NixOS и т.п.)
+# FULL paths are correct even with absolute CMAKE_INSTALL_LIBDIR/INCLUDEDIR (NixOS, etc.)
 libdir=@CMAKE_INSTALL_FULL_LIBDIR@
 includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
 

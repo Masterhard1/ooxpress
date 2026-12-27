@@ -1,4 +1,4 @@
-# Сборка и бинарники CLion / CMake
+# CLion / CMake build output and binaries
 cmake-build-*/
 build/
 *.exe
@@ -8,18 +8,18 @@ build/
 *.a
 *.lib
 
-# Служебные файлы JetBrains / CLion
+# JetBrains / CLion service files
 .idea/
 cmake-build-debug/
 cmake-build-release/
 
-# Временные системные файлы
+# Temporary system files
 *.DS_Store
 Thumbs.db
 *.swp
 *.log
 
-# Аудит: отчёт, стресс-тесты, сборки аудита и временные артефакты
+# Audit: report, stress tests, audit builds, and temporary artifacts
 ОТЧЕТ.md
 audit_stress/
 build-audit-*/

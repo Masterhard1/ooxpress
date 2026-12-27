@@ -5,7 +5,7 @@
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// shim переименовывает все символы miniz в docxlite_* (CORRECTIONS.md, пункт 8)
+// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
 #include "docxlite_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
@@ -37,7 +37,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 constexpr std::uint8_t kBodyImgBytes[] = {0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03, 0x04};
 constexpr std::uint8_t kHeaderImgBytes[] = {0x89, 0x50, 0x4E, 0x47, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
 
-// Формирует валидный .docx с намеренной коллизией rId1 сразу в трех частях пакета:
+// Builds a valid .docx with an intentional rId1 collision in three package parts at once:
 // 1. word/document.xml.rels   -> rId1 = media/body_img.png
 // 2. word/header1.xml.rels    -> rId1 = media/hdr_img.png
 // 3. word/footnotes.xml.rels  -> rId1 = https://footnote.example.org (External)
@@ -147,13 +147,13 @@ std::vector<std::byte> build_colliding_rid_docx() {
 } // namespace
 
 int main() {
-    // 1. Тест изоляции rId1 между частями пакета и очистки битых связей колонтитулов + Round-Trip footnotes.xml.rels
+    // 1. Test rId1 isolation between package parts and cleanup of broken header/footer relationships + Round-Trip footnotes.xml.rels
     {
         auto src_zip = build_colliding_rid_docx();
         docxlite::Document doc;
         TEST_CHECK(doc.open_from_memory(src_zip));
 
-        // Очищаем колонтитул (удаляя картинку rId1 -> media/hdr_img.png), но НЕ трогаем тело (rId1 -> media/body_img.png)
+        // Clear the header (removing the rId1 image -> media/hdr_img.png), but DO NOT touch the body (rId1 -> media/body_img.png)
         auto hdr = doc.header(docxlite::HeaderFooterType::Default);
         hdr.clear();
         hdr.add_paragraph("Header text without image");
@@ -165,7 +165,7 @@ int main() {
         mz_zip_archive zip{};
         TEST_CHECK(mz_zip_reader_init_mem(&zip, out_zip.data(), out_zip.size(), 0) != 0);
 
-        // 1a. Картинка тела (media/body_img.png) должна сохраниться нетронутой
+        // 1a. The body image (media/body_img.png) must remain intact
         int body_img_idx = mz_zip_reader_locate_file(&zip, "word/media/body_img.png", nullptr, 0);
         TEST_CHECK(body_img_idx >= 0);
         if (body_img_idx >= 0) {
@@ -178,10 +178,10 @@ int main() {
             }
         }
 
-        // 1b. Удаленная картинка колонтитула (media/hdr_img.png) должна быть вычищена из архива
+        // 1b. The removed header image (media/hdr_img.png) must be purged from the archive
         TEST_CHECK(mz_zip_reader_locate_file(&zip, "word/media/hdr_img.png", nullptr, 0) < 0);
 
-        // 1c. В word/_rels/header1.xml.rels не должно остаться висячей ссылки на удаленный media/hdr_img.png
+        // 1c. word/_rels/header1.xml.rels must not keep a dangling reference to the removed media/hdr_img.png
         int hdr_rels_idx = mz_zip_reader_locate_file(&zip, "word/_rels/header1.xml.rels", nullptr, 0);
         if (hdr_rels_idx >= 0) {
             size_t sz = 0;
@@ -193,7 +193,7 @@ int main() {
             }
         }
 
-        // 1d. Связь гиперссылки внутри сноски (word/_rels/footnotes.xml.rels) обязана выжить после Round-Trip
+        // 1d. The footnote hyperlink relationship (word/_rels/footnotes.xml.rels) must survive the Round-Trip
         int fn_rels_idx = mz_zip_reader_locate_file(&zip, "word/_rels/footnotes.xml.rels", nullptr, 0);
         TEST_CHECK(fn_rels_idx >= 0);
         if (fn_rels_idx >= 0) {
@@ -210,15 +210,15 @@ int main() {
         mz_zip_reader_end(&zip);
     }
 
-    // 2. Тест динамического расчета правого таба оглавления (TOC) на альбомной странице (Landscape + Narrow margins)
+    // 2. Test dynamic calculation of the TOC right tab on a landscape page (Landscape + Narrow margins)
     {
         docxlite::Document doc;
         doc.create_empty();
         doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Landscape);
         doc.set_page_margins(docxlite::PageMarginPreset::Narrow); // left = 36pt (720 twip), right = 36pt (720 twip)
 
-        doc.add_table_of_contents("Оглавление", 2);
-        auto h1 = doc.add_paragraph("Раздел 1. Альбомный макет");
+        doc.add_table_of_contents("Table of Contents", 2);
+        auto h1 = doc.add_paragraph("Section 1. Landscape layout");
         h1.set_heading_level(1);
 
         std::vector<std::byte> out_zip;

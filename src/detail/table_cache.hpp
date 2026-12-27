@@ -1,37 +1,37 @@
 #pragma once
 
-// Кэш структуры таблицы: список прямых детей <w:tr> и ленивый индекс ячеек по строкам
-// (префиксные суммы w:gridSpan). Хранится в Document::Impl: публичные обёртки Table/TableRow/
-// TableCell имеют фиксированный размер (два указателя, см. test_abi_isolation) и собственных
-// полей для кэша не имеют.
+// Table structure cache: list of direct <w:tr> children and a lazy per-row cell index
+// (prefix sums of w:gridSpan). Stored in Document::Impl: the public Table/TableRow/
+// TableCell wrappers have a fixed size (two pointers, see test_abi_isolation) and no
+// fields of their own for the cache.
 //
-// Без кэша каждый вызов Table::insert_row/remove_row заново собирает список строк таблицы
-// (O(n) на вызов — O(n^2) на серию), а Table::cell(r, c) каждый раз доходит до строки и
-// сканирует ячейки строки (O(r + c) на вызов — O(n^3) на заполнение n x n).
+// Without the cache, every Table::insert_row/remove_row call rebuilds the table row list
+// (O(n) per call — O(n^2) for a series), and Table::cell(r, c) reaches the row and
+// scans the row's cells every time (O(r + c) per call — O(n^3) to fill n x n).
 //
-// Кэш строится только там, где он окупается: таблицы высотой меньше kUncachedRowIndexLimit в кэш
-// не попадают и разрешаются прямым обходом DOM; для таблицы, которой нет в кэше (подсказка m_hint),
-// обход дешевле построения, пока запрошенный индекс строки не дошёл до порога.
+// The cache is built only where it pays off: tables shorter than kUncachedRowIndexLimit do not
+// enter the cache and are resolved by direct DOM traversal; for a table that is not cached (m_hint),
+// traversal is cheaper than building the cache until the requested row index reaches the threshold.
 //
-// Инварианты:
-//  - строки и ячейки кэша — указатели на живые узлы DOM. Любое удаление, перемещение или
-//    перезагрузка узлов вне Table::insert_row/remove_row обязана сбросить кэш
-//    (invalidate_table_structure_cache / Document::Impl::invalidate_dom_caches), иначе кэш
-//    укажет на разрушенный узел;
-//  - изменение состава ячеек строки или их w:gridSpan отмечается вызовом note_cells_changed():
-//    индексы ячеек перестраиваются лениво при следующем обращении к строке;
-//  - чтение (const-методы Table::cell / row_count) идёт под shared-блокировкой и ничего не
-//    пишет; изменение DOM и кэша в Table::insert_row/remove_row выполняется под unique-блокировкой,
-//    чтобы читатель не увидел кэш, разошедшийся с DOM;
-//  - m_hint — атомарное зеркало узлов слотов. Читается без блокировки как подсказка «таблица
-//    может быть в кэше»; любое решение по ней перепроверяется под блокировкой, поэтому
-//    устаревшая подсказка влияет только на выбор пути, но не на результат;
-//  - обёртки без якоря (Table(handle) без Document) меняют строки и ячейки напрямую в DOM и до
-//    кэша документа добраться не могут. Каждая такая мутация объявляется глобальным счётчиком
-//    (note_untracked_table_mutation), а кэш, построенный раньше последнего объявления, считается
-//    недостоверным и отбрасывается. Удалённые узлы pugixml не переиспользуются и хранят прежние
-//    поля, поэтому обнаружить «мёртвый» узел по его данным нельзя — устаревших записей в кэше
-//    не должно быть по построению.
+// Invariants:
+//  - cache rows and cells are pointers to live DOM nodes. Any removal, move, or
+//    reload of nodes outside Table::insert_row/remove_row must invalidate the cache
+//    (invalidate_table_structure_cache / Document::Impl::invalidate_dom_caches), otherwise the cache
+//    points to a destroyed node;
+//  - a change in the composition of row cells or their w:gridSpan is marked by calling note_cells_changed():
+//    cell indices are rebuilt lazily on the next access to the row;
+//  - reads (const methods Table::cell / row_count) run under a shared lock and write nothing;
+//    DOM and cache changes in Table::insert_row/remove_row run under a unique lock,
+//    so a reader never sees a cache that diverges from the DOM;
+//  - m_hint is an atomic mirror of the slot nodes. It is read without locking as a hint that "the table
+//    may be in the cache"; any decision based on it is rechecked under the lock, so
+//    a stale hint only affects the choice of path, not the result;
+//  - wrappers without an anchor (Table(handle) without Document) modify rows and cells directly in the DOM and
+//    cannot reach the document cache. Each such mutation is announced by a global counter
+//    (note_untracked_table_mutation), and a cache built before the last announcement is considered
+//    unreliable and discarded. Removed pugixml nodes are not reused and keep their old
+//    fields, so a "dead" node cannot be detected by its data — stale entries must
+//    not exist in the cache by construction.
 
 #include "pugixml.hpp"
 
@@ -46,7 +46,7 @@
 
 namespace docxlite {
 
-// Vendored pugixml живет в docxlite_pugi; внутри detail имя pugi — alias (пункт 8 CORRECTIONS.md)
+// Vendored pugixml lives in docxlite_pugi; inside detail the name pugi is an alias (CORRECTIONS.md item 8)
 namespace pugi = docxlite_pugi::pugi;
 class Document;
 } // namespace docxlite
@@ -55,158 +55,158 @@ namespace docxlite::detail {
 
 class DocumentAnchor;
 
-// Запросы к строкам с индексом меньше этого порога на таблице, которой нет в кэше, дешевле
-// прямого обхода DOM, чем построение кэша; таблицы высотой до порога в кэш не попадают
+// Row lookups with an index below this threshold on a table not in the cache are cheaper
+// by direct DOM traversal than building the cache; tables up to the threshold do not enter the cache
 inline constexpr std::size_t kUncachedRowIndexLimit = 8;
 
-// gridSpan ячейки по сырому узлу <w:tc> (1, если w:gridSpan отсутствует или повреждён) — та же
-// логика, что у TableCell::grid_span(), но без создания обёртки (каждая обёртка атомарно
-// захватывает якорь)
+// gridSpan of a cell from the raw <w:tc> node (1 if w:gridSpan is missing or corrupted) — same
+// logic as TableCell::grid_span(), but without creating a wrapper (each wrapper atomically
+// retains the anchor)
 [[nodiscard]] inline std::size_t grid_span_of(pugi::xml_node tc) noexcept {
     pugi::xml_node gs = tc.child("w:tcPr").child("w:gridSpan");
     return gs ? static_cast<std::size_t>(std::clamp(gs.attribute("w:val").as_int(1), 1, 1024)) : 1;
 }
 
-// Ячейка в индексе строки
+// Cell in a row index
 struct CachedCell {
     pugi::xml_node tc;
-    std::size_t start_col = 0; // первая логическая колонка ячейки
+    std::size_t start_col = 0; // first logical column of the cell
 };
 
-// Строка таблицы в кэше
+// Table row in the cache
 struct CachedRow {
     pugi::xml_node tr;
-    // Индекс ячеек строки, отсортированный по start_col. Актуален, пока cell_stamp совпадает
-    // с текущим поколением TableStructureCache::cell_generation
+    // Row cell index sorted by start_col. Valid while cell_stamp matches
+    // the current generation TableStructureCache::cell_generation
     std::vector<CachedCell> cells;
-    std::size_t total_cols = 0; // всего логических колонок в строке (сумма gridSpan)
+    std::size_t total_cols = 0; // total logical columns in the row (sum of gridSpan)
     std::uint64_t cell_stamp = 0;
 };
 
-// Кэш одной таблицы
+// Cache of a single table
 struct CachedTable {
-    pugi::xml_node table; // пустой узел — слот свободен
+    pugi::xml_node table; // empty node — slot is free
     std::deque<CachedRow> rows;
 };
 
-// Результат разрешения координаты ячейки через кэш
+// Result of resolving a cell coordinate through the cache
 enum class CacheCellLookup {
-    Found,          // out_tc — узел <w:tc>
-    RowOutOfRange,  // строка за пределами таблицы
-    ColOutOfRange,  // колонка за пределами строки
-    Unavailable,    // кэш не используется (ниже порога / не хватило памяти) — вызывающий разрешает
-                    // координату по DOM
+    Found,          // out_tc — <w:tc> node
+    RowOutOfRange,  // row is out of table bounds
+    ColOutOfRange,  // column is out of row bounds
+    Unavailable,    // cache is not used (below threshold / not enough memory) — the caller resolves
+                    // the coordinate via the DOM
 };
 
 class TableStructureCache {
 public:
     mutable std::shared_mutex mutex;
 
-    // Очищает кэш целиком. Обязателен после любого удаления / перемещения / перезагрузки узлов DOM
-    // вне Table::insert_row/remove_row (иначе кэш укажет на разрушенный узел). Требует unique-блокировки
+    // Clears the cache completely. Mandatory after any removal / move / reload of DOM nodes
+    // outside Table::insert_row/remove_row (otherwise the cache points to a destroyed node). Requires a unique lock
     void clear() noexcept;
 
-    // Ячейки какой-либо строки изменились (состав или w:gridSpan): индексы ячеек всех таблиц
-    // перестраиваются лениво при следующем обращении. Блокировка не нужна
+    // Cells of some row changed (composition or w:gridSpan): cell indices of all tables
+    // are rebuilt lazily on the next access. No lock needed
     void note_cells_changed() noexcept {
         m_cell_generation.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // ——— Методы с собственной блокировкой (или без неё) ———
+    // ——— Methods with their own locking (or without it) ———
 
-    // Подсказка без блокировки: таблица может быть в кэше (зеркало слотов). false гарантирует,
-    // что кэша таблицы нет только для однопоточного сценария; при любом значении результат
-    // остальных методов не зависит от подсказки
+    // Lock-free hint: the table may be in the cache (mirror of the slots). false guarantees
+    // that the table is not cached only for a single-threaded scenario; for any value the result
+    // of the other methods does not depend on the hint
     [[nodiscard]] bool may_contain(pugi::xml_node table) const noexcept {
         const void* key = table.internal_object();
         return m_hint[0].load(std::memory_order_acquire) == key ||
                m_hint[1].load(std::memory_order_acquire) == key;
     }
 
-    // Число строк таблицы по готовому кэшу без его построения; false — кэш для table недоступен
-    // (нет в слотах, устарел или занят писателем). Не бросает исключений
+    // Number of rows of the table from an already built cache without building it; false — the cache for table is unavailable
+    // (not in the slots, stale, or busy with a writer). Does not throw
     [[nodiscard]] bool try_row_count(pugi::xml_node table, std::size_t& out_count) const noexcept;
 
-    // Ячейка (row, col) таблицы table через кэш: готовый индекс читается под shared-блокировкой,
-    // недостающий кэш таблицы / индекс строки достраивается под unique-блокировкой
+    // Cell (row, col) of table table via the cache: a ready index is read under a shared lock,
+    // a missing table cache / row index is built under a unique lock
     [[nodiscard]] CacheCellLookup lookup_cell(pugi::xml_node table,
                                               std::size_t row,
                                               std::size_t col,
                                               pugi::xml_node& out_tc);
 
-    // ——— Ниже: вызывающий держит блокировку mutex (shared для const-методов, unique для остальных) ———
+    // ——— Below: the caller holds the mutex lock (shared for const methods, unique for the rest) ———
 
-    // Кэш таблицы table, если он есть и сходится с DOM; иначе nullptr. Сверка O(1) по краям:
-    // первая и последняя строки кэша — первая и последняя <w:tr> таблицы (указатели кэша
-    // не разыменовываются). В отладочных сборках дополнительно проверяется вся цепочка строк
+    // Cache of table table if present and consistent with the DOM; otherwise nullptr. O(1) check by edges:
+    // the first and last cache rows are the first and last <w:tr> of the table (cache pointers
+    // are not dereferenced). In debug builds the whole row chain is additionally checked
     [[nodiscard]] const CachedTable* find(pugi::xml_node table) const noexcept;
 
-    // Кэш таблицы table; при расхождении с DOM перестраивается, при отсутствии — строится, но только
-    // для таблиц высотой не меньше kUncachedRowIndexLimit. nullptr — кэш не используется (таблица
-    // ниже порога / не хватило памяти; вызывающий работает по DOM)
+    // Cache of table table; rebuilt on mismatch with the DOM, built if absent, but only
+    // for tables at least kUncachedRowIndexLimit rows tall. nullptr — cache not used (table
+    // below threshold / not enough memory; the caller works via the DOM)
     [[nodiscard]] CachedTable* ensure(pugi::xml_node table) noexcept;
 
-    // Актуальный индекс ячеек строки или nullptr (строка вне кэша / не хватило памяти —
-    // индекс строки остаётся устаревшим)
+    // Current cell index of the row or nullptr (row outside the cache / not enough memory —
+    // the row index remains stale)
     [[nodiscard]] const std::vector<CachedCell>* ensure_row_index(CachedTable& cached,
                                                                   std::size_t row) noexcept;
 
-    // Ячейка, покрывающая логическую колонку col, в построенном индексе строки; nullptr — колонка
-    // за пределами строки. Индекс обязан быть актуальным (ensure_row_index / cell_stamp)
+    // Cell covering logical column col in a built row index; nullptr — column
+    // is out of row bounds. The index must be current (ensure_row_index / cell_stamp)
     [[nodiscard]] static const CachedCell* find_cell(const CachedRow& row, std::size_t col) noexcept;
 
-    // Ширина ячейки idx в колонках (по следующей записи индекса или total_cols строки)
+    // Width of cell idx in columns (by the next index entry or row total_cols)
     [[nodiscard]] static std::size_t cell_span(const std::vector<CachedCell>& cells,
                                                const CachedCell& idx,
                                                std::size_t total_cols) noexcept;
 
 private:
-    // Кэш table в слотах без сверки с DOM
+    // Cache of table in the slots without DOM check
     [[nodiscard]] CachedTable* slot_of(pugi::xml_node table) noexcept;
     [[nodiscard]] const CachedTable* slot_of(pugi::xml_node table) const noexcept;
 
-    // Сверка кэша с DOM (см. find)
+    // Cache check against the DOM (see find)
     [[nodiscard]] bool is_consistent(const CachedTable& cached) const noexcept;
 
-    // Кэш построен при другом значении глобального счётчика мутаций через обёртки без якоря
+    // Cache was built at a different value of the global mutation counter via wrappers without an anchor
     [[nodiscard]] bool outdated_by_untracked() const noexcept;
 
-    // Часть lookup_cell при уже взятой unique-блокировке
+    // Part of lookup_cell with a unique lock already held
     [[nodiscard]] CacheCellLookup lookup_cell_locked(pugi::xml_node table,
                                                      std::size_t row,
                                                      std::size_t col,
                                                      pugi::xml_node& out_tc) noexcept;
 
-    // Строит кэш таблицы table в слоте slot_idx по DOM. false — не хватило памяти (слот сброшен)
+    // Builds the cache of table table in slot slot_idx from the DOM. false — not enough memory (slot reset)
     bool rebuild(std::size_t slot_idx, pugi::xml_node table) noexcept;
 
-    std::array<CachedTable, 2> m_slots; // m_slots[m_mru] — последняя использованная таблица;
-                                         // второй слот держит вложенную таблицу (cell(r,c).tables()[...])
-    std::array<std::atomic<const void*>, 2> m_hint{}; // зеркало m_slots[i].table
+    std::array<CachedTable, 2> m_slots; // m_slots[m_mru] — the most recently used table;
+                                         // the second slot holds a nested table (cell(r,c).tables()[...])
+    std::array<std::atomic<const void*>, 2> m_hint{}; // mirror of m_slots[i].table
     std::size_t m_mru = 0;
-    // Поколение структуры ячеек: индексы строк с cell_stamp < поколения перестраиваются лениво.
-    // Атомарный, так как note_cells_changed() вызывается без блокировки (в т.ч. под shared)
+    // Cell structure generation: row indices with cell_stamp < generation are rebuilt lazily.
+    // Atomic, since note_cells_changed() is called without a lock (including under a shared lock)
     std::atomic<std::uint64_t> m_cell_generation{1};
-    // Значение untracked_table_mutation_count() на момент постройки кэша (см. класс-комментарий)
+    // Value of untracked_table_mutation_count() at the time the cache was built (see the class comment)
     std::uint64_t m_untracked_stamp = 0;
 };
 
-// Кэш структуры таблиц владельца doc (nullptr — перемещённый Document). Мост между table.cpp
-// и Document::Impl (PIMPL определён только в document.cpp)
+// Table structure cache of owner doc (nullptr — moved-from Document). Bridge between table.cpp
+// and Document::Impl (PIMPL is defined only in document.cpp)
 [[nodiscard]] TableStructureCache* table_structure_cache(Document* doc) noexcept;
 
-// Сброс кэша структуры таблиц документа doc — см. TableStructureCache::clear()
+// Reset of the table structure cache of document doc — see TableStructureCache::clear()
 void invalidate_table_structure_cache(Document* doc) noexcept;
 
-// Отмечает изменение состава ячеек строки или их w:gridSpan: у якоря с владельцем — поколением
-// индексов в его кэше; у обёртки без якоря — глобальным объявлением
+// Marks a change in the composition of row cells or their w:gridSpan: for an anchor with an owner — by the
+// index generation in its cache; for a wrapper without an anchor — by a global announcement
 void note_table_cells_changed(const DocumentAnchor& anchor) noexcept;
 
-// Обёртка без якоря вставила или удалила строку таблицы: все кэши, построенные раньше этого
-// объявления, недостоверны. Вызывается без блокировок; счётчик глобальный для процесса
+// A wrapper without an anchor inserted or removed a table row: all caches built before this
+// announcement are unreliable. Called without locks; the counter is process-global
 void note_untracked_table_mutation() noexcept;
 
-// Число объявлений note_untracked_table_mutation с начала работы процесса
+// Number of note_untracked_table_mutation announcements since process start
 [[nodiscard]] std::uint64_t untracked_table_mutation_count() noexcept;
 
 } // namespace docxlite::detail

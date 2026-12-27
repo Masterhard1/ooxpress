@@ -12,9 +12,9 @@ using namespace detail;
 
 namespace {
 
-// Записывает математический прогон <m:r><m:t> с сохранением краевых пробелов (xml:space="preserve").
-// Текст со встроенным NUL отклоняется целиком: <m:r> не создаётся, вызывающий метод сообщает
-// об ошибке (CORRECTIONS.md, пункт 10)
+// Writes a math run <m:r><m:t> preserving edge whitespace (xml:space="preserve").
+// Text with an embedded NUL is rejected entirely: no <m:r> is created, the calling method reports
+// the error (CORRECTIONS.md, item 10)
 void append_math_run(pugi::xml_node container, std::string_view text, const DocumentAnchor& anchor) {
     if (text.find('\0') != std::string_view::npos) {
         if (Document* doc = anchor.owner()) {
@@ -63,7 +63,7 @@ std::vector<Paragraph> TextBox::paragraphs() const {
 
 Paragraph TextBox::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return Paragraph{};
-    // Текст со встроенным NUL отклоняется целиком: абзац не создаётся (ErrorCode::InvalidArgument)
+    // Text with an embedded NUL is rejected entirely: no paragraph is created (ErrorCode::InvalidArgument)
     if (report_embedded_nul(text, m_doc_anchor)) return Paragraph{};
     pugi::xml_node content_node = to_node(m_content_handle);
     pugi::xml_node first_p = content_node.child("w:p");
@@ -106,7 +106,7 @@ Table TextBox::add_table(size_t rows, size_t cols) {
     }
 
     pugi::xml_node content_node = to_node(m_content_handle);
-    // По спецификации ECMA-376 (CT_TxbxContent) контейнер обязан завершаться элементом <w:p> после таблицы.
+    // Per the ECMA-376 specification (CT_TxbxContent), the container must end with a <w:p> element after a table.
     pugi::xml_node last = content_node.last_child();
     pugi::xml_node tbl;
     if (last && std::strcmp(last.name(), "w:p") == 0 && !last.first_child() && !last.first_attribute()) {

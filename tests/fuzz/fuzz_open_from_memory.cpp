@@ -1,7 +1,7 @@
-// Фаззер open_from_memory с roundtrip-инвариантом (CORRECTIONS.md, блок D):
-// вход — произвольные/повреждённые байты; документ, успешно открытый и пересохранённый
-// библиотекой, обязан открываться повторно (инвариант B1: собственный вывод принимается).
-// main() принимает путь к корпусному файлу в argv[1] (входы больше не зашиты).
+// open_from_memory fuzzer with a roundtrip invariant (CORRECTIONS.md, block D):
+// input — arbitrary/corrupted bytes; a document successfully opened and re-saved
+// by the library must reopen (invariant B1: own output is accepted).
+// main() takes a corpus file path in argv[1] (inputs are no longer hardcoded).
 #include <docxlite/docxlite.hpp>
 
 #include <cstddef>
@@ -45,7 +45,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         (void)doc.comments();
         doc.accept_all_revisions_and_strip_comments();
 
-        // Roundtrip-инвариант: свой сохранённый архив переоткрывается
+        // Roundtrip invariant: own saved archive reopens
         std::vector<std::uint8_t> out;
         if (doc.save_to_memory(out)) {
             docxlite::Document reopened;
@@ -63,7 +63,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
 #ifndef DOCXLITE_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
-    // Без аргументов — зашитый образец (smoke-тест ctest); с argv[1] — чтение корпусного файла
+    // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) {
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     const std::uint8_t dummy[] = {'P', 'K', 0x03, 0x04, 0x00, 0x00};
     (void)LLVMFuzzerTestOneInput(dummy, sizeof(dummy));
 
-    // Smoke-проверка реального roundtrip и враждебного содержимого (битый UTF-8, INT_MAX/SIZE_MAX ID)
+    // Smoke check of a real roundtrip and hostile content (broken UTF-8, INT_MAX/SIZE_MAX IDs)
     docxlite::Document sample_doc;
     sample_doc.add_paragraph(std::string("smoke\xED\xA0\x80\xE2\x82"));
     std::vector<std::uint8_t> sample_zip;

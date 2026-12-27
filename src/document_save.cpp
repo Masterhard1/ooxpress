@@ -1,5 +1,5 @@
-// Сохранение DOCX: Document::Impl::write_to_zip_writer (сериализация всех частей OPC)
-// и Document::save / save_to_memory (атомарная запись на диск и в память).
+// Saving DOCX: Document::Impl::write_to_zip_writer (serialization of all OPC parts)
+// and Document::save / save_to_memory (atomic write to disk and to memory).
 #include "detail/document_impl.hpp"
 
 #include <algorithm>
@@ -51,10 +51,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         return mz_zip_reader_locate_file(source_reader.ptr(), archive_entry, nullptr, 0) >= 0;
     };
 
-    // Имена уже записанных/запрещённых частей OPC. Имена частей регистронезависимы (ECMA-376
-    // Part 2), поэтому ключи хранятся через ascii_lower_key(...) — иначе часть из исходного
-    // архива, отличающаяся только регистром, просочится в «очищенный» архив (утечка удалённых
-    // комментариев) или образует дубликат части
+    // Names of already written/forbidden OPC parts. Part names are case-insensitive (ECMA-376
+    // Part 2), so keys are stored via ascii_lower_key(...) — otherwise a part from the source
+    // archive differing only in case would leak into the "cleaned" archive (leak of removed
+    // comments) or create a duplicate part
     StringSet written_files;
     written_files.reserve(64);
     for (const auto& rem_path : m_removed_archive_files) {
@@ -62,8 +62,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     }
 
     bool has_lists = uses_list_numbering(m_doc);
-    // Включаем <w:updateFields w:val="true"/> только когда это явно запрошено (например, для TOC),
-    // так как обычные поля PAGE / NUMPAGES в колонтитулах Word вычисляет сам без всплывающего окна
+    // Enable <w:updateFields w:val="true"/> only when explicitly requested (e.g. for TOC),
+    // since Word computes ordinary PAGE / NUMPAGES header fields itself without a popup
     const bool has_fields = m_update_fields_on_open;
     for (const auto& hf : m_header_footers) {
         if (hf.xml_doc && !has_lists && uses_list_numbering(*hf.xml_doc)) {
@@ -133,8 +133,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
 
     for (const auto& entry : m_header_footers) {
         if (!entry.xml_doc) continue;
-        // Часть, на которую ссылаются несколько связей (общий xml_doc), пишется в архив один раз:
-        // дубликаты имён записей строгие ZIP-парсеры считают повреждением архива
+        // A part referenced by several relationships (a common xml_doc) is written to the archive once:
+        // duplicate entry names are treated as archive corruption by strict ZIP parsers
         if (!written_files.insert(ascii_lower_key(entry.archive_path)).second) {
             continue;
         }
@@ -152,8 +152,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             return false;
         }
 
-        // Путь .rels строится из фактического каталога части: word/headers/header1.xml ->
-        // word/headers/_rels/header1.xml.rels (колонтитулы в подкаталогах)
+        // The .rels path is built from the actual part directory: word/headers/header1.xml ->
+        // word/headers/_rels/header1.xml.rels (headers/footers in subdirectories)
         const std::filesystem::path hf_part_fs_path(entry.archive_path);
         const std::string hf_rels_path = std::format(
             "{}/_rels/{}.rels",
@@ -285,7 +285,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         written_files.insert(ascii_lower_key("docProps/core.xml"));
     }
 
-    // docProps/app.xml (строгая сортировка CT_Properties по shared-documentPropertiesExtended.xsd)
+    // docProps/app.xml (strict CT_Properties ordering per shared-documentPropertiesExtended.xsd)
     {
         pugi::xml_document app_doc;
         if (m_has_app_props_doc) {
@@ -324,9 +324,9 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         written_files.insert(ascii_lower_key("docProps/app.xml"));
     }
 
-    // _rels/.rels: DocxLite всегда пишет docProps/core.xml и docProps/app.xml, поэтому
-    // связи на них обязаны присутствовать и в существующем _rels/.rels исходного архива —
-    // иначе Word не увидит метаданные документа.
+    // _rels/.rels: DocxLite always writes docProps/core.xml and docProps/app.xml, so
+    // the relationships to them must be present in the existing _rels/.rels of the source archive as well —
+    // otherwise Word will not see the document metadata.
     {
         pugi::xml_document root_rels_doc;
         bool have_root_rels = false;
@@ -373,7 +373,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             }
             return false;
         };
-        // Следующий свободный rId среди существующих связей корня
+        // Next free rId among existing root relationships
         std::size_t next_root_rid = 1;
         for (pugi::xml_node r : rrels.children("Relationship")) {
             const std::size_t n = extract_max_numeric_id(r.attribute("Id").as_string());
@@ -403,7 +403,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         written_files.insert("_rels/.rels");
     }
 
-    // word/settings.xml (строгая сортировка CT_Settings по wml.xsd)
+    // word/settings.xml (strict CT_Settings ordering per wml.xsd)
     if (m_has_settings_doc) {
         pugi::xml_document settings_copy;
         settings_copy.reset(m_settings_doc);
@@ -461,8 +461,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
     }
 
     if (m_has_numbering_doc) {
-        // numbering.xml, загруженный из исходного файла (и дополненный ensure_list_definition()
-        // при set_list()), сохраняется вместо вербатимной копии из исходного архива
+        // numbering.xml loaded from the source file (and augmented by ensure_list_definition()
+        // on set_list()) is saved instead of a verbatim copy from the source archive
         std::string num_str = serialize_xml_doc(m_numbering_doc, 4096, pretty);
         if (!mz_zip_writer_add_mem(writer.ptr(), "word/numbering.xml", num_str.data(), num_str.size(), kZipCompression)) {
             set_error(ErrorCode::ZipCompressionFailed, "failed to write word/numbering.xml", target_label);
@@ -529,8 +529,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         drels.append_attribute("xmlns") = "http://schemas.openxmlformats.org/package/2006/relationships";
     }
 
-    // Хэш-индекс существующих связей: один проход вместо линейного скана на каждый апсерт
-    // (сотни картинок/ссылок без индекса дают O(n^2) сравнений строк на каждый save)
+    // Hash index of existing relationships: one pass instead of a linear scan for every upsert
+    // (hundreds of images/links without the index give O(n^2) string comparisons on every save)
     StringMap<pugi::xml_node> drels_by_id;
     drels_by_id.reserve(64);
     for (pugi::xml_node r : drels.children()) {
@@ -628,8 +628,8 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         types.append_attribute("xmlns") = "http://schemas.openxmlformats.org/package/2006/content-types";
     }
 
-    // Хэш-индексы Default/Override [Content_Types].xml (ключи в нижнем регистре — см. ascii_lower_key):
-    // один проход вместо линейного скана на каждый апсерт
+    // Hash indices of Default/Override in [Content_Types].xml (lowercase keys — see ascii_lower_key):
+    // one pass instead of a linear scan for every upsert
     StringMap<pugi::xml_node> defaults_by_ext;
     StringMap<pugi::xml_node> overrides_by_part;
     defaults_by_ext.reserve(32);
@@ -777,7 +777,7 @@ bool Document::save(const std::filesystem::path& file_path) {
         m_impl->set_error(ErrorCode::ZipFinalizationFailed, "failed to finalize zip archive", tmp_u8);
         return false;
     }
-    // Ошибка сброса буфера (ENOSPC и т.п.) — архив усечён; файл не переименовываем поверх целевого
+    // Buffer flush error (ENOSPC, etc.) — the archive is truncated; do not rename the file over the target
     if (!writer.close()) {
         m_impl->set_error(ErrorCode::ZipFinalizationFailed,
                           "failed to write archive to disk (file flush error)",
@@ -786,12 +786,12 @@ bool Document::save(const std::filesystem::path& file_path) {
         return false;
     }
 
-    // Атомарная замена целевого файла без окна потери данных
+    // Atomic replacement of the target file without a window of data loss
 #ifdef _WIN32
     if (!MoveFileExW(tmp_path.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD win_err = GetLastError();
-        // Сообщение подбирается по коду ошибки: безусловный хинт про Word вводил в
-        // заблуждение при отказе по правам доступа
+        // The message is chosen by error code: an unconditional hint about Word was misleading
+        // on access-denied failures
         const char* rename_hint;
         switch (win_err) {
             case ERROR_ACCESS_DENIED:

@@ -15,7 +15,7 @@ namespace {
     return node && std::strcmp(node.name(), "w:tr") == 0;
 }
 
-// Последний прямой ребёнок <w:tr> таблицы по DOM (обход с хвоста — O(1) для типичной таблицы)
+// Last direct <w:tr> child of the table via the DOM (traversal from the tail — O(1) for a typical table)
 [[nodiscard]] pugi::xml_node last_row_in_dom(pugi::xml_node table) noexcept {
     for (pugi::xml_node c = table.last_child(); c; c = c.previous_sibling()) {
         if (is_row(c)) return c;
@@ -23,7 +23,7 @@ namespace {
     return pugi::xml_node{};
 }
 
-// Таблица достаточно велика для кэша: не меньше kUncachedRowIndexLimit строк
+// The table is large enough for the cache: at least kUncachedRowIndexLimit rows
 [[nodiscard]] bool is_cacheable(pugi::xml_node table) noexcept {
     std::size_t rows = 0;
     for ([[maybe_unused]] pugi::xml_node tr : table.children("w:tr")) {
@@ -32,9 +32,9 @@ namespace {
     return false;
 }
 
-// Счётчик мутаций структуры таблиц через обёртки без якоря (см. класс-комментарий
-// TableStructureCache). Функция-локальный статический вместо глобальной переменной: нет
-// порядка разрушения статических объектов и проблем с DLL-границами внутри модуля
+// Counter of table structure mutations via wrappers without an anchor (see the class comment
+// TableStructureCache). A function-local static instead of a global variable: no static
+// destruction order issues and no DLL boundary problems inside the module
 std::atomic<std::uint64_t>& untracked_table_mutations() noexcept {
     static std::atomic<std::uint64_t> counter{0};
     return counter;
@@ -77,7 +77,7 @@ bool TableStructureCache::is_consistent(const CachedTable& cached) const noexcep
     if (cached.rows.back().tr != last_row_in_dom(cached.table)) return false;
 
 #ifndef NDEBUG
-    // Полная сверка: идём по живым узлам DOM и сравниваем с кэшем только указатели
+    // Full check: walk the live DOM nodes and compare only pointers with the cache
     pugi::xml_node cur = cached.table.child("w:tr");
     for (const CachedRow& row : cached.rows) {
         assert(cur == row.tr &&
@@ -93,9 +93,9 @@ bool TableStructureCache::is_consistent(const CachedTable& cached) const noexcep
 }
 
 const CachedTable* TableStructureCache::find(pugi::xml_node table) const noexcept {
-    // После постройки кэша обёртка без якоря меняла строки какой-либо таблицы: кэш недостоверен.
-    // Под shared-блокировкой его нельзя сбросить — просто сообщаем об отсутствии, вызывающий
-    // перестроит кэш под unique-блокировкой (ensure)
+    // After the cache was built, a wrapper without an anchor changed the rows of some table: the cache is unreliable.
+    // Under a shared lock it cannot be cleared — simply report absence, the caller
+    // will rebuild the cache under a unique lock (ensure)
     if (outdated_by_untracked()) return nullptr;
     const CachedTable* cached = slot_of(table);
     if (!cached || !is_consistent(*cached)) return nullptr;
@@ -124,7 +124,7 @@ bool TableStructureCache::rebuild(std::size_t slot_idx, pugi::xml_node table) no
 CachedTable* TableStructureCache::ensure(pugi::xml_node table) noexcept {
     if (!table) return nullptr;
     if (outdated_by_untracked()) {
-        // Обёртка без якоря меняла строки какой-либо таблицы: всё, что построено раньше, недостоверно
+        // A wrapper without an anchor changed the rows of some table: everything built earlier is unreliable
         clear();
         m_untracked_stamp = untracked_table_mutations().load(std::memory_order_relaxed);
     }
@@ -133,11 +133,11 @@ CachedTable* TableStructureCache::ensure(pugi::xml_node table) noexcept {
         if (slot.table != table) continue;
         return is_consistent(slot) ? &slot : (rebuild(i, table) ? &slot : nullptr);
     }
-    // Новую таблицу кэшируем, только если она не ниже порога. Проверяем до выбора слота-жертвы,
-    // чтобы маленькая таблица не вытеснила кэш другой
+    // Cache a new table only if it is not shorter than the threshold. Check before choosing the victim slot,
+    // so that a small table does not evict the cache of another one
     if (!is_cacheable(table)) return nullptr;
-    // Строим в наименее недавно использованном слоте — второй слот при этом остаётся за вложенной
-    // таблицей (cell(r, c).tables()[...]), с которой чередуется обращение
+    // Build in the least recently used slot — the second slot stays reserved for the nested
+    // table (cell(r, c).tables()[...]), which is accessed alternately
     const std::size_t victim = m_mru ^ 1;
     if (!rebuild(victim, table)) return nullptr;
     m_mru = victim;
@@ -145,8 +145,8 @@ CachedTable* TableStructureCache::ensure(pugi::xml_node table) noexcept {
 }
 
 bool TableStructureCache::try_row_count(pugi::xml_node table, std::size_t& out_count) const noexcept {
-    // try_to_lock: метод вызывается из noexcept-геттера Table::row_count(); если писатель держит
-    // блокировку — просто считаем строки по DOM
+    // try_to_lock: the method is called from the noexcept getter Table::row_count(); if a writer holds
+    // the lock — just count rows via the DOM
     std::shared_lock<std::shared_mutex> lock(mutex, std::try_to_lock);
     if (!lock.owns_lock()) return false;
     const CachedTable* cached = find(table);
@@ -159,7 +159,7 @@ CacheCellLookup TableStructureCache::lookup_cell(pugi::xml_node table,
                                                  std::size_t row,
                                                  std::size_t col,
                                                  pugi::xml_node& out_tc) {
-    // 1) Готовый индекс строки читается под shared-блокировкой — без записи в кэш
+    // 1) A ready row index is read under a shared lock — without writing to the cache
     {
         std::shared_lock<std::shared_mutex> lock(mutex);
         const CachedTable* cached = find(table);
@@ -174,7 +174,7 @@ CacheCellLookup TableStructureCache::lookup_cell(pugi::xml_node table,
             }
         }
     }
-    // 2) Кэша таблицы или актуального индекса строки нет — строим под unique-блокировкой
+    // 2) No table cache or current row index — build under a unique lock
     std::unique_lock<std::shared_mutex> lock(mutex);
     return lookup_cell_locked(table, row, col, out_tc);
 }
@@ -183,7 +183,7 @@ CacheCellLookup TableStructureCache::lookup_cell_locked(pugi::xml_node table,
                                                         std::size_t row,
                                                         std::size_t col,
                                                         pugi::xml_node& out_tc) noexcept {
-    // Таблица, которой нет в кэше, будет закэширована только если она не ниже порога
+    // A table not in the cache will be cached only if it is not shorter than the threshold
     CachedTable* cached = ensure(table);
     if (!cached) return CacheCellLookup::Unavailable;
     if (row >= cached->rows.size()) return CacheCellLookup::RowOutOfRange;
@@ -212,13 +212,13 @@ const std::vector<CachedCell>* TableStructureCache::ensure_row_index(CachedTable
         cached_row.cell_stamp = generation;
         return &cached_row.cells;
     } catch (...) {
-        return nullptr; // индекс строки остаётся устаревшим (cell_stamp != generation)
+        return nullptr; // row index remains stale (cell_stamp != generation)
     }
 }
 
 const CachedCell* TableStructureCache::find_cell(const CachedRow& row, std::size_t col) noexcept {
     const std::vector<CachedCell>& cells = row.cells;
-    // Последняя запись индекса с start_col <= col
+    // Last index entry with start_col <= col
     const auto next = std::upper_bound(
         cells.begin(), cells.end(), col,
         [](std::size_t value, const CachedCell& entry) noexcept { return value < entry.start_col; });
@@ -241,7 +241,7 @@ void note_table_cells_changed(const DocumentAnchor& anchor) noexcept {
         cache->note_cells_changed();
         return;
     }
-    // Обёртка без якоря: до кэша документа не добраться — объявляем об изменении глобально
+    // Wrapper without an anchor: no way to reach the document cache — announce the change globally
     note_untracked_table_mutation();
 }
 

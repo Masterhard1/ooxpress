@@ -26,7 +26,7 @@ void HeaderFooter::clear() {
     while (pugi::xml_node c = node.first_child()) {
         node.remove_child(c);
     }
-    // Вместе с содержимым уничтожаются таблицы колонтитула (HeaderFooter::tables())
+    // Tables of the header/footer (HeaderFooter::tables()) are destroyed together with the content
     detail::invalidate_table_structure_cache(document());
 }
 
@@ -44,7 +44,7 @@ std::vector<Paragraph> HeaderFooter::paragraphs() const {
 
 Paragraph HeaderFooter::add_paragraph(std::string_view text, const TextStyle& style) {
     if (!is_valid()) return Paragraph{};
-    // Текст со встроенным NUL отклоняется целиком: абзац не создаётся (ErrorCode::InvalidArgument)
+    // Text with an embedded NUL is rejected entirely: no paragraph is created (ErrorCode::InvalidArgument)
     if (report_embedded_nul(text, m_doc_anchor)) return Paragraph{};
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node p = node.append_child("w:p");
@@ -77,8 +77,8 @@ Table HeaderFooter::add_table(size_t rows, size_t cols) {
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node tbl = node.append_child("w:tbl");
     init_table_structure(tbl, rows, cols);
-    // Как и TableCell::add_table / TextBox::add_table: за таблицей добавляем замыкающий <w:p> —
-    // Word требует наличия абзаца после таблицы в конце колонтитула
+    // As in TableCell::add_table / TextBox::add_table: after a table we append a trailing <w:p> —
+    // Word requires a paragraph after a table at the end of a header/footer
     node.append_child("w:p");
     return Table(to_handle(tbl), m_doc_anchor);
 }
