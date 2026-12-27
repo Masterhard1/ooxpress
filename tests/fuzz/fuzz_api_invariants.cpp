@@ -537,13 +537,24 @@ int main(int argc, char** argv) {
         "nonchar\xEF\xBF\xBE\xEF\xBF\xBF",
         "nul\0inside\x01\x1F\xED\xA0\x80",
     };
+    // Explicit lengths: the last sample contains an embedded NUL and control bytes,
+    // so strlen() cannot be used and a hardcoded oversized length reads past the literal
+    const std::size_t utf8_lengths[] = {
+        sizeof("plain ascii") - 1,
+        sizeof("\xED\xA0\x80\xED\xBF\xBF") - 1,
+        sizeof("trunc\xE2\x82") - 1,
+        sizeof("overlong\xC0\xAF\xE0\x80\xAF\xF0\x80\x80\xAF") - 1,
+        sizeof("nonchar\xEF\xBF\xBE\xEF\xBF\xBF") - 1,
+        sizeof("nul\0inside\x01\x1F\xED\xA0\x80") - 1,
+    };
     std::size_t idx = 0;
-    for (const char* s : utf8_samples) {
+    for (std::size_t sample_idx = 0; sample_idx < sizeof(utf8_samples) / sizeof(utf8_samples[0]); ++sample_idx) {
+        const char* s = utf8_samples[sample_idx];
         std::vector<std::uint8_t> buf;
         buf.push_back(3);
         buf.push_back(static_cast<std::uint8_t>(idx++));
         buf.push_back(1);
-        const std::size_t len = (idx == 6) ? 30 : std::strlen(s);
+        const std::size_t len = utf8_lengths[sample_idx];
         buf.insert(buf.end(), reinterpret_cast<const std::uint8_t*>(s),
                    reinterpret_cast<const std::uint8_t*>(s) + len);
         (void)LLVMFuzzerTestOneInput(buf.data(), buf.size());
