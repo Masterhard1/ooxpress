@@ -1,11 +1,9 @@
 vcpkg_from_github(
         OUT_SOURCE_PATH SOURCE_PATH
         REPO Masterhard1/ooxpress
-        REF "v${VERSION}"
-        # Before publishing the port replace with the SHA512 of the release archive:
-        # curl -LO https://github.com/Masterhard1/ooxpress/archive/refs/tags/v0.1.0-alpha.tar.gz
-        # vcpkg hash ooxpress-0.1.0-alpha.tar.gz
-        SHA512 0
+        # Commit of the v${VERSION} tag; tarball hash is stable for a commit archive
+        REF "12025517da8ce8635f570faf3115bfd57373acc1"
+        SHA512 bfa90e10eb1a8d36fa34ce1cfaa5186b6d02fad920133b1d639d5a098fc0d3cd6b0c2d11ca459090544c0143abda9bb0950548e89be47f0d2f7d7b0ac726852a
         HEAD_REF main
 )
 
