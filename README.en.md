@@ -457,8 +457,6 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 
 ```text
 DocxLite/
-├── AGENT.md                    # Project overview and agent working rules
-├── CORRECTIONS.md              # Review fix checklist (all items completed)
 ├── benchmarks/                 # Performance benchmarks (benchmark_docxlite, not part of ctest)
 ├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
 ├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
@@ -481,7 +479,7 @@ DocxLite/
 │   │                           # document_charts.cpp, document_save.cpp
 │   └── detail/                 # Private core: XSD sorters, streaming RAII ZIP guards, and
 │                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
-├── tests/                      # Unit tests, CORRECTIONS.md regressions (test_corrections.cpp,
+├── tests/                      # Unit tests, regression suites (test_corrections.cpp,
 │                               # test_audit_fixes.cpp, test_windows_header.cpp), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
