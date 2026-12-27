@@ -151,6 +151,18 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             set_error(err, err_msg, source_label);
             return false;
         }
+        const auto* part_bytes = static_cast<const unsigned char*>(buf.get());
+        const bool utf16_bom = sz >= 2 && ((part_bytes[0] == 0xFF && part_bytes[1] == 0xFE) ||
+                                           (part_bytes[0] == 0xFE && part_bytes[1] == 0xFF));
+        const bool utf16_decl_without_bom = sz >= 4 &&
+            ((part_bytes[0] == '<' && part_bytes[1] == 0 && part_bytes[2] == '?' && part_bytes[3] == 0) ||
+             (part_bytes[0] == 0 && part_bytes[1] == '<' && part_bytes[2] == 0 && part_bytes[3] == '?'));
+        if (utf16_bom || utf16_decl_without_bom) {
+            set_error(ErrorCode::XmlParseError,
+                      std::format("XML part is encoded in UTF-16, which is not supported (expected UTF-8): {}", archive_path),
+                      source_label);
+            return false;
+        }
         pugi::xml_parse_result res = target_doc.load_buffer(
             buf.get(), sz, pugi::parse_default | pugi::parse_declaration | pugi::parse_ws_pcdata_single);
         if (!res) {

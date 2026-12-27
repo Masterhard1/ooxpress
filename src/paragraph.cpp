@@ -332,6 +332,69 @@ void collect_paragraph_segments(pugi::xml_node current,
     }
 }
 
+[[nodiscard]] std::string vml_length_pt(double pt) {
+    if (!std::isfinite(pt) || pt < 0.0) pt = 0.0;
+    if (pt > 100000.0) pt = 100000.0;
+    return std::format("{}pt", pt);
+}
+
+void ensure_vml_root_namespaces(pugi::xml_node node) {
+    pugi::xml_node root = node.root();
+    pugi::xml_node root_element = root;
+    if (root && root.type() == pugi::node_document) {
+        root_element = pugi::xml_node{};
+        for (pugi::xml_node child : root.children()) {
+            if (child.type() == pugi::node_element) {
+                root_element = child;
+                break;
+            }
+        }
+    }
+    if (!root_element) return;
+    ensure_attr(root_element, "xmlns:v") = "urn:schemas-microsoft-com:vml";
+    ensure_attr(root_element, "xmlns:o") = "urn:schemas-microsoft-com:office:office";
+}
+
+[[nodiscard]] bool has_vml_shapetype(pugi::xml_node root, std::string_view id) {
+    bool found = false;
+    for_each_descendant(root, [&](pugi::xml_node cur) -> bool {
+        if (std::strcmp(cur.name(), "v:shapetype") == 0 && cur.attribute("id").as_string() == id) {
+            found = true;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+void append_vml_textbox_shapetype(pugi::xml_node pict) {
+    pugi::xml_node shapetype = pict.append_child("v:shapetype");
+    ensure_attr(shapetype, "id") = "_x0000_t202";
+    ensure_attr(shapetype, "coordsize") = "21600,21600";
+    ensure_attr(shapetype, "o:spt") = "202";
+    ensure_attr(shapetype, "path") = "m,l,21600r21600,l21600,xe";
+    pugi::xml_node stroke = shapetype.append_child("v:stroke");
+    ensure_attr(stroke, "joinstyle") = "miter";
+    pugi::xml_node path = shapetype.append_child("v:path");
+    ensure_attr(path, "gradientshapeok") = "t";
+    ensure_attr(path, "o:connecttype") = "rect";
+}
+
+void append_vml_shape_text(pugi::xml_node shape, std::string_view text,
+                           const detail::DocumentAnchor& anchor,
+                           std::string_view inset) {
+    if (text.empty()) return;
+    pugi::xml_node textbox = shape.append_child("v:textbox");
+    if (!inset.empty()) ensure_attr(textbox, "inset") = inset;
+    pugi::xml_node content = textbox.append_child("w:txbxContent");
+    pugi::xml_node p_node = content.append_child("w:p");
+    Paragraph(to_handle(p_node), anchor).add_run(text);
+}
+
+[[nodiscard]] bool is_vml_textbox_host(std::string_view name) noexcept {
+    return name == "v:shape" || name == "v:rect" || name == "v:roundrect" || name == "v:oval";
+}
+
 void collect_text_boxes_recursive(pugi::xml_node current,
                                   const detail::DocumentAnchor& anchor,
                                   std::vector<TextBox>& out,
@@ -340,6 +403,10 @@ void collect_text_boxes_recursive(pugi::xml_node current,
     for (pugi::xml_node child : current.children()) {
         if (std::strcmp(child.name(), "wps:wsp") == 0) {
             if (pugi::xml_node content = child.child("wps:txbx").child("w:txbxContent")) {
+                out.emplace_back(to_handle(child), to_handle(content), anchor);
+            }
+        } else if (is_vml_textbox_host(child.name())) {
+            if (pugi::xml_node content = child.child("v:textbox").child("w:txbxContent")) {
                 out.emplace_back(to_handle(child), to_handle(content), anchor);
             }
         } else {
@@ -754,76 +821,57 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
     // shape without text when the text is rejected
     if (report_embedded_nul(shape.text, m_doc_anchor)) return TextRun{};
     pugi::xml_node node = to_node(m_handle);
-    pugi::xml_node r = node.append_child("w:r");
-    pugi::xml_node drawing = r.append_child("w:drawing");
-    pugi::xml_node inline_node = drawing.append_child("wp:inline");
-    ensure_attr(inline_node, "distT") = "0";
-    ensure_attr(inline_node, "distB") = "0";
-    ensure_attr(inline_node, "distL") = "0";
-    ensure_attr(inline_node, "distR") = "0";
+    ensure_vml_root_namespaces(node);
 
-    pugi::xml_node extent = inline_node.append_child("wp:extent");
-    ensure_attr(extent, "cx").set_value(pt_to_emu(shape.width_pt));
-    ensure_attr(extent, "cy").set_value(pt_to_emu(shape.height_pt));
+    pugi::xml_node r = node.append_child("w:r");
+    pugi::xml_node pict = r.append_child("w:pict");
 
     Document* doc = document();
-    const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
-    pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(docpr_id));
-    ensure_attr(docPr, "name") = "Vector Shape";
+    const std::size_t shape_uid = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
 
-    pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
-    cNv.append_child("a:graphicFrameLocks").append_attribute("noChangeAspect") = "1";
-
-    pugi::xml_node graphic = inline_node.append_child("a:graphic");
-    ensure_attr(graphic, "xmlns:a") = "http://schemas.openxmlformats.org/drawingml/2006/main";
-    pugi::xml_node graphicData = graphic.append_child("a:graphicData");
-    ensure_attr(graphicData, "uri") = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
-
-    pugi::xml_node wsp = graphicData.append_child("wps:wsp");
-    ensure_child(wsp, "wps:cNvSpPr");
-
-    pugi::xml_node spPr = wsp.append_child("wps:spPr");
-
-    pugi::xml_node xfrm = spPr.append_child("a:xfrm");
-    pugi::xml_node off = xfrm.append_child("a:off");
-    ensure_attr(off, "x") = "0";
-    ensure_attr(off, "y") = "0";
-    pugi::xml_node ext = xfrm.append_child("a:ext");
-    ensure_attr(ext, "cx").set_value(pt_to_emu(shape.width_pt));
-    ensure_attr(ext, "cy").set_value(pt_to_emu(shape.height_pt));
-
-    pugi::xml_node prstGeom = spPr.append_child("a:prstGeom");
-    const char* geom = "rect";
-    if (shape.type == ShapeType::RoundedRectangle) geom = "roundRect";
-    else if (shape.type == ShapeType::Ellipse) geom = "ellipse";
-    else if (shape.type == ShapeType::Line) geom = "line";
-    ensure_attr(prstGeom, "prst") = geom;
-    prstGeom.append_child("a:avLst");
-
-    const std::string fill_hex = sanitize_hex_color(shape.fill_color_hex, "D9E1F2");
-    pugi::xml_node solidFill = spPr.append_child("a:solidFill");
-    ensure_attr(solidFill.append_child("a:srgbClr"), "val").set_value(fill_hex.c_str());
-
-    const std::string stroke_hex = sanitize_hex_color(shape.stroke_color_hex, "2F5597");
-    pugi::xml_node ln = spPr.append_child("a:ln");
-    ensure_attr(ln, "w").set_value(pt_to_emu(shape.stroke_weight_pt));
-    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val")
-        .set_value(stroke_hex.c_str());
-
-    if (!shape.text.empty()) {
-        pugi::xml_node txbx = wsp.append_child("wps:txbx");
-        pugi::xml_node p_node = txbx.append_child("w:txbxContent").append_child("w:p");
-        Paragraph(to_handle(p_node), m_doc_anchor).add_run(shape.text);
+    pugi::xml_node vml_shape;
+    switch (shape.type) {
+        case ShapeType::RoundedRectangle: {
+            vml_shape = pict.append_child("v:roundrect");
+            ensure_attr(vml_shape, "arcsize") = "10923f";
+            break;
+        }
+        case ShapeType::Ellipse:
+            vml_shape = pict.append_child("v:oval");
+            break;
+        case ShapeType::Line:
+            vml_shape = pict.append_child("v:line");
+            break;
+        case ShapeType::Rectangle:
+        default:
+            vml_shape = pict.append_child("v:rect");
+            break;
     }
 
-    pugi::xml_node bodyPr = wsp.append_child("wps:bodyPr");
-    bodyPr.append_attribute("wrap") = "square";
-    bodyPr.append_attribute("lIns") = "91440";
-    bodyPr.append_attribute("tIns") = "45720";
-    bodyPr.append_attribute("rIns") = "91440";
-    bodyPr.append_attribute("bIns") = "45720";
-    bodyPr.append_attribute("anchor") = "t";
+    ensure_attr(vml_shape, "id") = std::format("Shape_{}", shape_uid).c_str();
+    ensure_attr(vml_shape, "o:spid") = std::format("_x0000_s{}", 1024ULL + static_cast<unsigned long long>(shape_uid)).c_str();
+
+    const std::string style = std::format("width:{};height:{}",
+                                          vml_length_pt(shape.width_pt),
+                                          vml_length_pt(shape.height_pt));
+    ensure_attr(vml_shape, "style") = style.c_str();
+
+    if (shape.type == ShapeType::Line) {
+        ensure_attr(vml_shape, "from") = "0,0";
+        const std::string to_attr = std::format("{},{}", vml_length_pt(shape.width_pt), vml_length_pt(shape.height_pt));
+        ensure_attr(vml_shape, "to") = to_attr.c_str();
+    } else {
+        const std::string fill_hex = sanitize_hex_color(shape.fill_color_hex, "D9E1F2");
+        ensure_attr(vml_shape, "fillcolor") = std::format("#{}", fill_hex).c_str();
+    }
+
+    const std::string stroke_hex = sanitize_hex_color(shape.stroke_color_hex, "2F5597");
+    ensure_attr(vml_shape, "strokecolor") = std::format("#{}", stroke_hex).c_str();
+    ensure_attr(vml_shape, "strokeweight") = vml_length_pt(shape.stroke_weight_pt).c_str();
+
+    if (!shape.text.empty()) {
+        append_vml_shape_text(vml_shape, shape.text, m_doc_anchor, "4pt,2pt,4pt,2pt");
+    }
 
     return TextRun(to_handle(r), m_doc_anchor);
 }
@@ -831,73 +879,55 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
 TextBox Paragraph::add_text_box(const TextBoxOptions& opt) {
     if (!is_valid()) return TextBox{};
     pugi::xml_node node = to_node(m_handle);
-    pugi::xml_node r = node.append_child("w:r");
-    pugi::xml_node drawing = r.append_child("w:drawing");
-    pugi::xml_node inline_node = drawing.append_child("wp:inline");
-    ensure_attr(inline_node, "distT") = "0";
-    ensure_attr(inline_node, "distB") = "0";
-    ensure_attr(inline_node, "distL") = "0";
-    ensure_attr(inline_node, "distR") = "0";
+    ensure_vml_root_namespaces(node);
 
-    pugi::xml_node extent = inline_node.append_child("wp:extent");
-    ensure_attr(extent, "cx").set_value(pt_to_emu(opt.width_pt));
-    ensure_attr(extent, "cy").set_value(pt_to_emu(opt.height_pt));
+    pugi::xml_node r = node.append_child("w:r");
+    pugi::xml_node pict = r.append_child("w:pict");
 
     Document* doc = document();
-    const std::size_t docpr_id = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
-    pugi::xml_node docPr = inline_node.append_child("wp:docPr");
-    ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(docpr_id));
-    ensure_attr(docPr, "name") = "Text Box";
+    const std::size_t box_uid = doc ? doc->next_docpr_id() : generate_unique_drawing_id();
 
-    pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
-    cNv.append_child("a:graphicFrameLocks").append_attribute("noChangeAspect") = "1";
+    if (!has_vml_shapetype(node.root(), "_x0000_t202")) {
+        append_vml_textbox_shapetype(pict);
+    }
 
-    pugi::xml_node graphic = inline_node.append_child("a:graphic");
-    ensure_attr(graphic, "xmlns:a") = "http://schemas.openxmlformats.org/drawingml/2006/main";
-    pugi::xml_node graphicData = graphic.append_child("a:graphicData");
-    ensure_attr(graphicData, "uri") = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+    pugi::xml_node shape;
+    if (opt.rounded_corners) {
+        shape = pict.append_child("v:roundrect");
+        ensure_attr(shape, "arcsize") = "10923f";
+        ensure_attr(shape, "type") = "#_x0000_t202";
+    } else {
+        shape = pict.append_child("v:shape");
+        ensure_attr(shape, "type") = "#_x0000_t202";
+    }
 
-    pugi::xml_node wsp = graphicData.append_child("wps:wsp");
-    pugi::xml_node cNvSpPr = ensure_child(wsp, "wps:cNvSpPr");
-    cNvSpPr.append_attribute("txBox") = "1";
+    ensure_attr(shape, "id") = std::format("TextBox_{}", box_uid).c_str();
+    ensure_attr(shape, "o:spid") = std::format("_x0000_s{}", 1024ULL + static_cast<unsigned long long>(box_uid)).c_str();
 
-    pugi::xml_node spPr = wsp.append_child("wps:spPr");
-
-    pugi::xml_node xfrm = spPr.append_child("a:xfrm");
-    pugi::xml_node off = xfrm.append_child("a:off");
-    ensure_attr(off, "x") = "0";
-    ensure_attr(off, "y") = "0";
-    pugi::xml_node ext = xfrm.append_child("a:ext");
-    ensure_attr(ext, "cx").set_value(pt_to_emu(opt.width_pt));
-    ensure_attr(ext, "cy").set_value(pt_to_emu(opt.height_pt));
-
-    pugi::xml_node prstGeom = spPr.append_child("a:prstGeom");
-    ensure_attr(prstGeom, "prst") = opt.rounded_corners ? "roundRect" : "rect";
-    prstGeom.append_child("a:avLst");
+    const std::string style = std::format("width:{};height:{}",
+                                          vml_length_pt(opt.width_pt),
+                                          vml_length_pt(opt.height_pt));
+    ensure_attr(shape, "style") = style.c_str();
 
     const std::string fill_hex = sanitize_hex_color(opt.fill_color_hex, "F2F4F8");
-    pugi::xml_node solidFill = spPr.append_child("a:solidFill");
-    ensure_attr(solidFill.append_child("a:srgbClr"), "val").set_value(fill_hex.c_str());
-
+    ensure_attr(shape, "fillcolor") = std::format("#{}", fill_hex).c_str();
     const std::string border_hex = sanitize_hex_color(opt.border_color_hex, "1F4E79");
-    pugi::xml_node ln = spPr.append_child("a:ln");
-    ensure_attr(ln, "w").set_value(pt_to_emu(opt.border_size_pt));
-    ensure_attr(ln.append_child("a:solidFill").append_child("a:srgbClr"), "val")
-        .set_value(border_hex.c_str());
+    ensure_attr(shape, "strokecolor") = std::format("#{}", border_hex).c_str();
+    ensure_attr(shape, "strokeweight") = vml_length_pt(opt.border_size_pt).c_str();
 
-    pugi::xml_node content = wsp.append_child("wps:txbx").append_child("w:txbxContent");
+    const double margin_pt = (std::isfinite(opt.internal_margin_pt) && opt.internal_margin_pt >= 0.0)
+        ? opt.internal_margin_pt : 7.2;
+    const std::string inset = std::format("{},{},{},{}",
+                                          vml_length_pt(margin_pt),
+                                          vml_length_pt(margin_pt / 2.0),
+                                          vml_length_pt(margin_pt),
+                                          vml_length_pt(margin_pt / 2.0));
+    pugi::xml_node textbox = shape.append_child("v:textbox");
+    ensure_attr(textbox, "inset") = inset.c_str();
+    pugi::xml_node content = textbox.append_child("w:txbxContent");
     content.append_child("w:p");
 
-    const long long ins_emu = pt_to_emu(opt.internal_margin_pt);
-    pugi::xml_node bodyPr = wsp.append_child("wps:bodyPr");
-    bodyPr.append_attribute("wrap") = "square";
-    bodyPr.append_attribute("lIns").set_value(ins_emu);
-    bodyPr.append_attribute("tIns").set_value(ins_emu / 2);
-    bodyPr.append_attribute("rIns").set_value(ins_emu);
-    bodyPr.append_attribute("bIns").set_value(ins_emu / 2);
-    bodyPr.append_attribute("anchor") = "t";
-
-    return TextBox(to_handle(wsp), to_handle(content), m_doc_anchor);
+    return TextBox(to_handle(shape), to_handle(content), m_doc_anchor);
 }
 
 std::vector<TextBox> Paragraph::text_boxes() const {

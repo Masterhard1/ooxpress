@@ -23,9 +23,21 @@ using namespace detail;
 
 namespace {
 
-// Next value of the int ID counter without signed overflow (UB) on hostile input
-[[nodiscard]] constexpr int next_id_saturating(int current) noexcept {
-    return (current < std::numeric_limits<int>::max()) ? current + 1 : current;
+// Next unused positive int ID: max + 1, or the lowest free positive ID when max is INT_MAX
+[[nodiscard]] int next_free_positive_id(const std::vector<int>& used) noexcept {
+    int max_id = 0;
+    for (const int id : used) {
+        if (id > max_id) max_id = id;
+    }
+    if (max_id < std::numeric_limits<int>::max()) return max_id + 1;
+    std::unordered_set<int> taken;
+    for (const int id : used) {
+        if (id > 0) taken.insert(id);
+    }
+    for (int candidate = 1; candidate < std::numeric_limits<int>::max(); ++candidate) {
+        if (!taken.contains(candidate)) return candidate;
+    }
+    return 0;
 }
 
 // First element child of root with one of the two names (empty node if none)
@@ -163,13 +175,19 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     }
 
     // 2) Not found — add a new definition in the style of the default numbering.xml of ooxpress
-    int max_abstract_id = 0;
-    int max_num_id = 0;
+    std::vector<int> used_abstract_ids;
+    std::vector<int> used_num_ids;
     for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
-        max_abstract_id = std::max(max_abstract_id, next_id_saturating(abstract_num.attribute("w:abstractNumId").as_int(0)));
+        used_abstract_ids.push_back(abstract_num.attribute("w:abstractNumId").as_int(0));
     }
     for (pugi::xml_node num : numbering_root.children("w:num")) {
-        max_num_id = std::max(max_num_id, next_id_saturating(num.attribute("w:numId").as_int(0)));
+        used_num_ids.push_back(num.attribute("w:numId").as_int(0));
+    }
+    const int new_abstract_id = next_free_positive_id(used_abstract_ids);
+    const int new_num_id = next_free_positive_id(used_num_ids);
+    if (new_abstract_id <= 0 || new_num_id <= 0) {
+        set_error(ErrorCode::InvalidArgument, "no free numbering ID available in word/numbering.xml");
+        return 0;
     }
 
     // Per CT_Numbering, root children go strictly in the order numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?:
@@ -180,7 +198,7 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     } else {
         abstract_num = numbering_root.append_child("w:abstractNum");
     }
-    ensure_attr(abstract_num, "w:abstractNumId").set_value(max_abstract_id);
+    ensure_attr(abstract_num, "w:abstractNumId").set_value(new_abstract_id);
     ensure_attr(abstract_num.append_child("w:multiLevelType"), "w:val") = "hybridMultilevel";
     append_list_levels(abstract_num, numbered);
 
@@ -191,9 +209,9 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     } else {
         num = numbering_root.append_child("w:num");
     }
-    ensure_attr(num, "w:numId").set_value(max_num_id);
-    ensure_attr(num.append_child("w:abstractNumId"), "w:val").set_value(max_abstract_id);
-    return max_num_id;
+    ensure_attr(num, "w:numId").set_value(new_num_id);
+    ensure_attr(num.append_child("w:abstractNumId"), "w:val").set_value(new_abstract_id);
+    return new_num_id;
 }
 
 int Document::ensure_multilevel_list_definition() {
@@ -224,16 +242,17 @@ bool Document::restart_list_numbering(Paragraph target_paragraph) {
     }
 
     pugi::xml_node old_num;
-    int max_num_id = 0;
+    std::vector<int> used_num_ids;
     for (pugi::xml_node num : numbering_root.children("w:num")) {
-        max_num_id = std::max(max_num_id, next_id_saturating(num.attribute("w:numId").as_int(0)));
-        if (num.attribute("w:numId").as_int(0) == old_num_id) old_num = num;
+        const int num_id = num.attribute("w:numId").as_int(0);
+        used_num_ids.push_back(num_id);
+        if (num_id == old_num_id) old_num = num;
     }
     if (!old_num) {
         m_impl->set_error(ErrorCode::InvalidArgument, "list numId is not defined in word/numbering.xml");
         return false;
     }
-    const int new_num_id = max_num_id;
+    const int new_num_id = next_free_positive_id(used_num_ids);
     if (new_num_id <= 0) {
         m_impl->set_error(ErrorCode::InvalidArgument, "no free numId available in word/numbering.xml");
         return false;

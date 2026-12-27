@@ -123,6 +123,50 @@ std::vector<std::uint8_t> build_docx(const std::vector<std::pair<std::string, st
     return result;
 }
 
+// Minimal raw STORE-only ZIP writer: unlike miniz, it accepts entry names rejected by the writer
+// (for example a leading slash), which is needed to test how the library treats hostile archive names.
+std::vector<std::uint8_t> build_stored_zip_raw(const std::vector<std::pair<std::string, std::string>>& entries) {
+    auto crc32_bytes = [](const std::string& data) {
+        std::uint32_t crc = 0xFFFFFFFFu;
+        for (const unsigned char ch : data) {
+            crc ^= ch;
+            for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+        return crc ^ 0xFFFFFFFFu;
+    };
+    auto push16 = [](std::vector<std::uint8_t>& v, std::uint16_t x) {
+        v.push_back(static_cast<std::uint8_t>(x & 0xFF));
+        v.push_back(static_cast<std::uint8_t>((x >> 8) & 0xFF));
+    };
+    auto push32 = [](std::vector<std::uint8_t>& v, std::uint32_t x) {
+        for (int i = 0; i < 4; ++i) v.push_back(static_cast<std::uint8_t>((x >> (i * 8)) & 0xFF));
+    };
+    std::vector<std::uint8_t> out;
+    std::vector<std::uint8_t> central;
+    for (const auto& [name, data] : entries) {
+        const std::uint32_t crc = crc32_bytes(data);
+        const std::uint32_t offset = static_cast<std::uint32_t>(out.size());
+        push32(out, 0x04034b50u); push16(out, 20); push16(out, 0); push16(out, 0); push16(out, 0); push16(out, 0);
+        push32(out, crc); push32(out, static_cast<std::uint32_t>(data.size())); push32(out, static_cast<std::uint32_t>(data.size()));
+        push16(out, static_cast<std::uint16_t>(name.size())); push16(out, 0);
+        out.insert(out.end(), name.begin(), name.end());
+        out.insert(out.end(), data.begin(), data.end());
+
+        push32(central, 0x02014b50u); push16(central, 20); push16(central, 20); push16(central, 0); push16(central, 0);
+        push16(central, 0); push16(central, 0); push32(central, crc);
+        push32(central, static_cast<std::uint32_t>(data.size())); push32(central, static_cast<std::uint32_t>(data.size()));
+        push16(central, static_cast<std::uint16_t>(name.size())); push16(central, 0); push16(central, 0);
+        push16(central, 0); push16(central, 0); push32(central, 0); push32(central, offset);
+        central.insert(central.end(), name.begin(), name.end());
+    }
+    const std::uint32_t cd_offset = static_cast<std::uint32_t>(out.size());
+    out.insert(out.end(), central.begin(), central.end());
+    push32(out, 0x06054b50u); push16(out, 0); push16(out, 0);
+    push16(out, static_cast<std::uint16_t>(entries.size())); push16(out, static_cast<std::uint16_t>(entries.size()));
+    push32(out, static_cast<std::uint32_t>(central.size())); push32(out, cd_offset); push16(out, 0);
+    return out;
+}
+
 // Extracts an OPC container part as a string (empty string = part missing or error)
 std::string extract_part(const std::vector<std::uint8_t>& docx, const char* part_name) {
     if (docx.empty()) return {};
@@ -1404,6 +1448,227 @@ int main() {
             for (const double w : widths) total_twips += w * 20.0;
             TEST_CHECK(total_twips <= 11906.0 + 1e-6);
         }
+    }
+
+    // =========================================================================
+    // Shapes and text boxes are emitted as VML (w:pict), not Word 2010 wps markup,
+    // so they stay inside the ECMA-376 schema; readers understand VML and legacy wps
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+
+        auto p_tb = doc.add_paragraph("Text boxes:");
+        ooxpress::TextBox tb = p_tb.add_text_box({
+            .width_pt = 200.0, .height_pt = 80.0, .fill_color_hex = "F2F4F8",
+            .border_color_hex = "1F4E79", .border_size_pt = 1.0, .rounded_corners = false
+        });
+        TEST_CHECK(tb.is_valid());
+        tb.add_paragraph("Box text", {.bold = true});
+        auto p_round = doc.add_paragraph();
+        ooxpress::TextBox tb2 = p_round.add_text_box({
+            .width_pt = 180.0, .height_pt = 70.0, .rounded_corners = true
+        });
+        TEST_CHECK(tb2.is_valid());
+        tb2.add_paragraph("Rounded box");
+
+        auto p_shape = doc.add_paragraph();
+        ooxpress::TextRun rect_run = p_shape.add_shape({
+            .type = ooxpress::ShapeType::Rectangle, .width_pt = 120.0, .height_pt = 40.0,
+            .fill_color_hex = "D9E1F2", .stroke_color_hex = "2F5597", .stroke_weight_pt = 1.5,
+            .text = "Rect"
+        });
+        TEST_CHECK(rect_run.has_shape());
+        const ooxpress::ShapeInfo rect_info = rect_run.shape_info();
+        TEST_CHECK(rect_info.type == ooxpress::ShapeType::Rectangle);
+        TEST_CHECK(std::abs(rect_info.width_pt - 120.0) < 1e-3);
+        TEST_CHECK(std::abs(rect_info.height_pt - 40.0) < 1e-3);
+        TEST_CHECK(rect_info.fill_color_hex == "D9E1F2");
+        TEST_CHECK(rect_info.stroke_color_hex == "2F5597");
+        TEST_CHECK(std::abs(rect_info.stroke_weight_pt - 1.5) < 1e-6);
+        TEST_CHECK(rect_info.text == "Rect");
+
+        auto p_types = doc.add_paragraph();
+        p_types.add_shape({.type = ooxpress::ShapeType::RoundedRectangle, .width_pt = 100.0, .height_pt = 50.0, .text = "Rounded"});
+        p_types.add_shape({.type = ooxpress::ShapeType::Ellipse, .width_pt = 80.0, .height_pt = 60.0});
+        p_types.add_shape({.type = ooxpress::ShapeType::Line, .width_pt = 150.0, .height_pt = 0.0});
+        const auto shapes = p_types.shapes();
+        TEST_CHECK(shapes.size() == 3);
+        if (shapes.size() == 3) {
+            TEST_CHECK(shapes[0].type == ooxpress::ShapeType::RoundedRectangle && shapes[0].text == "Rounded");
+            TEST_CHECK(shapes[1].type == ooxpress::ShapeType::Ellipse);
+            TEST_CHECK(shapes[2].type == ooxpress::ShapeType::Line);
+        }
+
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        const std::string xml = extract_part(out, "word/document.xml");
+        TEST_CHECK(!xml.empty());
+        TEST_CHECK(xml.find("wps:") == std::string::npos);
+        TEST_CHECK(xml.find("w:pict") != std::string::npos);
+        TEST_CHECK(xml.find("v:shape") != std::string::npos);
+        TEST_CHECK(xml.find("v:roundrect") != std::string::npos);
+        TEST_CHECK(xml.find("v:rect") != std::string::npos);
+        TEST_CHECK(xml.find("v:oval") != std::string::npos);
+        TEST_CHECK(xml.find("v:line") != std::string::npos);
+
+        ooxpress::Document reopened;
+        TEST_CHECK(reopened.open_from_memory(out));
+        bool found_box = false, found_rounded = false, found_three_shapes = false;
+        bool roundtrip_rect_ok = false;
+        for (const auto& para : reopened.paragraphs()) {
+            for (const auto& box : para.text_boxes()) {
+                if (box.text().find("Box text") != std::string::npos) found_box = true;
+                if (box.text().find("Rounded box") != std::string::npos) found_rounded = true;
+            }
+            const auto re_shapes = para.shapes();
+            if (re_shapes.size() == 3) found_three_shapes = true;
+            if (re_shapes.size() == 1 && re_shapes[0].text == "Rect") {
+                const auto& si = re_shapes[0];
+                roundtrip_rect_ok = si.type == ooxpress::ShapeType::Rectangle &&
+                    std::abs(si.width_pt - 120.0) < 1e-3 && std::abs(si.height_pt - 40.0) < 1e-3 &&
+                    si.fill_color_hex == "D9E1F2" && si.stroke_color_hex == "2F5597" &&
+                    std::abs(si.stroke_weight_pt - 1.5) < 1e-6;
+            }
+        }
+        TEST_CHECK(found_box);
+        TEST_CHECK(found_rounded);
+        TEST_CHECK(found_three_shapes);
+        TEST_CHECK(roundtrip_rect_ok);
+    }
+
+    // =========================================================================
+    // restart_list_numbering and ensure_list_definition with saturated INT_MAX IDs
+    // allocate a free ID instead of duplicating an existing w:numId / w:abstractNumId
+    // =========================================================================
+    {
+        const std::string numbering_xml = std::format(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<w:numbering {}>"
+            "<w:abstractNum w:abstractNumId=\"2147483647\">"
+            "<w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/></w:lvl>"
+            "</w:abstractNum>"
+            "<w:num w:numId=\"2147483647\"><w:abstractNumId w:val=\"2147483647\"/></w:num>"
+            "</w:numbering>", kWordNs);
+        const std::string doc_rels = std::format(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<Relationships xmlns=\"{}\">"
+            "<Relationship Id=\"rId2\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" "
+            "Target=\"numbering.xml\"/></Relationships>", kRelNs);
+        const std::string body =
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2147483647\"/></w:numPr></w:pPr>"
+            "<w:r><w:t>item</w:t></w:r></w:p><w:sectPr/>";
+        const std::vector<std::uint8_t> archive = build_docx({
+            {"[Content_Types].xml", content_types_xml(
+                "<Override PartName=\"/word/numbering.xml\" "
+                "ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>")},
+            {"_rels/.rels", minimal_root_rels()},
+            {"word/document.xml", minimal_document_xml(body)},
+            {"word/_rels/document.xml.rels", doc_rels},
+            {"word/numbering.xml", numbering_xml},
+        });
+
+        ooxpress::Document doc;
+        TEST_CHECK(doc.open_from_memory(archive));
+        auto p = doc.paragraphs().front();
+        TEST_CHECK(p.list_num_id() == std::numeric_limits<int>::max());
+        TEST_CHECK(doc.restart_list_numbering(p));
+        const int restarted_id = p.list_num_id();
+        TEST_CHECK(restarted_id > 0 && restarted_id != std::numeric_limits<int>::max());
+        const int new_list_id = doc.ensure_list_definition(ooxpress::ListType::Numbered);
+        TEST_CHECK(new_list_id > 0 && new_list_id != std::numeric_limits<int>::max());
+        TEST_CHECK(new_list_id != restarted_id);
+
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        const std::string out_numbering = extract_part(out, "word/numbering.xml");
+        TEST_CHECK(!out_numbering.empty());
+        pugi::xml_document parsed = parse_xml(out_numbering);
+        pugi::xml_node root = parsed.child("w:numbering");
+        TEST_CHECK(static_cast<bool>(root));
+        std::set<int> num_ids;
+        std::set<int> abstract_ids;
+        int num_count = 0;
+        int abstract_count = 0;
+        for (pugi::xml_node num : root.children("w:num")) {
+            ++num_count;
+            const int id = num.attribute("w:numId").as_int(0);
+            TEST_CHECK(num_ids.insert(id).second);
+        }
+        for (pugi::xml_node abs : root.children("w:abstractNum")) {
+            ++abstract_count;
+            const int id = abs.attribute("w:abstractNumId").as_int(0);
+            TEST_CHECK(abstract_ids.insert(id).second);
+        }
+        TEST_CHECK(num_count == static_cast<int>(num_ids.size()));
+        TEST_CHECK(abstract_count == static_cast<int>(abstract_ids.size()));
+        TEST_CHECK(num_count >= 3);     // original + restarted + newly added numbered list
+        TEST_CHECK(abstract_count >= 2); // original + newly added numbered abstract definition
+    }
+
+    // =========================================================================
+    // Equation slot builders on an invalid/removed Equation are safe no-ops
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        auto p = doc.add_paragraph("eq");
+        ooxpress::Equation eq = p.add_equation();
+        eq.add_text("x");
+        TEST_CHECK(eq.add_subscript().base.is_valid());
+        TEST_CHECK(eq.add_sub_superscript().base.is_valid());
+        TEST_CHECK(doc.remove_paragraph(p));
+        TEST_CHECK(!eq.is_valid());
+        const ooxpress::EquationScript sub = eq.add_subscript();
+        TEST_CHECK(!sub.base.is_valid() && !sub.script.is_valid());
+        const ooxpress::EquationSubSuperscript sub_sup = eq.add_sub_superscript();
+        TEST_CHECK(!sub_sup.base.is_valid() && !sub_sup.subscript.is_valid() && !sub_sup.superscript.is_valid());
+        ooxpress::Equation empty_eq;
+        TEST_CHECK(!empty_eq.add_subscript().base.is_valid());
+        TEST_CHECK(!empty_eq.add_sub_superscript().base.is_valid());
+    }
+
+    // =========================================================================
+    // UTF-16 XML parts are rejected with XmlParseError and a clear message
+    // =========================================================================
+    {
+        std::string utf16 = "\xFF\xFE";
+        const std::u16string content = u"<?xml version=\"1.0\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p/></w:body></w:document>";
+        for (const char16_t ch : content) {
+            utf16.push_back(static_cast<char>(ch & 0xFF));
+            utf16.push_back(static_cast<char>((ch >> 8) & 0xFF));
+        }
+        const std::vector<std::uint8_t> archive = build_docx({
+            {"[Content_Types].xml", content_types_xml()},
+            {"_rels/.rels", minimal_root_rels()},
+            {"word/document.xml", utf16},
+        });
+        ooxpress::Document doc;
+        TEST_CHECK(!doc.open_from_memory(archive));
+        TEST_CHECK(doc.last_error_code() == ErrorCode::XmlParseError);
+        TEST_CHECK(doc.last_error().find("UTF-16") != std::string::npos);
+    }
+
+    // =========================================================================
+    // Unknown archive entries with a leading slash are not copied into the saved package
+    // =========================================================================
+    {
+        const std::vector<std::uint8_t> archive = build_stored_zip_raw({
+            {"[Content_Types].xml", content_types_xml()},
+            {"_rels/.rels", minimal_root_rels()},
+            {"word/document.xml", minimal_document_xml("<w:p><w:r><w:t>ok</w:t></w:r></w:p>")},
+            {"/abs.txt", "absolute"},
+            {"../evil.txt", "traversal"},
+            {"word/./dot.txt", "dot"},
+        });
+        ooxpress::Document doc;
+        TEST_CHECK(doc.open_from_memory(archive));
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        TEST_CHECK(extract_part(out, "/abs.txt").empty());
+        TEST_CHECK(extract_part(out, "../evil.txt").empty());
+        TEST_CHECK(extract_part(out, "word/./dot.txt").empty());
     }
 
     if (g_failures == 0) {

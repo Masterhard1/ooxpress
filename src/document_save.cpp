@@ -765,7 +765,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             mz_zip_archive_file_stat stat;
             if (mz_zip_reader_file_stat(source_reader.ptr(), i, &stat)) {
                 std::string_view fname_sv(stat.m_filename);
-                if (!written_files.contains(ascii_lower_key(fname_sv)) && is_safe_opc_path(fname_sv)) {
+                // OPC part names inside a ZIP archive are relative: unknown entries with a leading
+                // slash are not copied into the output package
+                if (!fname_sv.empty() && fname_sv.front() != '/' &&
+                    !written_files.contains(ascii_lower_key(fname_sv)) && is_safe_opc_path(fname_sv)) {
                     if (!mz_zip_writer_add_from_zip_reader(writer.ptr(), source_reader.ptr(), i)) {
                         set_error(ErrorCode::ZipCompressionFailed,
                                   std::format("failed to copy file from source archive: {}", stat.m_filename),

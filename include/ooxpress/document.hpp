@@ -217,6 +217,9 @@ public:
 
     // Saves the document to a file on disk or directly to a RAM buffer.
     // Non-const: before writing, refreshes the table of contents and purges unused resources without const_cast/Data Race.
+    // save() without an argument writes to the path previously opened by open(path): create_empty() and
+    // open_from_memory() clear that default path (pass the path explicitly). save(new_path) does not change
+    // the default path: after open("A") and save("B"), a subsequent save() overwrites A, not B.
     bool save(const std::filesystem::path& file_path = {});
     bool save_to_memory(std::vector<std::byte>& out_buffer);
     bool save_to_memory(std::vector<std::uint8_t>& out_buffer);

@@ -627,6 +627,8 @@ int main() {
         TEST_CHECK(static_cast<bool>(parsed.load_string(saved_xml.c_str())));
         std::set<std::uint64_t> seen_wp_docpr_ids;
         std::set<std::uint64_t> seen_pic_cnvpr_ids;
+        std::set<std::string> seen_vml_shape_ids;
+        std::set<std::string> seen_vml_shape_spids;
         int new_docpr_count = 0;
         std::vector<pugi::xml_node> stack;
         stack.push_back(parsed.child("w:document").child("w:body"));
@@ -636,6 +638,14 @@ int main() {
             for (pugi::xml_node d : cur.children()) {
                 stack.push_back(d);
                 const std::string_view nm = d.name();
+                // TextBoxes are emitted as VML shapes (w:pict / v:shape), not as DrawingML wp:docPr
+                if (nm == "v:shape" || nm == "v:rect" || nm == "v:roundrect" || nm == "v:oval") {
+                    const std::string_view shape_id = d.attribute("id").as_string();
+                    const std::string_view spid = d.attribute("o:spid").as_string();
+                    if (!shape_id.empty()) TEST_CHECK(seen_vml_shape_ids.insert(std::string(shape_id)).second);
+                    if (!spid.empty()) TEST_CHECK(seen_vml_shape_spids.insert(std::string(spid)).second);
+                    continue;
+                }
                 if (nm != "wp:docPr" && nm != "pic:cNvPr") continue;
                 const std::string_view id_str = d.attribute("id").as_string();
                 if (id_str == "18446744073709551615") continue; // original node from the file
@@ -652,9 +662,11 @@ int main() {
                 ++new_docpr_count;
             }
         }
-        TEST_CHECK(seen_wp_docpr_ids.size() == 8); // 4 images + 4 TextBoxes
+        TEST_CHECK(seen_wp_docpr_ids.size() == 4); // 4 images
         TEST_CHECK(seen_pic_cnvpr_ids.size() == 4); // 4 images
-        TEST_CHECK(new_docpr_count == 12);
+        TEST_CHECK(new_docpr_count == 8);
+        TEST_CHECK(seen_vml_shape_ids.size() == 4);   // 4 TextBox VML shapes with unique ids
+        TEST_CHECK(seen_vml_shape_spids.size() == 4); // and unique o:spid values
 
         // Edge test of the linear search for a free ID on saturation (w:id="2147483645" + taken id="1")
         const std::vector<std::uint8_t> boundary_docx = build_docx({

@@ -4,6 +4,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace ooxpress {
@@ -591,9 +592,79 @@ ImageInfo TextRun::image_info() const {
     return info;
 }
 
+namespace {
+
+[[nodiscard]] bool is_vml_shape_tag(std::string_view name) noexcept {
+    return name == "v:shape" || name == "v:rect" || name == "v:roundrect" ||
+           name == "v:oval" || name == "v:line";
+}
+
+[[nodiscard]] bool is_watermark_vml_shape(pugi::xml_node node) noexcept {
+    if (std::strcmp(node.name(), "v:shape") != 0) return false;
+    return std::string_view(node.attribute("id").as_string()).starts_with("PowerPlusWatermark");
+}
+
+[[nodiscard]] pugi::xml_node find_vml_shape(pugi::xml_node root) {
+    pugi::xml_node found;
+    for_each_descendant(root, [&](pugi::xml_node cur) -> bool {
+        if (is_vml_shape_tag(cur.name()) && !is_watermark_vml_shape(cur)) {
+            found = cur;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+[[nodiscard]] std::string_view trim_ascii(std::string_view s) noexcept {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+    return s;
+}
+
+[[nodiscard]] std::string_view vml_style_value(std::string_view style, std::string_view key) noexcept {
+    std::size_t pos = 0;
+    while (pos < style.size()) {
+        std::size_t end = style.find(';', pos);
+        if (end == std::string_view::npos) end = style.size();
+        const std::string_view part = style.substr(pos, end - pos);
+        const std::size_t colon = part.find(':');
+        if (colon != std::string_view::npos && trim_ascii(part.substr(0, colon)) == key) {
+            return trim_ascii(part.substr(colon + 1));
+        }
+        pos = end + 1;
+    }
+    return {};
+}
+
+[[nodiscard]] double parse_vml_length_pt(std::string_view value) noexcept {
+    value = trim_ascii(value);
+    if (value.empty()) return 0.0;
+    double factor = 1.0;
+    if (value.ends_with("pt")) value.remove_suffix(2);
+    else if (value.ends_with("in")) { value.remove_suffix(2); factor = 72.0; }
+    else if (value.ends_with("cm")) { value.remove_suffix(2); factor = 72.0 / 2.54; }
+    else if (value.ends_with("mm")) { value.remove_suffix(2); factor = 72.0 / 25.4; }
+    else if (value.ends_with("px")) { value.remove_suffix(2); factor = 0.75; }
+    const std::string buf(value);
+    char* end_ptr = nullptr;
+    const double number = std::strtod(buf.c_str(), &end_ptr);
+    if (end_ptr == buf.c_str() || !std::isfinite(number) || number < 0.0) return 0.0;
+    return number * factor;
+}
+
+[[nodiscard]] std::string strip_hex_prefix(std::string_view value) {
+    if (!value.empty() && value.front() == '#') value.remove_prefix(1);
+    return std::string(value);
+}
+
+} // namespace
+
 bool TextRun::has_shape() const noexcept {
     if (!is_valid()) return false;
-    return static_cast<bool>(find_descendant(to_node(m_handle), "wps:wsp"));
+    pugi::xml_node node = to_node(m_handle);
+    if (find_descendant(node, "wps:wsp")) return true;
+    return static_cast<bool>(find_vml_shape(node));
 }
 
 ShapeInfo TextRun::shape_info() const {
@@ -601,7 +672,33 @@ ShapeInfo TextRun::shape_info() const {
     if (!is_valid()) return s;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node wsp = find_descendant(node, "wps:wsp");
-    if (!wsp) return s;
+    const pugi::xml_node vml_shape = wsp ? pugi::xml_node{} : find_vml_shape(node);
+    if (!wsp && !vml_shape) return s;
+    if (!wsp) {
+        const std::string_view name = vml_shape.name();
+        if (name == "v:roundrect") s.type = ShapeType::RoundedRectangle;
+        else if (name == "v:oval") s.type = ShapeType::Ellipse;
+        else if (name == "v:line") s.type = ShapeType::Line;
+        else s.type = ShapeType::Rectangle;
+
+        const std::string_view style = vml_shape.attribute("style").as_string();
+        s.width_pt = parse_vml_length_pt(vml_style_value(style, "width"));
+        s.height_pt = parse_vml_length_pt(vml_style_value(style, "height"));
+
+        const std::string fill = strip_hex_prefix(vml_shape.attribute("fillcolor").as_string());
+        if (!fill.empty()) s.fill_color_hex = fill;
+        const std::string stroke = strip_hex_prefix(vml_shape.attribute("strokecolor").as_string());
+        if (!stroke.empty()) s.stroke_color_hex = stroke;
+        const std::string_view stroke_weight = trim_ascii(vml_shape.attribute("strokeweight").as_string());
+        if (!stroke_weight.empty()) s.stroke_weight_pt = parse_vml_length_pt(stroke_weight);
+
+        if (pugi::xml_node txbx = vml_shape.child("v:textbox").child("w:txbxContent")) {
+            for_each_descendant(txbx, [&](pugi::xml_node cur) {
+                if (std::strcmp(cur.name(), "w:t") == 0) s.text += cur.child_value();
+            });
+        }
+        return s;
+    }
 
     if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
         s.width_pt = emu_to_pt(ext.attribute("cx").as_llong(0));

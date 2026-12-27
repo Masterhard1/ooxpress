@@ -34,6 +34,16 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# std::format is required; give a clear message on compilers older than GCC 13 / Clang 14 / MSVC 19.29
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#include <format>
+int main() { const auto s = std::format(\"{}\", 42); return s.empty() ? 1 : 0; }
+" OOXPRESS_HAS_STD_FORMAT)
+if(NOT OOXPRESS_HAS_STD_FORMAT)
+    message(FATAL_ERROR "ooxpress requires C++20 <format> support (GCC 13+, Clang 14+ with libstdc++ 13+ or libc++ 14+, MSVC 19.29+)")
+endif()
+
 # clang-cl with /W4 enables -Wmissing-designated-field-initializers: partial initialization
 # by designated-initializers when the remaining fields have default member initializers is valid
 # C++20. The warning is suppressed for the same reason as -Wno-missing-field-initializers

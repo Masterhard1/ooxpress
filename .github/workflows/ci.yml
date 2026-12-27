@@ -75,6 +75,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxml2-utils libreoffice-writer pkg-config
 
+      - name: Fetch ECMA-376 XSD Schemas (Linux)
+        if: matrix.strict_validation == 'true'
+        run: python3 scripts/fetch_xsd.py --out "${{ runner.temp }}/ooxpress_xsd"
+
       - name: Setup MSVC Developer Command Prompt
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -126,7 +130,7 @@ jobs:
           ./04_multisection_styles_and_review
           ./05_in_memory_pipeline_and_charts
           if [ "${{ matrix.strict_validation }}" = "true" ]; then
-            python3 ../scripts/validate_docx.py --require-xmllint --require-pdf \
+            python3 ../scripts/validate_docx.py --xsd-dir "${{ runner.temp }}/ooxpress_xsd" --require-xmllint --require-pdf \
               01_basic_report.docx 02_tables_and_charts.docx 03_mail_merge_invoice.docx \
               04_multisection_styles_and_review.docx 05_in_memory_pipeline_and_charts.docx
           else

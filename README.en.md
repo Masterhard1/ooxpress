@@ -57,7 +57,7 @@ SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/r
 
 * **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
 * **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)`, automatically invalidates stale handles when a document is reopened, and detects structural deletions (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, subtree-removing `set_text`): a wrapper whose node was removed reports `is_valid() == false`.
-* **ECMA-376 XSD Conformance**: Desktop Microsoft Word relies on strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants. Documents without text boxes or vector shapes validate against the official ECMA-376 5th edition Transitional XSD schemas; `add_text_box()` and `add_shape()` emit Microsoft Word 2010 extension markup (`wps`), which is not part of those schemas (see [Limitations](#limitations--thread-safety)).
+* **ECMA-376 XSD Conformance**: Desktop Microsoft Word relies on strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants. Generated documents, including text boxes and vector shapes (emitted as VML `w:pict`/`v:shape`), validate against the official ECMA-376 5th edition Transitional XSD schemas.
 * **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy so that IDs stay unique within the document.
 * **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
 * **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
@@ -550,11 +550,12 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 
 ### Limitations
 
-* **Text boxes and vector shapes.** `add_text_box()` and `add_shape()` emit markup in the Microsoft Word 2010 namespace (`wps`, `wordprocessingShape`). These elements are not part of the ECMA-376 5th edition Transitional schemas, so documents containing text boxes or shapes do not pass strict ECMA-376 XSD validation; all other features (tables, footnotes, comments, lists, styles, images, charts, OMML equations, headers/footers, TOC) do validate.
-* **UTF-16 XML parts** are not supported on open: pugixml parses UTF-8, so such a document is rejected with `ErrorCode::InvalidDocumentStructure`. In practice Word stores XML parts as UTF-8.
+* **Text boxes and vector shapes.** `add_text_box()` and `add_shape()` emit shapes as VML (`w:pict`: `v:shape`, `v:rect`, `v:roundrect`, `v:oval`, `v:line`), which is part of ECMA-376 Transitional and passes XSD validation. Reading documents created earlier with `wps:wsp` markup (Word 2010) is also supported.
+* **UTF-16 XML parts** are not supported on open: pugixml parses UTF-8, so such a document is rejected with `ErrorCode::XmlParseError` and a message that UTF-16 is not supported. In practice Word stores XML parts as UTF-8.
 * **Block template engine** (`{{#if ...}}` / `{{else}}` / `{{/if}}`, `{{#name}}` / `{{/name}}`, `{{#each name}}` / `{{/each}}`): markers are paragraph-level — the whole paragraph text must be the marker (it may still be split across several `<w:r>` runs). Inline conditionals inside a single paragraph (`A {{#if x}}...{{/if}} B`) are not supported. Paragraph loops (`{{#name}}`) do not run inside tables; use `{{#block}}...{{/block}}` row tags there.
 * **Image placeholders `{{image:key}}`:** if the image data is missing/unreadable or its dimensions cannot be determined, the placeholder is left in the text unchanged.
 * **`save()` without an argument** writes to the path previously opened with `open(path)`. After `create_empty()` or `open_from_memory()` there is no default path (pass it explicitly). Calling `save(new_path)` does not change the default path: if the document was opened from `A`, a subsequent `save()` overwrites `A`, not `new_path`.
+* **Dangling relationship references** (`r:id`/`r:embed` without matching `.rels` entries) from an input file are preserved as-is: the library does not rewrite or automatically remove existing references.
 * **Errors** are reported through return values, `ErrorCode`, and `last_error_info()`; the library does not throw for I/O or validation errors (only standard allocation failures such as `std::bad_alloc` are possible).
 
 ### Thread Safety
@@ -584,7 +585,7 @@ ooxpress/
 │   ├── header_footer.hpp       # Headers, footers, and page numbering fields
 │   └── document.hpp            # Central Document and Section facades
 ├── packaging/vcpkg/            # vcpkg port configuration
-├── scripts/                    # Automated XSD & headless LibreOffice PDF validator
+├── scripts/                    # fetch_xsd.py (ECMA-376 XSD downloader) and validate_docx.py (XSD/PDF validator)
 ├── src/                        # Implementation translation units (*.cpp); Document split by domain:
 │   │                           # document.cpp (Document/Section core), document_load.cpp,
 │   │                           # document_resources.cpp, document_toc.cpp, document_styling.cpp,

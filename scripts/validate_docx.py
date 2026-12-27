@@ -34,7 +34,7 @@ XSD_PART_MAPPING = {
     "[Content_Types].xml": "opc-contentTypes.xsd",
     "_rels/.rels": "opc-relationships.xsd",
     "word/_rels/document.xml.rels": "opc-relationships.xsd",
-    "docProps/core.xml": "opc-coreProperties.xsd",
+    # docProps/core.xml is validated for well-formedness only: its XSD imports Dublin Core schemas
     "docProps/app.xml": "shared-documentPropertiesExtended.xsd",
     "word/document.xml": "wml.xsd",
     "word/styles.xml": "wml.xsd",
