@@ -73,6 +73,23 @@ option(OOXPRESS_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehavior
 
 option(OOXPRESS_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsanitize=fuzzer)" OFF)
 
+# Source release archives exclude tests/ and benchmarks/ (see .gitattributes):
+# keep the root build working when those directories are not present
+if(PROJECT_IS_TOP_LEVEL)
+    if(OOXPRESS_BUILD_TESTS AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        message(STATUS "ooxpress: tests/ not found - disabling OOXPRESS_BUILD_TESTS")
+        set(OOXPRESS_BUILD_TESTS OFF)
+    endif()
+    if(OOXPRESS_BUILD_EXAMPLES AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        message(STATUS "ooxpress: examples/ not found - disabling OOXPRESS_BUILD_EXAMPLES")
+        set(OOXPRESS_BUILD_EXAMPLES OFF)
+    endif()
+    if(OOXPRESS_BUILD_BENCHMARKS AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
+        message(STATUS "ooxpress: benchmarks/ not found - disabling OOXPRESS_BUILD_BENCHMARKS")
+        set(OOXPRESS_BUILD_BENCHMARKS OFF)
+    endif()
+endif()
+
 
 
 # The library uses std::shared_mutex / std::mutex: on Linux toolchains with old glibc
