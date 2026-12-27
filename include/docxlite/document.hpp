@@ -49,7 +49,7 @@ struct TemplateContext {
 
 // Detects image dimensions from PNG (IHDR) or JPEG (SOF) header bytes.
 // Returns invalid dimensions for unsupported/corrupted data.
-[[nodiscard]] ImageDimensions detect_image_dimensions(std::span<const std::uint8_t> data) noexcept;
+[[nodiscard]] DOCXLITE_API ImageDimensions detect_image_dimensions(std::span<const std::uint8_t> data) noexcept;
 
 // Default table-of-contents heading style for add_table_of_contents:
 // bold, 16 pt, Office brand blue. A separate function instead of a designated initializer
