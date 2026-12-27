@@ -2,7 +2,7 @@
 // the document must save and reopen (roundtrip invariant of the 1st-round fixes
 // for table Mail Merge and the current round for text normalization).
 // main() takes a corpus file path in argv[1].
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -33,7 +33,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     std::string input(reinterpret_cast<const char*>(data), size);
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto p = doc.add_paragraph();
@@ -54,7 +54,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         globals[input.substr(0, third)] = input.substr(third);
     }
 
-    std::vector<docxlite::TemplateRowData> rows = {
+    std::vector<ooxpress::TemplateRowData> rows = {
         {{"key", "row1\nbreak"}},
         {{"key", "{{recursive}}"}}
     };
@@ -65,7 +65,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "save_to_memory after render_template");
     if (!out.empty()) {
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         check(reopened.open_from_memory(out), "reopen after render_template");
         check(reopened.paragraphs().size() == doc.paragraphs().size(), "paragraphs survived roundtrip");
         check(reopened.tables().size() == 1, "table survived roundtrip");
@@ -73,7 +73,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     return 0;
 }
 
-#ifndef DOCXLITE_LIBFUZZER_BUILD
+#ifndef OOXPRESS_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
     // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {

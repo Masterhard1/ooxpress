@@ -3,19 +3,19 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 class Document;
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Lightweight wrapper over a <w:r> node (Run — a piece of text with uniform styling).
 // Stores an opaque detail::XmlNodeHandle and a ref-counted detail::DocumentAnchor
 // of the owner to protect against Use-After-Free after ~Document() or reopening.
-class DOCXLITE_API TextRun {
+class OOXPRESS_API TextRun {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -114,6 +114,6 @@ public:
     [[nodiscard]] ChartInfo chart_info() const;
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
-} // namespace docxlite
+} // namespace ooxpress

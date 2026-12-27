@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -471,7 +471,7 @@ bool Document::list_numid_is_numbered(int num_id) const {
             }
         }
     }
-    // Without numbering.xml, the default numbering.xml of DocxLite uses numId 1 = bullet, 2 = decimal
+    // Without numbering.xml, the default numbering.xml of ooxpress uses numId 1 = bullet, 2 = decimal
     return num_id == 2;
 }
 
@@ -860,4 +860,4 @@ bool Document::remove_table(const Table& target) {
     return ok;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

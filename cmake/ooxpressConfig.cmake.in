@@ -11,13 +11,13 @@ if(NOT COMMAND find_dependency)
   endif()
 endif()
 
-# DocxLite links with Threads::Threads (PRIVATE): static libraries propagate
+# ooxpress links with Threads::Threads (PRIVATE): static libraries propagate
 # the dependency to the consumer, so Threads must be found (CORRECTIONS.md, item 11)
 if(NOT COMMAND find_dependency)
-  message(FATAL_ERROR "DocxLite: find_dependency() is not available in this CMake")
+  message(FATAL_ERROR "ooxpress: find_dependency() is not available in this CMake")
 endif()
 find_dependency(Threads)
 
-include("${CMAKE_CURRENT_LIST_DIR}/DocxLiteTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ooxpressTargets.cmake")
 
-check_required_components(DocxLite)
+check_required_components(ooxpress)

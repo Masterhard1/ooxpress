@@ -9,9 +9,9 @@
 //     removed nodes is false, other wrappers remain valid;
 //   - Item 8: ODR isolation of pugixml/miniz — link checks (see the tmp consumer project),
 //     not tested here.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-#include "docxlite_miniz_prefix.h"
+#include "ooxpress_miniz_prefix.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -159,7 +159,7 @@ std::size_t count_entries_named(const std::vector<std::string>& entries, std::st
     return n;
 }
 
-std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
+std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     std::vector<std::uint8_t> out;
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
@@ -168,16 +168,16 @@ std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
 
 void run_mail_merge_no_second_order() {
     std::printf("-- mail merge: no second-order injection via fallback keys\n");
-    docxlite::Document doc;
-    docxlite::Table t = doc.add_table(3, 2);
+    ooxpress::Document doc;
+    ooxpress::Table t = doc.add_table(3, 2);
     t.cell(0, 0).set_text("{{#items}}");
     t.cell(1, 0).set_text("{{email}}");
     t.cell(1, 1).set_text("@domain");
     t.cell(2, 0).set_text("{{/items}}");
 
-    std::unordered_map<std::string, std::vector<docxlite::TemplateRowData>> blocks;
-    blocks["items"] = std::vector<docxlite::TemplateRowData>{
-        docxlite::TemplateRowData{
+    std::unordered_map<std::string, std::vector<ooxpress::TemplateRowData>> blocks;
+    blocks["items"] = std::vector<ooxpress::TemplateRowData>{
+        ooxpress::TemplateRowData{
             {"email", "ceo@domain.com"},
             {"@domain", "INJECTED"},
         }
@@ -198,8 +198,8 @@ void run_mail_merge_no_second_order() {
 
 void run_drawing_vml_no_second_order() {
     std::printf("-- drawing/vml: single-pass replacement, no chained expansion\n");
-    docxlite::Document doc;
-    docxlite::Paragraph p = doc.add_paragraph("body");
+    ooxpress::Document doc;
+    ooxpress::Paragraph p = doc.add_paragraph("body");
 
     // White-box: add minimal DrawingML with <a:t> and VML <v:textpath> to the body
     pugi::xml_node body = doc.paragraphs().empty()
@@ -240,12 +240,12 @@ void run_drawing_vml_no_second_order() {
 
 void run_cross_document_paragraph_rejected() {
     std::printf("-- cross-document paragraph is rejected with InvalidArgument\n");
-    docxlite::Document doc1;
+    ooxpress::Document doc1;
     doc1.add_paragraph("doc1-p");
-    docxlite::Document doc2;
+    ooxpress::Document doc2;
     doc2.add_paragraph("doc2-p");
 
-    docxlite::Paragraph p2 = doc2.paragraphs().front();
+    ooxpress::Paragraph p2 = doc2.paragraphs().front();
     const std::size_t runs_before = p2.runs().size();
 
     TEST_CHECK(doc1.add_footnote(p2, "note") == -1);
@@ -254,13 +254,13 @@ void run_cross_document_paragraph_rejected() {
     TEST_CHECK(doc1.add_bookmark(p2, "bm") == -1);
     TEST_CHECK(!doc1.add_hyperlink(p2, "text", "https://example.com").is_valid());
     TEST_CHECK(!doc1.add_image_from_memory(p2, kMinimalPng, sizeof(kMinimalPng), "png", 32.0, 32.0));
-    TEST_CHECK(!doc1.add_chart(p2, docxlite::ChartData{}));
+    TEST_CHECK(!doc1.add_chart(p2, ooxpress::ChartData{}));
 
-    TEST_CHECK(doc1.last_error_code() == docxlite::ErrorCode::InvalidArgument);
-    TEST_CHECK(doc2.last_error_code() == docxlite::ErrorCode::Success);
+    TEST_CHECK(doc1.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc2.last_error_code() == ooxpress::ErrorCode::Success);
 
     // The foreign DOM did not change
-    const docxlite::Paragraph p2_after = doc2.paragraphs().front();
+    const ooxpress::Paragraph p2_after = doc2.paragraphs().front();
     TEST_CHECK(p2_after.text() == "doc2-p");
     TEST_CHECK(p2_after.runs().size() == runs_before);
 
@@ -363,7 +363,7 @@ void run_secondary_parts_load_save() {
     });
     TEST_CHECK(!archive.empty());
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
     TEST_CHECK(doc.header().text().find("SubDirHeader") != std::string::npos);
 
@@ -400,10 +400,10 @@ void run_secondary_parts_load_save() {
 
 void run_nested_table_set_text_no_uaf() {
     std::printf("-- nested table >=8 rows + cell set_text: no UAF, cache invalidated\n");
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.add_paragraph("before");
-    docxlite::Table outer = doc.add_table(1, 1);
-    docxlite::Table inner = outer.cell(0, 0).add_table(8, 1);
+    ooxpress::Table outer = doc.add_table(1, 1);
+    ooxpress::Table inner = outer.cell(0, 0).add_table(8, 1);
     for (std::size_t r = 0; r < 8; ++r) {
         inner.cell(r, 0).set_text(std::format("inner-row-{}", r));
     }
@@ -425,10 +425,10 @@ void run_nested_table_set_text_no_uaf() {
 
 void run_wrapper_validity_after_removals() {
     std::printf("-- wrapper validity: removed nodes invalid, unrelated wrappers valid\n");
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.add_paragraph("keep-me");
-    docxlite::Paragraph p_removed = doc.add_paragraph("remove-me");
-    docxlite::Paragraph p_keep = doc.paragraphs().front();
+    ooxpress::Paragraph p_removed = doc.add_paragraph("remove-me");
+    ooxpress::Paragraph p_keep = doc.paragraphs().front();
     TEST_CHECK(p_removed.is_valid() && p_keep.is_valid());
 
     TEST_CHECK(doc.remove_paragraph(p_removed));
@@ -436,11 +436,11 @@ void run_wrapper_validity_after_removals() {
     TEST_CHECK(p_keep.is_valid());       // the other wrapper is not affected
 
     // Table: a row and the whole table
-    docxlite::Table t = doc.add_table(3, 1);
+    ooxpress::Table t = doc.add_table(3, 1);
     for (std::size_t r = 0; r < 3; ++r) {
         t.cell(r, 0).set_text(std::format("row{}", r));
     }
-    docxlite::TableRow row0 = t.rows().front();
+    ooxpress::TableRow row0 = t.rows().front();
     TEST_CHECK(row0.is_valid());
     TEST_CHECK(t.remove_row(0));
     TEST_CHECK(!row0.is_valid());        // wrapper of a removed row
@@ -449,19 +449,19 @@ void run_wrapper_validity_after_removals() {
     TEST_CHECK(!t.is_valid());           // wrapper of a removed table
 
     // clear(): all body wrappers are invalidated
-    docxlite::Paragraph before_clear = doc.paragraphs().front();
+    ooxpress::Paragraph before_clear = doc.paragraphs().front();
     TEST_CHECK(before_clear.is_valid());
     doc.clear();
     TEST_CHECK(!before_clear.is_valid());
 
     // Wrappers created after removal are valid
-    docxlite::Paragraph fresh = doc.add_paragraph("fresh");
+    ooxpress::Paragraph fresh = doc.add_paragraph("fresh");
     TEST_CHECK(fresh.is_valid());
     TEST_CHECK(fresh.text() == "fresh");
 
     // Document::clear did not affect the new document and its wrappers
-    docxlite::Document other;
-    docxlite::Paragraph other_p = other.add_paragraph("other");
+    ooxpress::Document other;
+    ooxpress::Paragraph other_p = other.add_paragraph("other");
     TEST_CHECK(other_p.is_valid());
 }
 

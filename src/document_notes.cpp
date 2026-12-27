@@ -17,7 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -346,4 +346,4 @@ void Document::accept_all_revisions_and_strip_comments() {
     }
 }
 
-} // namespace docxlite
+} // namespace ooxpress

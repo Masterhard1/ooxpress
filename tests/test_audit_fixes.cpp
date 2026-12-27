@@ -1,9 +1,9 @@
 // Regression tests for fixes of the second audit round (CORRECTIONS.md, commit d177c9b).
 // Each block is marked with the number of the fix (A1..A7, B1..B10, C*, D*) it guards against regression.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 
 #include <algorithm>
 #include <chrono>
@@ -146,11 +146,11 @@ std::string extract_part(const std::vector<std::uint8_t>& docx, const char* part
 }
 
 // Direct parent of a body paragraph is <w:body> (inspection of the order of direct body children; save_to_memory is non-const)
-pugi::xml_node body_of(const docxlite::Paragraph& paragraph) {
+pugi::xml_node body_of(const ooxpress::Paragraph& paragraph) {
     return static_cast<pugi::xml_node>(paragraph.raw_node()).parent();
 }
 
-std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
+std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     std::vector<std::uint8_t> out;
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
@@ -243,27 +243,27 @@ std::string numbering_order(const std::vector<std::uint8_t>& docx) {
 
 // Orphaned vertical merge continuation: <w:vMerge/> (Continue) with no vertically merged cell
 // in the same logical column of the previous row
-bool has_orphan_vmerge(const docxlite::Table& table) {
+bool has_orphan_vmerge(const ooxpress::Table& table) {
     const std::size_t rows = table.row_count();
     const std::size_t cols = table.column_count();
     for (std::size_t r = 1; r < rows; ++r) {
         for (std::size_t c = 0; c < cols; ++c) {
-            const docxlite::TableCell cur = table.cell(r, c);
-            if (!cur || cur.vertical_merge() != docxlite::VerticalMergeType::Continue) continue;
+            const ooxpress::TableCell cur = table.cell(r, c);
+            if (!cur || cur.vertical_merge() != ooxpress::VerticalMergeType::Continue) continue;
             std::size_t start = c;
             while (start > 0 && table.cell(r, start - 1).raw_handle() == cur.raw_handle()) --start;
-            const docxlite::TableCell above = table.cell(r - 1, start);
-            if (!above || above.vertical_merge() == docxlite::VerticalMergeType::None) return true;
+            const ooxpress::TableCell above = table.cell(r - 1, start);
+            if (!above || above.vertical_merge() == ooxpress::VerticalMergeType::None) return true;
         }
     }
     return false;
 }
 
-bool table_has_no_vmerge(const docxlite::Table& table) {
+bool table_has_no_vmerge(const ooxpress::Table& table) {
     for (std::size_t r = 0; r < table.row_count(); ++r) {
         for (std::size_t c = 0; c < table.column_count(); ++c) {
-            const docxlite::TableCell cell = table.cell(r, c);
-            if (cell && cell.vertical_merge() != docxlite::VerticalMergeType::None) return false;
+            const ooxpress::TableCell cell = table.cell(r, c);
+            if (cell && cell.vertical_merge() != ooxpress::VerticalMergeType::None) return false;
         }
     }
     return true;
@@ -394,14 +394,14 @@ std::size_t count_relationships(const std::string& rels_xml, std::string_view ty
 } // namespace
 
 int main() {
-    using docxlite::ErrorCode;
-    using docxlite::VerticalMergeType;
+    using ooxpress::ErrorCode;
+    using ooxpress::VerticalMergeType;
 
     // =========================================================================
     // A1 (P1-1): Document::add_paragraph — insertion before the trailing sectPr in O(1); sectPr cache
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.add_table(1, 1);
         doc.add_table_of_contents();
         auto p1 = doc.add_paragraph("first");
@@ -440,7 +440,7 @@ int main() {
     {
         constexpr int kParagraphs = 80000;
         const auto t0 = std::chrono::steady_clock::now();
-        docxlite::Document big;
+        ooxpress::Document big;
         for (int i = 0; i < kParagraphs; ++i) {
             big.add_paragraph(std::format("Paragraph {}", i), {.bold = (i % 2 == 0)});
         }
@@ -454,10 +454,10 @@ int main() {
     // (a Paragraph/Table wrapper around an arbitrary node); without resetting the cache the next insertion
     // would access a destroyed node
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.add_paragraph("a");
-        docxlite::Section last = doc.last_section();
-        docxlite::Paragraph sect_as_paragraph(last.raw_handle(), doc.self_anchor());
+        ooxpress::Section last = doc.last_section();
+        ooxpress::Paragraph sect_as_paragraph(last.raw_handle(), doc.self_anchor());
         TEST_CHECK(doc.remove_paragraph(sect_as_paragraph));
         TEST_CHECK(doc.section_count() == 0);
 
@@ -474,15 +474,15 @@ int main() {
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.paragraphs().size() == 2);
         TEST_CHECK(reopened.section_count() == 1);
     }
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.add_paragraph("a");
-        docxlite::Table sect_as_table(doc.last_section().raw_handle(), &doc);
+        ooxpress::Table sect_as_table(doc.last_section().raw_handle(), &doc);
         TEST_CHECK(doc.remove_table(sect_as_table));
         doc.add_table(1, 1);
         TEST_CHECK(doc.section_count() == 0);
@@ -498,7 +498,7 @@ int main() {
             {"_rels/.rels", minimal_root_rels()},
             {"word/document.xml", minimal_document_xml("<w:p><w:r><w:t>no sectPr</w:t></w:r></w:p>")},
         });
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.section_count() == 0);
         TEST_CHECK(doc.sections().empty());
@@ -509,16 +509,16 @@ int main() {
         TEST_CHECK(doc.paragraphs().size() == std::size_t{4001});
         TEST_CHECK(doc.section_count() == 0);
 
-        docxlite::Section section = doc.last_section();
+        ooxpress::Section section = doc.last_section();
         TEST_CHECK(section.is_valid());
         TEST_CHECK(doc.section_count() == 1);
         pugi::xml_node body = body_of(doc.paragraphs().back());
         TEST_CHECK(std::strcmp(body.last_child().name(), "w:sectPr") == 0);
 
-        section.set_page_orientation(docxlite::PageOrientation::Landscape);
+        section.set_page_orientation(ooxpress::PageOrientation::Landscape);
         TEST_CHECK(doc.is_landscape());
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.section_count() == 1);
         TEST_CHECK(reopened.is_landscape());
@@ -527,12 +527,12 @@ int main() {
     {
         std::vector<std::uint8_t> out;
         {
-            docxlite::Document doc;
+            ooxpress::Document doc;
             doc.set_landscape();
             doc.add_paragraph("landscape source");
             out = save_to_u8(doc);
         }
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.set_portrait();
         doc.add_paragraph("portrait draft");
         TEST_CHECK(doc.is_portrait());
@@ -544,7 +544,7 @@ int main() {
         TEST_CHECK(std::strcmp(body.last_child().name(), "w:sectPr") == 0);
         doc.set_portrait();
         std::vector<std::uint8_t> out2 = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out2));
         TEST_CHECK(reopened.is_portrait());
     }
@@ -553,7 +553,7 @@ int main() {
     // A2 (P1-2, P1-3): C0 control characters and an embedded NUL in text
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto p = doc.add_paragraph();
 
         // C0 characters invalid for XML 1.0 are removed; \t and \n are kept as <w:tab/> and <w:br/>, \r is dropped
@@ -574,7 +574,7 @@ int main() {
         TEST_CHECK(run_set.text() == "ab\tc\nd");
 
         // Level 2 (package serialization): C0 in metadata also does not reach the file
-        docxlite::DocProperties props;
+        ooxpress::DocProperties props;
         props.title = std::string("Title\x0B with \x1F control");
         props.author = std::string("Author\x01\x02");
         doc.set_properties(props);
@@ -592,7 +592,7 @@ int main() {
         TEST_CHECK(document_xml.find("<w:tab/>") != std::string::npos);
         TEST_CHECK(!has_invalid_xml_control_chars(extract_part(out, "docProps/core.xml")));
         TEST_CHECK(!has_invalid_xml_control_chars(extract_part(out, "docProps/app.xml")));
-        // DocxLite creates the header as word/header{uid}.xml
+        // ooxpress creates the header as word/header{uid}.xml
         const std::vector<std::string> names = list_zip_entries(out);
         TEST_CHECK(count_parts_matching(names, "word/header") == 1);
         for (const std::string& name : names) {
@@ -603,7 +603,7 @@ int main() {
         }
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.paragraphs().size() == 1);
         TEST_CHECK(reopened.paragraphs()[0].runs().size() == 4);
@@ -615,7 +615,7 @@ int main() {
     {
         const std::string with_nul = std::string("BEFORE") + '\0' + std::string("AFTER");
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto p = doc.add_paragraph();
         auto run = p.add_run("previous text");
         TEST_CHECK(doc.last_error_code() == ErrorCode::Success);
@@ -623,7 +623,7 @@ int main() {
         TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
         TEST_CHECK(run.text() == "previous text");
 
-        docxlite::Document doc_add;
+        ooxpress::Document doc_add;
         auto p_add = doc_add.add_paragraph();
         auto bad_run = p_add.add_run(with_nul);
         TEST_CHECK(!bad_run.is_valid());
@@ -631,7 +631,7 @@ int main() {
         TEST_CHECK(p_add.runs().empty());
 
         // Paragraph::set_text and TableCell::set_text reject the call without emptying the content
-        docxlite::Document doc_sets;
+        ooxpress::Document doc_sets;
         auto p_set = doc_sets.add_paragraph("do not touch");
         p_set.set_text(with_nul);
         TEST_CHECK(doc_sets.last_error_code() == ErrorCode::InvalidArgument);
@@ -654,14 +654,14 @@ int main() {
 
         std::vector<std::uint8_t> out = save_to_u8(doc_sets);
         TEST_CHECK(!out.empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.paragraphs()[0].text() == "do not touch");
         TEST_CHECK(reopened.tables()[0].cell(0, 0).text() == "cell\n");
     }
     // A replacement value with an embedded NUL is not written (Mail Merge)
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto p = doc.add_paragraph("Hello, {{name}}!");
         const std::string nul_value = std::string("Ivan") + '\0' + std::string("ov");
         TEST_CHECK(nul_value.size() == std::size_t{7});
@@ -671,7 +671,7 @@ int main() {
         TEST_CHECK(p.text() == "Hello, {{name}}!");
 
         // Other pairs are replaced even if one of them is invalid
-        docxlite::Document doc2;
+        ooxpress::Document doc2;
         auto p2 = doc2.add_paragraph("{{a}} and {{b}}");
         const std::pair<std::string_view, std::string_view> pairs[] = {
             {"{{a}}", std::string_view("A\0A", 3)},
@@ -683,15 +683,15 @@ int main() {
     }
     // escape_xml (chart data is assembled into XML manually, bypassing DOM serialization)
     {
-        docxlite::Document doc;
-        docxlite::ChartData chart;
+        ooxpress::Document doc;
+        ooxpress::ChartData chart;
         chart.title = std::string("Chart title\x0B & < co>\x1F");
         chart.categories = {std::string("A\x01"), std::string("B\x1F&"), "C"};
-        docxlite::ChartSeries series;
+        ooxpress::ChartSeries series;
         series.name = std::string("Series\x11");
         series.values = {1.0, 2.0, 3.0};
         chart.series.push_back(series);
-        TEST_CHECK(doc.add_chart(chart, docxlite::Alignment::Center).is_valid());
+        TEST_CHECK(doc.add_chart(chart, ooxpress::Alignment::Center).is_valid());
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
@@ -707,7 +707,7 @@ int main() {
         }
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.charts().size() == 1);
         TEST_CHECK(reopened.extract_chart_data(reopened.charts()[0].relationship_id).title ==
@@ -719,7 +719,7 @@ int main() {
     // =========================================================================
     {
         // Vertical merge of column 1 in rows 0..2; in row 1 both cells are merged horizontally
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(3, 2);
         t.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
         t.cell(1, 1).set_vertical_merge(VerticalMergeType::Continue);
@@ -736,9 +736,9 @@ int main() {
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         TEST_CHECK(all_xml_parts_are_well_formed(out));
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
-        const docxlite::Table rt = reopened.tables()[0];
+        const ooxpress::Table rt = reopened.tables()[0];
         TEST_CHECK(rt.rows()[1].cells().size() == 1);
         TEST_CHECK(rt.rows()[1].cells()[0].grid_span() == 2);
         TEST_CHECK(rt.cell(2, 1).vertical_merge() == VerticalMergeType::Restart);
@@ -746,7 +746,7 @@ int main() {
     }
     // A chain of several Continue cells below the removed one: only the first gets a start
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(4, 2);
         t.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
         for (std::size_t r = 1; r < 4; ++r) {
@@ -758,7 +758,7 @@ int main() {
         TEST_CHECK(!has_orphan_vmerge(t));
 
         // There is no continuation below the removed Continue — nothing to change
-        docxlite::Document doc2;
+        ooxpress::Document doc2;
         auto t2 = doc2.add_table(3, 2);
         t2.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
         t2.cell(1, 1).set_vertical_merge(VerticalMergeType::Continue);
@@ -769,7 +769,7 @@ int main() {
     }
     // Removing Restart (previous behavior preserved) and rejection of an invalid range
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(3, 2);
         t.cell(0, 1).set_vertical_merge(VerticalMergeType::Restart);
         t.cell(1, 1).set_vertical_merge(VerticalMergeType::Continue);
@@ -780,7 +780,7 @@ int main() {
         TEST_CHECK(t.cell(2, 1).vertical_merge() == VerticalMergeType::Continue);
         TEST_CHECK(!has_orphan_vmerge(t));
 
-        docxlite::Document doc2;
+        ooxpress::Document doc2;
         auto t2 = doc2.add_table(2, 2);
         TEST_CHECK(!t2.merge_cells_horizontal(1, 1, 2));
         TEST_CHECK(doc2.last_error_code() == ErrorCode::InvalidTableCoordinates);
@@ -793,7 +793,7 @@ int main() {
     {
         const std::size_t max_size = std::numeric_limits<std::size_t>::max();
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(4, 4);
 
         bool threw = false;
@@ -850,11 +850,11 @@ int main() {
         const std::vector<std::uint8_t> archive = build_decimal_only_numbering_docx();
         TEST_CHECK(numbering_order(archive) == "ANC");
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.list_numid_is_numbered(1));
         auto bulleted = doc.add_paragraph("bulleted");
-        bulleted.set_list(docxlite::ListType::Bulleted);
+        bulleted.set_list(ooxpress::ListType::Bulleted);
         const int bullet_numid =
             bulleted.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
         TEST_CHECK(bullet_numid > 1);
@@ -864,40 +864,40 @@ int main() {
         TEST_CHECK(numbering_order(out) == "AANNC");
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.list_numid_is_numbered(1));
         TEST_CHECK(!reopened.list_numid_is_numbered(bullet_numid));
         TEST_CHECK(reopened.paragraphs().size() == 2);
-        TEST_CHECK(reopened.paragraphs()[0].list_type() == docxlite::ListType::Numbered);
-        TEST_CHECK(reopened.paragraphs()[1].list_type() == docxlite::ListType::Bulleted);
+        TEST_CHECK(reopened.paragraphs()[0].list_type() == ooxpress::ListType::Numbered);
+        TEST_CHECK(reopened.paragraphs()[1].list_type() == ooxpress::ListType::Bulleted);
     }
     // Audit scenario: bulleted -> save -> open -> numbered. Both types are already defined
     // in the default numbering.xml, the element order is not violated
     {
         std::vector<std::uint8_t> first;
         {
-            docxlite::Document doc;
-            doc.add_paragraph("bullets").set_list(docxlite::ListType::Bulleted);
+            ooxpress::Document doc;
+            doc.add_paragraph("bullets").set_list(ooxpress::ListType::Bulleted);
             first = save_to_u8(doc);
         }
         TEST_CHECK(!first.empty());
         TEST_CHECK(numbering_order(first) == "AANN");
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(first));
-        doc.add_paragraph("numbers").set_list(docxlite::ListType::Numbered);
-        doc.add_paragraph("more bullets").set_list(docxlite::ListType::Bulleted);
+        doc.add_paragraph("numbers").set_list(ooxpress::ListType::Numbered);
+        doc.add_paragraph("more bullets").set_list(ooxpress::ListType::Bulleted);
         std::vector<std::uint8_t> second = save_to_u8(doc);
         TEST_CHECK(!second.empty());
         TEST_CHECK(numbering_order(second) == "AANN");
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(second));
         TEST_CHECK(reopened.paragraphs().size() == 3);
-        TEST_CHECK(reopened.paragraphs()[0].list_type() == docxlite::ListType::Bulleted);
-        TEST_CHECK(reopened.paragraphs()[1].list_type() == docxlite::ListType::Numbered);
-        TEST_CHECK(reopened.paragraphs()[2].list_type() == docxlite::ListType::Bulleted);
+        TEST_CHECK(reopened.paragraphs()[0].list_type() == ooxpress::ListType::Bulleted);
+        TEST_CHECK(reopened.paragraphs()[1].list_type() == ooxpress::ListType::Numbered);
+        TEST_CHECK(reopened.paragraphs()[2].list_type() == ooxpress::ListType::Bulleted);
     }
 
     // =========================================================================
@@ -906,15 +906,15 @@ int main() {
     {
         const std::vector<std::uint8_t> archive = build_shared_header_docx("rId4", "rId5");
         TEST_CHECK(!archive.empty());
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.sections().size() == 2);
         TEST_CHECK(doc.sections()[0].has_header());
         TEST_CHECK(doc.sections()[1].has_header());
 
         // Both relationships point to one part: an edit through the second relationship is visible in the shared DOM
-        docxlite::Header via_rid4 = doc.sections()[0].header();
-        docxlite::Header via_rid5 = doc.sections()[1].header();
+        ooxpress::Header via_rid4 = doc.sections()[0].header();
+        ooxpress::Header via_rid5 = doc.sections()[1].header();
         TEST_CHECK(via_rid4.is_valid() && via_rid5.is_valid());
         TEST_CHECK(via_rid4.raw_handle() == via_rid5.raw_handle());
         via_rid5.add_paragraph("Edited via rId5");
@@ -934,7 +934,7 @@ int main() {
         TEST_CHECK(count_relationships(extract_part(out, "word/_rels/header1.xml.rels")) == 1);
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.sections().size() == 2);
         TEST_CHECK(reopened.header().text().find("Edited via rId5") != std::string::npos);
@@ -946,14 +946,14 @@ int main() {
     // are transferred to the surviving record with the shared DOM, otherwise the part's rels are lost on save
     {
         const std::vector<std::uint8_t> archive = build_shared_header_docx("rId4", "rId5");
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.sections()[0].remove_header());
         TEST_CHECK(!doc.sections()[0].has_header());
         TEST_CHECK(doc.sections()[1].has_header());
 
-        docxlite::Header header = doc.sections()[1].header();
-        std::vector<docxlite::Paragraph> paragraphs = header.paragraphs();
+        ooxpress::Header header = doc.sections()[1].header();
+        std::vector<ooxpress::Paragraph> paragraphs = header.paragraphs();
         TEST_CHECK(!paragraphs.empty());
         TEST_CHECK(doc.add_image_from_memory(paragraphs.front(), kMinimalPng, sizeof(kMinimalPng), "png", 16.0, 16.0));
 
@@ -967,7 +967,7 @@ int main() {
         TEST_CHECK(count_relationships(extract_part(out, "word/_rels/header1.xml.rels")) == 2);
         TEST_CHECK(all_xml_parts_are_well_formed(out));
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(!reopened.sections()[0].has_header());
         TEST_CHECK(reopened.sections()[1].has_header());
@@ -979,10 +979,10 @@ int main() {
     // the conflict check itself with windows.h included is in test_windows_header
     // =========================================================================
     {
-        static_assert(std::is_same_v<decltype(std::declval<const docxlite::Document&>().properties()),
-                                       const docxlite::DocProperties&>);
-        docxlite::Document doc;
-        docxlite::DocProperties props;
+        static_assert(std::is_same_v<decltype(std::declval<const ooxpress::Document&>().properties()),
+                                       const ooxpress::DocProperties&>);
+        ooxpress::Document doc;
+        ooxpress::DocProperties props;
         props.title = "DocProperties by name";
         props.author = "Author";
         props.revision = 7;
@@ -991,7 +991,7 @@ int main() {
         TEST_CHECK(doc.properties().revision == 7);
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.properties().title == "DocProperties by name");
         TEST_CHECK(reopened.properties().author == "Author");
@@ -1002,13 +1002,13 @@ int main() {
     // =========================================================================
     {
         for (const std::size_t repeat : {std::size_t{100000}, std::size_t{1000000}}) {
-            docxlite::Document doc;
+            ooxpress::Document doc;
             const std::string payload(repeat, '&');
             doc.add_paragraph(payload);
             std::vector<std::uint8_t> out = save_to_u8(doc);
             TEST_CHECK(!out.empty());
 
-            docxlite::Document reopened;
+            ooxpress::Document reopened;
             TEST_CHECK(reopened.open_from_memory(out));
             TEST_CHECK(reopened.paragraphs().size() == 1);
             TEST_CHECK(reopened.paragraphs()[0].runs().size() == 1);
@@ -1016,7 +1016,7 @@ int main() {
 
             // Re-saving and reopening (re-saving) also pass
             std::vector<std::uint8_t> again = save_to_u8(reopened);
-            docxlite::Document once_more;
+            ooxpress::Document once_more;
             TEST_CHECK(once_more.open_from_memory(again));
         }
     }
@@ -1026,7 +1026,7 @@ int main() {
     // =========================================================================
     {
         // 36 000 cells: used to take 717 ms in Release (quadratic column lookup on every cell(r,c))
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(600, 60);
         const auto t0 = std::chrono::steady_clock::now();
         for (std::size_t r = 0; r < 600; ++r) {
@@ -1061,7 +1061,7 @@ int main() {
         auto t3 = doc.add_table(5, 6);
         t3.cell(2, 1).set_vertical_merge(VerticalMergeType::Restart);
         {
-            docxlite::TableCell bridge = t3.cell(3, 1);
+            ooxpress::TableCell bridge = t3.cell(3, 1);
             bridge.set_grid_span(5);
             bridge.set_vertical_merge(VerticalMergeType::Continue);
         }
@@ -1101,7 +1101,7 @@ int main() {
             {"word/document.xml", landscape_without_orient},
         });
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.is_landscape());
         TEST_CHECK(doc.page_size().width_pt > doc.page_size().height_pt);
@@ -1113,7 +1113,7 @@ int main() {
         TEST_CHECK(doc.page_size().width_pt < doc.page_size().height_pt);
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.is_portrait());
         TEST_CHECK(reopened.page_size().width_pt < reopened.page_size().height_pt);
@@ -1125,7 +1125,7 @@ int main() {
             {"word/document.xml", minimal_document_xml(
                 "<w:p/><w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"portrait\"/></w:sectPr>")},
         });
-        docxlite::Document odd_doc;
+        ooxpress::Document odd_doc;
         TEST_CHECK(odd_doc.open_from_memory(odd));
         TEST_CHECK(odd_doc.is_portrait());
         odd_doc.set_landscape();
@@ -1148,10 +1148,10 @@ int main() {
             {"_rels/.rels", minimal_root_rels()},
             {"word/document.xml", minimal_document_xml(table_without_grid)},
         });
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         TEST_CHECK(doc.tables().size() == 1);
-        docxlite::Table t = doc.tables()[0];
+        ooxpress::Table t = doc.tables()[0];
         TEST_CHECK(t.column_widths().empty()); // there was no grid
 
         TEST_CHECK(t.insert_row(1).is_valid());
@@ -1160,7 +1160,7 @@ int main() {
         TEST_CHECK(t.column_count() == 3);
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.tables()[0].row_count() == 2);
         TEST_CHECK(reopened.tables()[0].column_widths().size() == 3);
@@ -1171,7 +1171,7 @@ int main() {
     // works and is cleaned up by purge_unused_resources after removing the table (fix #5 of the first round)
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto tbl = doc.add_table(2, 2);
         auto cell_para = tbl.cell(1, 1).add_paragraph("paragraph inside a cell");
         TEST_CHECK(cell_para.is_valid());
@@ -1193,7 +1193,7 @@ int main() {
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.footnotes().size() == 1);
         TEST_CHECK(reopened.footnotes()[0].text == "footnote in cell");
@@ -1209,7 +1209,7 @@ int main() {
         TEST_CHECK(doc.footnotes().empty());
         TEST_CHECK(doc.endnotes().empty());
         TEST_CHECK(doc.comments().empty());
-        docxlite::Document repened2;
+        ooxpress::Document repened2;
         TEST_CHECK(repened2.open_from_memory(purged));
         TEST_CHECK(repened2.footnotes().empty());
         TEST_CHECK(repened2.endnotes().empty());
@@ -1220,7 +1220,7 @@ int main() {
     // B6 (P2-12): remove_row of the only row leaves one empty row (documented)
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto t = doc.add_table(1, 2);
         t.cell(0, 0).set_text("A");
         t.cell(0, 1).set_text("B");
@@ -1234,7 +1234,7 @@ int main() {
         TEST_CHECK(t.row_count() == 1);
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.tables()[0].row_count() == 1);
     }
@@ -1243,34 +1243,34 @@ int main() {
     // B9 (P2-16): charts()/extract_chart_data() without re-parsing — data survives a roundtrip
     // =========================================================================
     {
-        docxlite::Document doc;
-        docxlite::ChartData chart;
+        ooxpress::Document doc;
+        ooxpress::ChartData chart;
         chart.title = "Quarterly metrics";
-        chart.type = docxlite::ChartType::Line;
+        chart.type = ooxpress::ChartType::Line;
         chart.categories = {"Q1", "Q2", "Q3", "Q4"};
-        docxlite::ChartSeries s1;
+        ooxpress::ChartSeries s1;
         s1.name = "Revenue";
         s1.values = {10.5, 20.0, 30.25, 40.0};
-        docxlite::ChartSeries s2;
+        ooxpress::ChartSeries s2;
         s2.name = "Costs";
         s2.values = {5.0, 8.0, 12.0, 15.0};
         chart.series = {s1, s2};
         chart.width_px = 640.0;
         chart.height_px = 360.0;
-        TEST_CHECK(doc.add_chart(chart, docxlite::Alignment::Center).is_valid());
+        TEST_CHECK(doc.add_chart(chart, ooxpress::Alignment::Center).is_valid());
 
         // First call: data from the cache created by add_chart
-        const std::vector<docxlite::ChartInfo> infos = doc.charts();
+        const std::vector<ooxpress::ChartInfo> infos = doc.charts();
         TEST_CHECK(infos.size() == 1);
         TEST_CHECK(infos[0].title == "Quarterly metrics");
-        TEST_CHECK(infos[0].type == docxlite::ChartType::Line);
+        TEST_CHECK(infos[0].type == ooxpress::ChartType::Line);
         TEST_CHECK(infos[0].archive_path.starts_with("word/charts/chart"));
         TEST_CHECK(infos[0].archive_path.ends_with(".xml"));
         const std::string expected_chart_path = infos[0].archive_path;
 
-        const docxlite::ChartData cd = doc.extract_chart_data(infos[0].relationship_id);
+        const ooxpress::ChartData cd = doc.extract_chart_data(infos[0].relationship_id);
         TEST_CHECK(cd.title == "Quarterly metrics");
-        TEST_CHECK(cd.type == docxlite::ChartType::Line);
+        TEST_CHECK(cd.type == ooxpress::ChartType::Line);
         TEST_CHECK(cd.categories.size() == 4);
         TEST_CHECK(cd.series.size() == 2);
         TEST_CHECK(cd.series[0].name == "Revenue");
@@ -1280,14 +1280,14 @@ int main() {
 
         // Roundtrip: after open() the data is parsed once from the saved XML
         std::vector<std::uint8_t> out = save_to_u8(doc);
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
-        const std::vector<docxlite::ChartInfo> rinfo = reopened.charts();
+        const std::vector<ooxpress::ChartInfo> rinfo = reopened.charts();
         TEST_CHECK(rinfo.size() == 1);
         TEST_CHECK(rinfo[0].title == "Quarterly metrics");
-        TEST_CHECK(rinfo[0].type == docxlite::ChartType::Line);
+        TEST_CHECK(rinfo[0].type == ooxpress::ChartType::Line);
         TEST_CHECK(rinfo[0].archive_path == expected_chart_path);
-        const docxlite::ChartData rcd = reopened.extract_chart_data(rinfo[0].relationship_id);
+        const ooxpress::ChartData rcd = reopened.extract_chart_data(rinfo[0].relationship_id);
         TEST_CHECK(rcd.categories.size() == 4);
         TEST_CHECK(rcd.series.size() == 2);
         TEST_CHECK(rcd.series[1].name == "Costs");
@@ -1305,7 +1305,7 @@ int main() {
     // works on top of many paragraph insertions with a cached sectPr
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.add_table_of_contents();
         for (int i = 1; i <= 5; ++i) {
             auto h = doc.add_paragraph(std::format("Heading {}", i));
@@ -1316,7 +1316,7 @@ int main() {
 
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.update_fields_on_open());
         const std::string document_xml = extract_part(out, "word/document.xml");
@@ -1340,7 +1340,7 @@ int main() {
                 "<w:bookmarkEnd w:id=\"2147483647\"/><w:r><w:t>x</w:t></w:r></w:p>"
                 "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>")},
         });
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
         const int bm1 = doc.next_bookmark_id();
         const int bm2 = doc.next_bookmark_id();
@@ -1352,17 +1352,17 @@ int main() {
         TEST_CHECK(doc.add_bookmark(doc.paragraphs().front(), "after saturation") > 0);
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
     }
     {
         // purge_unused_resources cleans m_known_rels: after removing a paragraph with an image
         // and save(), the relationship is no longer resolved via extract_image_data
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.add_paragraph("heading");
         auto p = doc.add_paragraph("with an image");
         TEST_CHECK(doc.add_image_from_memory(p, kMinimalPng, sizeof(kMinimalPng), "png", 16.0, 16.0));
-        const std::vector<docxlite::ImageInfo> imgs = p.images();
+        const std::vector<ooxpress::ImageInfo> imgs = p.images();
         TEST_CHECK(imgs.size() == 1);
         TEST_CHECK(doc.extract_image_data(imgs[0].relationship_id).size() == sizeof(kMinimalPng));
 
@@ -1370,14 +1370,14 @@ int main() {
         std::vector<std::uint8_t> out = save_to_u8(doc);
         TEST_CHECK(!out.empty());
         TEST_CHECK(doc.extract_image_data(imgs[0].relationship_id).empty());
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.extract_image_data(imgs[0].relationship_id).empty());
     }
     {
         // set_symbol: non-hex characters are dropped, case is normalized,
         // length is limited to 4 digits; "#F0FC" stays "F0FC"
-        docxlite::Document doc;
+        ooxpress::Document doc;
         auto p = doc.add_paragraph();
         p.add_symbol("Wingdings", "#F0FC");
         p.add_symbol("Wingdings", "f0fc");
@@ -1395,7 +1395,7 @@ int main() {
     }
     {
         // The default table width with a large number of columns does not exceed the page
-        docxlite::Document doc;
+        ooxpress::Document doc;
         for (const std::size_t cols : {std::size_t{26}, std::size_t{40}, std::size_t{60}}) {
             auto t = doc.add_table(1, cols);
             const std::vector<double> widths = t.column_widths();

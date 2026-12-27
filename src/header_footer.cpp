@@ -1,9 +1,9 @@
-#include "docxlite/header_footer.hpp"
-#include "docxlite/document.hpp"
+#include "ooxpress/header_footer.hpp"
+#include "ooxpress/document.hpp"
 #include "detail/xml_utils.hpp"
 #include "detail/table_cache.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -94,4 +94,4 @@ Paragraph HeaderFooter::add_page_number(Alignment align,
     return p;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

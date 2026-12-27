@@ -17,7 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -638,4 +638,4 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
     return {};
 }
 
-} // namespace docxlite
+} // namespace ooxpress

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 
 
-project(DocxLite
+project(ooxpress
 
         VERSION 0.9.0
 
@@ -39,9 +39,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # C++20. The warning is suppressed for the same reason as -Wno-missing-field-initializers
 # in the GCC/Clang branch below
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    set(DOCXLITE_CLANGCL_SUPPRESS_OPTIONS /clang:-Wno-missing-designated-field-initializers)
+    set(OOXPRESS_CLANGCL_SUPPRESS_OPTIONS /clang:-Wno-missing-designated-field-initializers)
 else()
-    set(DOCXLITE_CLANGCL_SUPPRESS_OPTIONS)
+    set(OOXPRESS_CLANGCL_SUPPRESS_OPTIONS)
 endif()
 
 
@@ -54,19 +54,19 @@ endif()
 
 # Tests, examples, and benchmarks are built only in the root project; consumers via
 # add_subdirectory() get a clean library without auxiliary targets
-option(BUILD_SHARED_LIBS "Build DocxLite as a shared library (DLL / .so / .dylib)" OFF)
+option(BUILD_SHARED_LIBS "Build ooxpress as a shared library (DLL / .so / .dylib)" OFF)
 
-option(DOCXLITE_BUILD_TESTS "Build modular test suites and fuzz targets" ${PROJECT_IS_TOP_LEVEL})
+option(OOXPRESS_BUILD_TESTS "Build modular test suites and fuzz targets" ${PROJECT_IS_TOP_LEVEL})
 
-option(DOCXLITE_BUILD_EXAMPLES "Build usage examples" ${PROJECT_IS_TOP_LEVEL})
+option(OOXPRESS_BUILD_EXAMPLES "Build usage examples" ${PROJECT_IS_TOP_LEVEL})
 
-option(DOCXLITE_BUILD_BENCHMARKS "Build performance benchmarks (benchmark_docxlite)" ${PROJECT_IS_TOP_LEVEL})
+option(OOXPRESS_BUILD_BENCHMARKS "Build performance benchmarks (benchmark_ooxpress)" ${PROJECT_IS_TOP_LEVEL})
 
-option(DOCXLITE_STRICT_WARNINGS "Treat compiler warnings as errors (-Werror / /WX)" OFF)
+option(OOXPRESS_STRICT_WARNINGS "Treat compiler warnings as errors (-Werror / /WX)" OFF)
 
-option(DOCXLITE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(OOXPRESS_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsanitize=fuzzer)" OFF)
+option(OOXPRESS_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsanitize=fuzzer)" OFF)
 
 
 
@@ -75,7 +75,7 @@ option(DOCXLITE_ENABLE_LIBFUZZER "Build fuzz targets with LLVM libFuzzer (-fsani
 # item 11), so find_package is needed always, not only when building tests
 find_package(Threads REQUIRED)
 
-if(DOCXLITE_BUILD_TESTS)
+if(OOXPRESS_BUILD_TESTS)
 
     enable_testing()
 
@@ -93,7 +93,7 @@ set(VENDOR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 
 
 
-add_library(DocxLiteVendor OBJECT
+add_library(ooxpress_vendor OBJECT
 
         ${VENDOR_DIR}/pugixml/pugixml.cpp
 
@@ -109,7 +109,7 @@ add_library(DocxLiteVendor OBJECT
 
 
 
-set_target_properties(DocxLiteVendor PROPERTIES
+set_target_properties(ooxpress_vendor PROPERTIES
 
         POSITION_INDEPENDENT_CODE ON
 
@@ -123,7 +123,7 @@ set_target_properties(DocxLiteVendor PROPERTIES
 
 
 
-target_include_directories(DocxLiteVendor
+target_include_directories(ooxpress_vendor
 
         PUBLIC
 
@@ -139,13 +139,13 @@ target_include_directories(DocxLiteVendor
 
 if(MSVC)
 
-    target_compile_definitions(DocxLiteVendor PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(ooxpress_vendor PRIVATE _CRT_SECURE_NO_WARNINGS)
 
-    target_compile_options(DocxLiteVendor PRIVATE /W3 /utf-8)
+    target_compile_options(ooxpress_vendor PRIVATE /W3 /utf-8)
 
 else()
 
-    target_compile_options(DocxLiteVendor PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(ooxpress_vendor PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 endif()
 
@@ -153,35 +153,35 @@ endif()
 
 # ============================================================================
 
-# Core Library: DocxLite (Supports both STATIC and SHARED via BUILD_SHARED_LIBS)
+# Core Library: ooxpress (Supports both STATIC and SHARED via BUILD_SHARED_LIBS)
 
 # ============================================================================
 
-set(DOCXLITE_PUBLIC_HEADERS
+set(OOXPRESS_PUBLIC_HEADERS
 
-        include/docxlite/export.hpp
+        include/ooxpress/export.hpp
 
-        include/docxlite/docxlite.hpp
+        include/ooxpress/ooxpress.hpp
 
-        include/docxlite/types.hpp
+        include/ooxpress/types.hpp
 
-        include/docxlite/text_run.hpp
+        include/ooxpress/text_run.hpp
 
-        include/docxlite/objects.hpp
+        include/ooxpress/objects.hpp
 
-        include/docxlite/paragraph.hpp
+        include/ooxpress/paragraph.hpp
 
-        include/docxlite/table.hpp
+        include/ooxpress/table.hpp
 
-        include/docxlite/header_footer.hpp
+        include/ooxpress/header_footer.hpp
 
-        include/docxlite/document.hpp
+        include/ooxpress/document.hpp
 
 )
 
 
 
-set(DOCXLITE_SOURCES
+set(OOXPRESS_SOURCES
 
         src/text_run.cpp
 
@@ -223,25 +223,25 @@ set(DOCXLITE_SOURCES
 
         src/detail/zip_archive.hpp
 
-        $<TARGET_OBJECTS:DocxLiteVendor>
+        $<TARGET_OBJECTS:ooxpress_vendor>
 
 )
 
 
 
-add_library(DocxLite
+add_library(ooxpress
 
-        ${DOCXLITE_PUBLIC_HEADERS}
+        ${OOXPRESS_PUBLIC_HEADERS}
 
-        ${DOCXLITE_SOURCES}
+        ${OOXPRESS_SOURCES}
 
 )
 
-add_library(DocxLite::DocxLite ALIAS DocxLite)
+add_library(ooxpress::ooxpress ALIAS ooxpress)
 
 
 
-set_target_properties(DocxLite PROPERTIES
+set_target_properties(ooxpress PROPERTIES
 
         POSITION_INDEPENDENT_CODE ON
 
@@ -259,25 +259,25 @@ set_target_properties(DocxLite PROPERTIES
 
 if(BUILD_SHARED_LIBS)
 
-    target_compile_definitions(DocxLite
+    target_compile_definitions(ooxpress
 
-            PRIVATE DOCXLITE_EXPORTS
+            PRIVATE OOXPRESS_EXPORTS
 
-            INTERFACE DOCXLITE_SHARED_DEFINE
+            INTERFACE OOXPRESS_SHARED_DEFINE
 
     )
 
-    set(DOCXLITE_PC_CFLAGS "-DDOCXLITE_SHARED_DEFINE")
+    set(OOXPRESS_PC_CFLAGS "-DOOXPRESS_SHARED_DEFINE")
 
 else()
 
-    target_compile_definitions(DocxLite
+    target_compile_definitions(ooxpress
 
-            PUBLIC DOCXLITE_STATIC_DEFINE
+            PUBLIC OOXPRESS_STATIC_DEFINE
 
     )
 
-    set(DOCXLITE_PC_CFLAGS "-DDOCXLITE_STATIC_DEFINE")
+    set(OOXPRESS_PC_CFLAGS "-DOOXPRESS_STATIC_DEFINE")
 
 endif()
 
@@ -285,7 +285,7 @@ endif()
 
 # Header isolation: external consumers get ONLY include/
 
-target_include_directories(DocxLite
+target_include_directories(ooxpress
 
         PUBLIC
 
@@ -305,13 +305,13 @@ target_include_directories(DocxLite
 
 )
 
-target_link_libraries(DocxLite PRIVATE Threads::Threads)
+target_link_libraries(ooxpress PRIVATE Threads::Threads)
 
 
 
 if(MSVC)
 
-    target_compile_definitions(DocxLite PRIVATE
+    target_compile_definitions(ooxpress PRIVATE
 
             _CRT_SECURE_NO_WARNINGS
 
@@ -319,7 +319,7 @@ if(MSVC)
 
     )
 
-    target_compile_options(DocxLite PRIVATE
+    target_compile_options(ooxpress PRIVATE
 
             /W4
 
@@ -329,9 +329,9 @@ if(MSVC)
 
             /Zc:__cplusplus
 
-            ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS}
+            ${OOXPRESS_CLANGCL_SUPPRESS_OPTIONS}
 
-            $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:/WX>
+            $<$<BOOL:${OOXPRESS_STRICT_WARNINGS}>:/WX>
 
             $<$<CONFIG:Release>:/O2 /Ob2 /Oi /Ot>
 
@@ -339,7 +339,7 @@ if(MSVC)
 
 else()
 
-    target_compile_options(DocxLite PRIVATE
+    target_compile_options(ooxpress PRIVATE
 
             -Wall
 
@@ -357,7 +357,7 @@ else()
 
             -Wno-missing-field-initializers
 
-            $<$<BOOL:${DOCXLITE_STRICT_WARNINGS}>:-Werror>
+            $<$<BOOL:${OOXPRESS_STRICT_WARNINGS}>:-Werror>
 
             $<$<CONFIG:Release>:-O3>
 
@@ -367,11 +367,11 @@ endif()
 
 
 
-if(DOCXLITE_ENABLE_SANITIZERS AND NOT MSVC)
+if(OOXPRESS_ENABLE_SANITIZERS AND NOT MSVC)
 
-    target_compile_options(DocxLite PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    target_compile_options(ooxpress PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 
-    target_link_options(DocxLite PUBLIC -fsanitize=address,undefined)
+    target_link_options(ooxpress PUBLIC -fsanitize=address,undefined)
 
 endif()
 
@@ -383,9 +383,9 @@ endif()
 
 # ============================================================================
 
-install(TARGETS DocxLite
+install(TARGETS ooxpress
 
-        EXPORT DocxLiteTargets
+        EXPORT ooxpressTargets
 
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 
@@ -399,7 +399,7 @@ install(TARGETS DocxLite
 
 
 
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/docxlite
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/ooxpress
 
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 
@@ -409,7 +409,7 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/docxlite
 
 write_basic_package_version_file(
 
-        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfigVersion.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/ooxpressConfigVersion.cmake"
 
         VERSION ${PROJECT_VERSION}
 
@@ -421,23 +421,23 @@ write_basic_package_version_file(
 
 configure_package_config_file(
 
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DocxLiteConfig.cmake.in"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ooxpressConfig.cmake.in"
 
-        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/ooxpressConfig.cmake"
 
-        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ooxpress"
 
 )
 
 
 
-install(EXPORT DocxLiteTargets
+install(EXPORT ooxpressTargets
 
-        FILE DocxLiteTargets.cmake
+        FILE ooxpressTargets.cmake
 
-        NAMESPACE DocxLite::
+        NAMESPACE ooxpress::
 
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ooxpress"
 
 )
 
@@ -445,11 +445,11 @@ install(EXPORT DocxLiteTargets
 
 install(FILES
 
-        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/ooxpressConfig.cmake"
 
-        "${CMAKE_CURRENT_BINARY_DIR}/DocxLiteConfigVersion.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/ooxpressConfigVersion.cmake"
 
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/DocxLite"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ooxpress"
 
 )
 
@@ -457,9 +457,9 @@ install(FILES
 
 configure_file(
 
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/docxlite.pc.in"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ooxpress.pc.in"
 
-        "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
+        "${CMAKE_CURRENT_BINARY_DIR}/ooxpress.pc"
 
         @ONLY
 
@@ -467,7 +467,7 @@ configure_file(
 
 
 
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ooxpress.pc"
 
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
 
@@ -481,11 +481,11 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/docxlite.pc"
 
 # ============================================================================
 
-if(DOCXLITE_BUILD_TESTS)
+if(OOXPRESS_BUILD_TESTS)
 
 # 1. Black-box tests strictly through the public API (verify ABI purity, performance, and multithreading)
 
-    set(DOCXLITE_PUBLIC_TEST_TARGETS
+    set(OOXPRESS_PUBLIC_TEST_TARGETS
 
             test_abi_isolation
 
@@ -499,11 +499,11 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    foreach(test_name IN LISTS DOCXLITE_PUBLIC_TEST_TARGETS)
+    foreach(test_name IN LISTS OOXPRESS_PUBLIC_TEST_TARGETS)
 
         add_executable(${test_name} tests/${test_name}.cpp)
 
-        target_link_libraries(${test_name} PRIVATE DocxLite Threads::Threads)
+        target_link_libraries(${test_name} PRIVATE ooxpress Threads::Threads)
 
         target_include_directories(${test_name} PRIVATE
 
@@ -513,7 +513,7 @@ if(DOCXLITE_BUILD_TESTS)
 
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${OOXPRESS_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -527,13 +527,13 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-# 2. Core white-box tests (use DOCXLITE_INTERNAL_TEST to inspect the DOM).
+# 2. Core white-box tests (use OOXPRESS_INTERNAL_TEST to inspect the DOM).
 
-# DocxLiteVendor object files are linked to tests only with BUILD_SHARED_LIBS=ON,
+# ooxpress_vendor object files are linked to tests only with BUILD_SHARED_LIBS=ON,
 
-# since in a static build they are already embedded in libDocxLite.a / DocxLite.lib.
+# since in a static build they are already embedded in libooxpress.a / ooxpress.lib.
 
-    set(DOCXLITE_WHITEBOX_TEST_TARGETS
+    set(OOXPRESS_WHITEBOX_TEST_TARGETS
 
             test_text_run
 
@@ -571,15 +571,15 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    foreach(test_name IN LISTS DOCXLITE_WHITEBOX_TEST_TARGETS)
+    foreach(test_name IN LISTS OOXPRESS_WHITEBOX_TEST_TARGETS)
 
         add_executable(${test_name} tests/${test_name}.cpp)
 
         target_link_libraries(${test_name} PRIVATE
 
-                DocxLite
+                ooxpress
 
-                $<$<BOOL:${BUILD_SHARED_LIBS}>:$<TARGET_OBJECTS:DocxLiteVendor>>
+                $<$<BOOL:${BUILD_SHARED_LIBS}>:$<TARGET_OBJECTS:ooxpress_vendor>>
 
         )
 
@@ -595,11 +595,11 @@ if(DOCXLITE_BUILD_TESTS)
 
         )
 
-        target_compile_definitions(${test_name} PRIVATE DOCXLITE_INTERNAL_TEST=1)
+        target_compile_definitions(${test_name} PRIVATE OOXPRESS_INTERNAL_TEST=1)
 
         if(MSVC)
 
-            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
+            target_compile_options(${test_name} PRIVATE /W4 /utf-8 ${OOXPRESS_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -615,7 +615,7 @@ if(DOCXLITE_BUILD_TESTS)
 
 # 3. Fuzzing targets (tests/fuzz/)
 
-    set(DOCXLITE_FUZZ_TARGETS
+    set(OOXPRESS_FUZZ_TARGETS
 
             fuzz_open_from_memory
 
@@ -629,11 +629,11 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-    foreach(fuzz_name IN LISTS DOCXLITE_FUZZ_TARGETS)
+    foreach(fuzz_name IN LISTS OOXPRESS_FUZZ_TARGETS)
 
         add_executable(${fuzz_name} tests/fuzz/${fuzz_name}.cpp)
 
-        target_link_libraries(${fuzz_name} PRIVATE DocxLite)
+        target_link_libraries(${fuzz_name} PRIVATE ooxpress)
 
         target_include_directories(${fuzz_name} PRIVATE
 
@@ -643,9 +643,9 @@ if(DOCXLITE_BUILD_TESTS)
 
 
 
-        if(DOCXLITE_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(OOXPRESS_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 
-            target_compile_definitions(${fuzz_name} PRIVATE DOCXLITE_LIBFUZZER_BUILD=1)
+            target_compile_definitions(${fuzz_name} PRIVATE OOXPRESS_LIBFUZZER_BUILD=1)
 
             target_compile_options(${fuzz_name} PRIVATE -fsanitize=fuzzer,address -g -O1)
 
@@ -669,9 +669,9 @@ endif()
 
 # ============================================================================
 
-if(DOCXLITE_BUILD_EXAMPLES)
+if(OOXPRESS_BUILD_EXAMPLES)
 
-    set(DOCXLITE_EXAMPLE_TARGETS
+    set(OOXPRESS_EXAMPLE_TARGETS
 
             01_basic_report
 
@@ -687,11 +687,11 @@ if(DOCXLITE_BUILD_EXAMPLES)
 
 
 
-    foreach(example_name IN LISTS DOCXLITE_EXAMPLE_TARGETS)
+    foreach(example_name IN LISTS OOXPRESS_EXAMPLE_TARGETS)
 
         add_executable(${example_name} examples/${example_name}.cpp)
 
-        target_link_libraries(${example_name} PRIVATE DocxLite)
+        target_link_libraries(${example_name} PRIVATE ooxpress)
 
         target_include_directories(${example_name} PRIVATE
 
@@ -701,7 +701,7 @@ if(DOCXLITE_BUILD_EXAMPLES)
 
         if(MSVC)
 
-            target_compile_options(${example_name} PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
+            target_compile_options(${example_name} PRIVATE /W4 /utf-8 ${OOXPRESS_CLANGCL_SUPPRESS_OPTIONS})
 
         else()
 
@@ -715,13 +715,13 @@ endif()
 # ============================================================================
 # Performance Benchmarks (benchmarks/) - manual performance measurements, not part of ctest
 # ============================================================================
-if(DOCXLITE_BUILD_BENCHMARKS)
+if(OOXPRESS_BUILD_BENCHMARKS)
 
-    add_executable(benchmark_docxlite benchmarks/benchmark_docxlite.cpp)
+    add_executable(benchmark_ooxpress benchmarks/benchmark_ooxpress.cpp)
 
-    target_link_libraries(benchmark_docxlite PRIVATE DocxLite)
+    target_link_libraries(benchmark_ooxpress PRIVATE ooxpress)
 
-    target_include_directories(benchmark_docxlite PRIVATE
+    target_include_directories(benchmark_ooxpress PRIVATE
 
             ${CMAKE_CURRENT_SOURCE_DIR}/include
 
@@ -729,11 +729,11 @@ if(DOCXLITE_BUILD_BENCHMARKS)
 
     if(MSVC)
 
-        target_compile_options(benchmark_docxlite PRIVATE /W4 /utf-8 ${DOCXLITE_CLANGCL_SUPPRESS_OPTIONS})
+        target_compile_options(benchmark_ooxpress PRIVATE /W4 /utf-8 ${OOXPRESS_CLANGCL_SUPPRESS_OPTIONS})
 
     else()
 
-        target_compile_options(benchmark_docxlite PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+        target_compile_options(benchmark_ooxpress PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
     endif()
 

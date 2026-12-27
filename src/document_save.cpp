@@ -28,7 +28,7 @@
 #  include <windows.h>
 #endif
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -341,7 +341,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         if (!find_child_by_local_name(props_node, "ScaleCrop")) {
             props_node.append_child("ScaleCrop").text().set("false");
         }
-        upsert_app_el("Application").text().set(m_properties.application.empty() ? "DocxLite" : m_properties.application.c_str());
+        upsert_app_el("Application").text().set(m_properties.application.empty() ? "ooxpress" : m_properties.application.c_str());
         upsert_app_el("AppVersion").text().set(m_properties.app_version.empty() ? "1.0" : m_properties.app_version.c_str());
         if (!find_child_by_local_name(props_node, "DocSecurity")) {
             props_node.append_child("DocSecurity").text().set(0);
@@ -356,7 +356,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         written_files.insert(ascii_lower_key("docProps/app.xml"));
     }
 
-    // _rels/.rels: DocxLite always writes docProps/core.xml and docProps/app.xml, so
+    // _rels/.rels: ooxpress always writes docProps/core.xml and docProps/app.xml, so
     // the relationships to them must be present in the existing _rels/.rels of the source archive as well —
     // otherwise Word will not see the document metadata.
     {
@@ -932,4 +932,4 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
     return true;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

@@ -1,12 +1,12 @@
-#include "docxlite/text_run.hpp"
-#include "docxlite/document.hpp"
+#include "ooxpress/text_run.hpp"
+#include "ooxpress/document.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <cctype>
 #include <cmath>
 #include <cstring>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -660,4 +660,4 @@ ChartInfo TextRun::chart_info() const {
     return info;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

@@ -1,4 +1,4 @@
-#include "docxlite_miniz_prefix.h"
+#include "ooxpress_miniz_prefix.h"
 
 #include "miniz.h"
 /**************************************************************************

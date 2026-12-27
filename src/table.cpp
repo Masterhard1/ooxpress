@@ -1,5 +1,5 @@
-#include "docxlite/table.hpp"
-#include "docxlite/document.hpp"
+#include "ooxpress/table.hpp"
+#include "ooxpress/document.hpp"
 #include "detail/xml_utils.hpp"
 #include "detail/table_cache.hpp"
 
@@ -12,7 +12,7 @@
 #include <shared_mutex>
 #include <vector>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -1352,4 +1352,4 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
     return true;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

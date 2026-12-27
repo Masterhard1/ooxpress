@@ -1,4 +1,4 @@
-# DocxLite
+# ooxpress
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B)](https://isocpp.org/)
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
@@ -7,7 +7,7 @@
 
 **Русский** | [English](README.en.md)
 
-**DocxLite** — это высокопроизводительная, самодостаточная модульная C++20 библиотека для создания, чтения, интроспекции, шаблонизации (Mail Merge) и модификации документов Microsoft Word (`.docx`) напрямую на уровне спецификации **ECMA-376 (Office Open XML)**.
+**ooxpress** — это высокопроизводительная, самодостаточная модульная C++20 библиотека для создания, чтения, интроспекции, шаблонизации (Mail Merge) и модификации документов Microsoft Word (`.docx`) напрямую на уровне спецификации **ECMA-376 (Office Open XML)**.
 
 Библиотека не требует внешних системных зависимостей, COM-автоматизации или установленного Microsoft Office. Всё необходимое для работы с XML DOM (`pugixml`) и ZIP-контейнерами Open Packaging Conventions (`miniz`) встроено в исходное дерево проекта и полностью изолировано от публичного ABI за идиомой PIMPL.
 
@@ -39,7 +39,7 @@
 
 * **Современный C++20 и чистый ABI**: активное использование `std::format`, `<concepts>`, `std::span`, `std::string_view`, прозрачного гетерогенного поиска (`TransparentStringHash`) и строгой изоляции заголовков (`XmlNodeHandle` не протекает типами `pugixml` или `miniz` в пользовательский код).
 * **Защита от Use-After-Free**: обертки `Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox` и `Equation` связаны с документом через косвенный якорь `DocumentAnchorPtr`, который переживает `std::move(Document)`, автоматически инвалидирует старые дескрипторы при переоткрытии документа и при структурных удалениях (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, `set_text` с удалением поддеревьев): обёртка удалённого узла возвращает `is_valid() == false`.
-* **Строгое соответствие XSD-схемам ECMA-376**: настольный Microsoft Word требует строгого порядка дочерних элементов (`xsd:sequence`) внутри `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>` и `docProps/app.xml`. `DocxLite` автоматически сортирует узлы по схеме и поддерживает обязательные инварианты контейнеров.
+* **Строгое соответствие XSD-схемам ECMA-376**: настольный Microsoft Word требует строгого порядка дочерних элементов (`xsd:sequence`) внутри `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>` и `docProps/app.xml`. `ooxpress` автоматически сортирует узлы по схеме и поддерживает обязательные инварианты контейнеров.
 * **Встроенный движок шаблонизации (Mail Merge)**: автоматическая нормализация и склейка плейсхолдеров `{{key}}`, разорванных Word на несколько `<w:r>` и `<w:proofErr/>`, а также клонирование строк таблиц по блочным тегам `{{#items}}...{{/items}}` с перегенерацией идентификаторов `wp:docPr`, `pic:cNvPr` и закладок в каждой копии (без «поврежденного содержимого» в Word).
 * **Корректный Round-Trip для файлов Word**: `toggle`-флаги с явным `w:val="0"/"false"` включаются сеттерами, списки используют `numId` из `word/numbering.xml` открытого документа, метаданные не затираются значениями по умолчанию, внешние (`TargetMode="External"`) ресурсы не мешают сохранению.
 * **Работа в памяти и ленивый медиа-стриминг (Zero-RAM Streaming)**: поддержка открытия и сохранения `.docx` напрямую в буферы оперативной памяти (`std::span` / `std::vector<std::byte>`), а также прямая потоковая перекачка бинарных медиафайлов из исходного архива в целевой без распаковки в RAM.
@@ -70,9 +70,9 @@
 
 ### Сборка и запуск тестов
 ```bash
-git clone https://github.com/Masterhard1/DocxLite.git
-cd docxlite
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+git clone https://github.com/Masterhard1/ooxpress.git
+cd ooxpress
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_TESTS=ON -DOOXPRESS_BUILD_EXAMPLES=ON
 cmake --build build --parallel
 
 # Запуск модульных и интеграционных тестов
@@ -80,14 +80,14 @@ ctest --test-dir build --output-on-failure
 ```
 
 ### Сборка и запуск бенчмарков
-Бенчмарки (`benchmarks/benchmark_docxlite.cpp`) собираются опцией `DOCXLITE_BUILD_BENCHMARKS` (по умолчанию включена при сборке корневого проекта) и не входят в `ctest` — это отдельная цель для ручных замеров:
+Бенчмарки (`benchmarks/benchmark_ooxpress.cpp`) собираются опцией `OOXPRESS_BUILD_BENCHMARKS` (по умолчанию включена при сборке корневого проекта) и не входят в `ctest` — это отдельная цель для ручных замеров:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON
-cmake --build build --target benchmark_docxlite --parallel
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON
+cmake --build build --target benchmark_ooxpress --parallel
 
 # Аргумент — число прогонов на сценарий (по умолчанию 3, выводится лучший результат)
-./build/benchmark_docxlite 5
+./build/benchmark_ooxpress 5
 ```
 
 Замеры имеют смысл только в Release-сборке: в Debug кэш структуры таблиц дополнительно сверяется с DOM (отладочная проверка консистентности), и время операций не показательно.
@@ -99,15 +99,15 @@ cmake --install build --prefix /usr/local
 В вашем `CMakeLists.txt`:
 ```cmake
 # Вариант 1: через установленный пакет (CMake Config / vcpkg / Conan)
-find_package(DocxLite CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
+find_package(ooxpress CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE ooxpress::ooxpress)
 
 # Вариант 2: встраивание исходников в подкаталог проекта.
 # При подключении через add_subdirectory тесты, примеры и бенчмарки по умолчанию
-# не собираются (опции DOCXLITE_BUILD_TESTS / DOCXLITE_BUILD_EXAMPLES /
-# DOCXLITE_BUILD_BENCHMARKS по умолчанию включены только в корневом проекте)
-add_subdirectory(external/docxlite)
-target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
+# не собираются (опции OOXPRESS_BUILD_TESTS / OOXPRESS_BUILD_EXAMPLES /
+# OOXPRESS_BUILD_BENCHMARKS по умолчанию включены только в корневом проекте)
+add_subdirectory(external/ooxpress)
+target_link_libraries(my_app PRIVATE ooxpress::ooxpress)
 ```
 
 ---
@@ -116,13 +116,13 @@ target_link_libraries(my_app PRIVATE DocxLite::DocxLite)
 
 Подключите единый зонтичный заголовок:
 ```cpp
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 ```
 
 ### 1. Жизненный цикл документа: диск, память (Zero-Copy) и метаданные
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.create_empty();
 
 // Настройка метаданных пакета (docProps/core.xml и docProps/app.xml).
@@ -134,7 +134,7 @@ doc.set_properties({
     .author = "Инженерный отдел",
     .keywords = "C++20, OpenXML, DOCX",
     .revision = 3,
-    .company = "DocxLite Engineering"
+    .company = "ooxpress Engineering"
 });
 
 // Сохранение в оперативную память без обращения к диску
@@ -142,7 +142,7 @@ std::vector<std::byte> archive_bytes;
 doc.save_to_memory(archive_bytes);
 
 // Открытие из памяти с перемещением буфера (Zero-Copy move)
-docxlite::Document doc_in_ram;
+ooxpress::Document doc_in_ram;
 if (doc_in_ram.open_from_memory(std::move(archive_bytes))) {
     std::string full_text = doc_in_ram.get_text();
 }
@@ -155,10 +155,10 @@ doc_in_ram.save("report.docx");
 
 ### 2. Шаблонизатор (Mail Merge) и склейка разорванных тегов
 
-При редактировании шаблона в настольном Word плейсхолдер вида `{{customer_name}}` часто разбивается на несколько узлов `<w:r>` из-за маркеров проверки орфографии `<w:proofErr/>` и идентификаторов сессий `w:rsidR`. `DocxLite` автоматически нормализует раны и выполняет пакетную замену за один проход:
+При редактировании шаблона в настольном Word плейсхолдер вида `{{customer_name}}` часто разбивается на несколько узлов `<w:r>` из-за маркеров проверки орфографии `<w:proofErr/>` и идентификаторов сессий `w:rsidR`. `ooxpress` автоматически нормализует раны и выполняет пакетную замену за один проход:
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.open("invoice_template.docx");
 
 std::unordered_map<std::string, std::string> global_fields = {
@@ -168,7 +168,7 @@ std::unordered_map<std::string, std::string> global_fields = {
 };
 
 // Строки таблицы, помеченные тегами {{#items}} ... {{/items}}, автоматически клонируются
-std::vector<docxlite::TemplateRowData> item_rows = {
+std::vector<ooxpress::TemplateRowData> item_rows = {
     {{"idx", "1"}, {"title", "Лицензия Enterprise Server"}, {"qty", "2"}, {"price", "240 000 ₽"}},
     {{"idx", "2"}, {"title", "Модуль Tables Pro"},          {"qty", "1"}, {"price", "95 000 ₽"}}
 };
@@ -182,7 +182,7 @@ doc.save("invoice_filled.docx");
 Расширенный проход `render_document(const TemplateContext&)` добавляет условные блоки, циклы по абзацам, картинки и работу с `w:sdt`:
 
 ```cpp
-docxlite::TemplateContext ctx;
+ooxpress::TemplateContext ctx;
 ctx.replacements = {{"{{customer_name}}", "АО «ТехноПром»"}};
 ctx.conditions = {{"is_vip", true}};                 // также поддерживается {{#if !flag}} и значения из replacements
 
@@ -193,7 +193,7 @@ ctx.paragraph_blocks["rows"] = {
 };
 
 // Подстановка изображения по плейсхолдеру {{image:logo}}
-docxlite::TemplateImage logo;
+ooxpress::TemplateImage logo;
 logo.path = "logo.png";                              // или logo.data = байты; logo.extension — опционально
 logo.options.width_px = 180.0;                       // 0 — автоопределение размеров PNG/JPEG
 ctx.images["logo"] = logo;
@@ -209,22 +209,22 @@ doc.render_document(ctx);
 
 ```cpp
 // Настройка текущего (последнего) раздела документа
-doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Portrait);
-doc.set_page_margins(docxlite::PageMarginPreset::Normal);
+doc.set_page_size(ooxpress::PageSizePreset::A4, ooxpress::PageOrientation::Portrait);
+doc.set_page_margins(ooxpress::PageMarginPreset::Normal);
 doc.set_page_color("FAFBFD");
 doc.set_page_borders({
-    .style = docxlite::BorderStyle::Double,
+    .style = ooxpress::BorderStyle::Double,
     .size_pt = 1.5,
     .color_hex = "1F4E79",
     .space_pt = 20.0
-}, docxlite::PageBorderOffset::Page);
+}, ooxpress::PageBorderOffset::Page);
 
 // Добавление нового раздела с альбомной ориентацией со следующей страницы
-doc.add_section_break(docxlite::PageOrientation::Landscape, docxlite::SectionBreakType::NextPage);
+doc.add_section_break(ooxpress::PageOrientation::Landscape, ooxpress::SectionBreakType::NextPage);
 doc.add_paragraph("Широкая таблица на альбомном листе.");
 
 // Прямой доступ к любому разделу по индексу
-for (docxlite::Section& sec : doc.sections()) {
+for (ooxpress::Section& sec : doc.sections()) {
     if (sec.is_landscape()) {
         sec.set_columns(2, 24.0, /*separator_line=*/true);
     }
@@ -241,10 +241,10 @@ doc.add_cover_page({
     .title = "Архитектурный регламент",
     .subtitle = "Высокоскоростная генерация документов в C++20",
     .author = "Инженерный департамент",
-    .organization = "DocxLite Engineering",
+    .organization = "ooxpress Engineering",
     .date = "07.11.2026",
     .abstract_text = "Документ сформирован автоматически без внешних зависимостей.",
-    .style = docxlite::CoverPageStyle::Modern
+    .style = ooxpress::CoverPageStyle::Modern
 });
 
 // Автоматическое оглавление (включает флаг <w:updateFields w:val="true"/> в settings.xml)
@@ -252,15 +252,15 @@ doc.add_table_of_contents("Оглавление", /*max_level=*/3);
 doc.add_page_break();
 
 // Колонтитулы и динамическая нумерация страниц
-auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-hdr.add_paragraph("Технический регламент — DocxLite", {.italic = true, .color_hex = "595959"})
-   .set_alignment(docxlite::Alignment::Right);
+auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
+hdr.add_paragraph("Технический регламент — ooxpress", {.italic = true, .color_hex = "595959"})
+   .set_alignment(ooxpress::Alignment::Right);
 
-auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
-ftr.add_page_number(docxlite::Alignment::Center, "Стр. ", " из ", "");
+auto ftr = doc.footer(ooxpress::HeaderFooterType::Default);
+ftr.add_page_number(ooxpress::Alignment::Center, "Стр. ", " из ", "");
 
 // Водяной знак (VML WordArt) — ставится в колонтитулы каждого раздела документа
-doc.set_watermark("УТВЕРЖДЕНО", "D9D9D9", docxlite::WatermarkLayout::Diagonal);
+doc.set_watermark("УТВЕРЖДЕНО", "D9D9D9", ooxpress::WatermarkLayout::Diagonal);
 ```
 
 ---
@@ -274,7 +274,7 @@ doc.add_style({
     .style_id = "CalloutQuote",
     .name = "Callout Quote",
     .based_on = "Normal",
-    .alignment = docxlite::Alignment::Justify,
+    .alignment = ooxpress::Alignment::Justify,
     .space_before_pt = 6.0,
     .space_after_pt = 6.0,
     .text_style = {.italic = true, .font_size_pt = 12.0, .color_hex = "1F4E79"}
@@ -302,7 +302,7 @@ doc.add_hyperlink(p_nav, "Спецификация ECMA-376", "https://ecma-inte
 
 // Многоуровневые списки
 auto li = doc.add_paragraph("Элемент списка");
-li.set_list(docxlite::ListType::Numbered, /*level=*/0);
+li.set_list(ooxpress::ListType::Numbered, /*level=*/0);
 // set_list() работает и на открытых файлах Word: нужный numId берется из существующего
 // word/numbering.xml (или определение списка добавляется), list_type() читает numFmt этого numId
 
@@ -340,14 +340,14 @@ doc.accept_all_revisions_and_strip_comments();
 
 ```cpp
 auto tbl = doc.add_table(4, 4);
-tbl.set_alignment(docxlite::Alignment::Center);
+tbl.set_alignment(ooxpress::Alignment::Center);
 tbl.set_column_widths({140.0, 110.0, 110.0, 120.0});
 tbl.set_default_cell_margins(5.0, 5.0, 8.0, 8.0);
 
 auto hdr_row = tbl.rows()[0];
 hdr_row.set_header(true);
 hdr_row.set_cant_split(true);
-hdr_row.set_height(26.0, docxlite::RowHeightRule::AtLeast);
+hdr_row.set_height(26.0, ooxpress::RowHeightRule::AtLeast);
 
 tbl.cell(0, 0).set_text("Подразделение", {.bold = true, .color_hex = "FFFFFF"});
 tbl.cell(0, 1).set_text("Полугодие I и II", {.bold = true, .color_hex = "FFFFFF"});
@@ -357,7 +357,7 @@ tbl.merge_cells_horizontal(/*row=*/0, /*start_col=*/1, /*span=*/2);
 // Прямоугольное объединение 2x2 (строки 1..2, колонки 1..2)
 tbl.cell(1, 1).set_text("Единый кластер высокой доступности");
 tbl.cell(1, 1).set_background_color("FFF8E1");
-tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
+tbl.cell(1, 1).set_vertical_alignment(ooxpress::CellVerticalAlign::Center);
 tbl.merge_range(1, 1, 2, 2);
 
 // Динамическая вставка строки внутрь таблицы с автоматическим продлением вертикальных слияний <w:vMerge>
@@ -371,7 +371,7 @@ tbl.insert_row(2);
 ### 8. Математические формулы Office Math ML (OMML)
 
 ```cpp
-auto eq = doc.add_equation(docxlite::Alignment::Center);
+auto eq = doc.add_equation(ooxpress::Alignment::Center);
 eq.add_text("R(N) = ")
   .add_fraction("N", "1 + α(N - 1) + βN(N - 1)")
   .add_text(" + ")
@@ -403,16 +403,16 @@ sum.body.add_fraction("1", "k");
 // Нулевые width_px/height_px включают автоопределение размеров PNG/JPEG по заголовку,
 // ненулевая одна сторона масштабирует вторую пропорционально
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
-docxlite::ImageDimensions dims = docxlite::detect_image_dimensions(png_bytes);
+ooxpress::ImageDimensions dims = ooxpress::detect_image_dimensions(png_bytes);
 
 // Плавающее изображение wp:anchor (режим обтекания, привязка, смещения, z-order)
-docxlite::ImageOptions floating;
+ooxpress::ImageOptions floating;
 floating.width_px = 160.0;
 floating.height_px = 0.0;               // авто по пропорциям
 floating.floating = true;
-floating.floating_options.wrap = docxlite::ImageWrapMode::Square;
-floating.floating_options.horizontal_anchor = docxlite::ImageHorizontalAnchor::Page;
-floating.floating_options.vertical_anchor = docxlite::ImageVerticalAnchor::Paragraph;
+floating.floating_options.wrap = ooxpress::ImageWrapMode::Square;
+floating.floating_options.horizontal_anchor = ooxpress::ImageHorizontalAnchor::Page;
+floating.floating_options.vertical_anchor = ooxpress::ImageVerticalAnchor::Paragraph;
 floating.floating_options.offset_x_pt = 12.0;
 floating.floating_options.offset_y_pt = 24.0;
 doc.add_image("logo.png", floating);
@@ -431,9 +431,9 @@ inner_tbl.cell(0, 0).set_text("Код");
 inner_tbl.cell(0, 1).set_text("DL-2026");
 
 // 3. Нативная диаграмма DrawingML (Bar, Line, Pie)
-docxlite::ChartData chart;
+ooxpress::ChartData chart;
 chart.title = "Пропускная способность (тыс. оп/сек)";
-chart.type = docxlite::ChartType::Bar;
+chart.type = ooxpress::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
 chart.series.push_back({.name = "План", .values = {120.0, 140.0, 165.0, 190.0}});
 chart.series.push_back({.name = "Факт", .values = {128.0, 152.0, 178.0, 210.0}});
@@ -446,7 +446,7 @@ doc.add_chart(chart);
 
 ## Бенчмарки производительности
 
-Результаты цели `benchmark_docxlite` (лучший из 5 прогонов каждого сценария):
+Результаты цели `benchmark_ooxpress` (лучший из 5 прогонов каждого сценария):
 
 | Железо | ОС | Компилятор | Конфигурация |
 | :--- | :--- | :--- | :--- |
@@ -468,16 +468,16 @@ doc.add_chart(chart);
 | Повторное открытие сохранённого архива (`open_from_memory`) | 1.3 мс |
 | Табличный Mail Merge на 400 строк данных + сохранение | 6.0 мс |
 
-Сценарии подобраны под гарантии сложности: серийные `insert_row` / `remove_row` / `add_row` выполняются за амортизированное O(1) на операцию (кэш списка строк), заполнение ячеек `cell(r, c)` — за O(1) на ячейку (индекс ячеек строки с префиксными суммами `w:gridSpan`), и время растёт линейно по числу строк/ячеек. Мелкие таблицы (меньше 8 строк) обходятся без кэша и блокировок — накладных расходов на них нет. Повторить замеры: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_docxlite && ./build/benchmark_docxlite 5`.
+Сценарии подобраны под гарантии сложности: серийные `insert_row` / `remove_row` / `add_row` выполняются за амортизированное O(1) на операцию (кэш списка строк), заполнение ячеек `cell(r, c)` — за O(1) на ячейку (индекс ячеек строки с префиксными суммами `w:gridSpan`), и время растёт линейно по числу строк/ячеек. Мелкие таблицы (меньше 8 строк) обходятся без кэша и блокировок — накладных расходов на них нет. Повторить замеры: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_ooxpress && ./build/benchmark_ooxpress 5`.
 
 ---
 
 ## Безопасность (защита от ZIP-бомб и Path Traversal) и обработка ошибок
 
-При открытии внешних документов из недоверенных источников `DocxLite` контролирует потоковую распаковку в реальном времени (не доверяя заголовкам `uncompressed_size` внутри ZIP) и блокирует обход каталогов (`../`, абсолютные системные пути в `.rels`):
+При открытии внешних документов из недоверенных источников `ooxpress` контролирует потоковую распаковку в реальном времени (не доверяя заголовкам `uncompressed_size` внутри ZIP) и блокирует обход каталогов (`../`, абсолютные системные пути в `.rels`):
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.set_security_limits({
     .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Макс. 32 МБ на одну XML-часть
     .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Суммарная квота RAM: 128 МБ (включая медиа-части)
@@ -488,7 +488,7 @@ doc.set_security_limits({
 });
 
 if (!doc.open("untrusted.docx")) {
-    const docxlite::ErrorInfo info = doc.last_error_info();
+    const ooxpress::ErrorInfo info = doc.last_error_info();
     std::cerr << "Код ошибки: " << static_cast<int>(info.code)
               << " | Описание: " << info.message << "\n";
 }
@@ -511,7 +511,7 @@ if (!doc.open("untrusted.docx")) {
 ## Внутреннее устройство и гарантии надежности
 
 1. **Полная изоляция ABI (PIMPL + `XmlNodeHandle`)**  
-   Публичные заголовки в `include/docxlite/` не включают `pugixml.hpp` или `miniz.h`. Все легковесные обертки хранят непрозрачный указатель `detail::XmlNodeHandle` (размером `sizeof(void*)`).
+   Публичные заголовки в `include/ooxpress/` не включают `pugixml.hpp` или `miniz.h`. Все легковесные обертки хранят непрозрачный указатель `detail::XmlNodeHandle` (размером `sizeof(void*)`).
 2. **Ротация якорей жизни (`DocumentAnchorPtr`)**  
    Каждый экземпляр `Document` управляет косвенным якорем в куче. При перемещении `Document` адрес якоря остается валидным, а при вызове `open()`, `open_from_memory()` или `create_empty()` старый якорь безопасно обнуляется, предотвращая обращение к освобожденным узлам DOM (`is_valid() == false`).
 3. **Строгая XSD-сортировка и сборка мусора OPC**  
@@ -526,12 +526,12 @@ if (!doc.open("untrusted.docx")) {
 ## Структура репозитория
 
 ```text
-DocxLite/
-├── benchmarks/                 # Бенчмарки производительности (benchmark_docxlite, вне ctest)
+ooxpress/
+├── benchmarks/                 # Бенчмарки производительности (benchmark_ooxpress, вне ctest)
 ├── cmake/                      # Шаблоны CMake Package Config и pkg-config (.pc.in)
 ├── examples/                   # Примеры использования (отчеты, таблицы/графики, Mail Merge)
-├── include/docxlite/           # Публичные модульные заголовки C++20 API
-│   ├── docxlite.hpp            # Единый зонтичный заголовок (Umbrella Header)
+├── include/ooxpress/           # Публичные модульные заголовки C++20 API
+│   ├── ooxpress.hpp            # Единый зонтичный заголовок (Umbrella Header)
 │   ├── export.hpp              # Макросы экспорта DLL/SO и непрозрачный XmlNodeHandle
 │   ├── types.hpp               # Перечисления, структуры параметров, лимиты и коды ошибок
 │   ├── text_run.hpp            # Форматирование текстовых прогонов (<w:r>)

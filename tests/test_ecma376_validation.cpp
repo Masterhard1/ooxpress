@@ -1,12 +1,12 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -332,18 +332,18 @@ int run_process_no_shell(const char* prog, const std::vector<std::string>& args)
 } // namespace
 
 int main() {
-    using namespace docxlite;
+    using namespace ooxpress;
 
     Document doc;
     doc.create_empty();
     doc.set_properties({
         .title = "ECMA-376 Validation Suite",
         .subject = "XSD & Headless Rendering Check",
-        .author = "DocxLite CI",
+        .author = "ooxpress CI",
         .keywords = "ECMA-376, OpenXML, XSD, LibreOffice",
         .description = "Automated conformance verification document",
         .revision = 2,
-        .company = "DocxLite Project"
+        .company = "ooxpress Project"
     });
 
     doc.set_default_font("Calibri", 11.0, "1A1A1A");
@@ -480,7 +480,7 @@ int main() {
     Paragraph p_img = doc.add_paragraph("Embedded PNG: ");
     TEST_CHECK(doc.add_image_from_memory(p_img, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
 
-    const std::filesystem::path out_docx = std::filesystem::temp_directory_path() / "docxlite_ecma376_validation.docx";
+    const std::filesystem::path out_docx = std::filesystem::temp_directory_path() / "ooxpress_ecma376_validation.docx";
     TEST_CHECK(doc.save(out_docx));
     TEST_CHECK(std::filesystem::exists(out_docx));
     TEST_CHECK(std::filesystem::file_size(out_docx) > 1024);
@@ -554,7 +554,7 @@ int main() {
 #ifndef _WIN32
     if (run_process_no_shell("libreoffice", {"--version"}) == 0) {
         const std::filesystem::path out_dir = std::filesystem::temp_directory_path();
-        const std::filesystem::path expected_pdf = out_dir / "docxlite_ecma376_validation.pdf";
+        const std::filesystem::path expected_pdf = out_dir / "ooxpress_ecma376_validation.pdf";
         std::error_code ec;
         std::filesystem::remove(expected_pdf, ec);
 

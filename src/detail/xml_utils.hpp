@@ -1,7 +1,7 @@
 #pragma once
 
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
 #include "pugixml.hpp"
 
 #include <algorithm>
@@ -18,11 +18,11 @@
 #include <utility>
 #include <vector>
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
-// Vendored pugixml lives in docxlite_pugi (see vendor/pugixml/pugixml.hpp); inside
-// docxlite::detail the name pugi is an alias to the isolated namespace (CORRECTIONS.md, item 8)
-namespace pugi = docxlite_pugi::pugi;
+// Vendored pugixml lives in ooxpress_pugi (see vendor/pugixml/pugixml.hpp); inside
+// ooxpress::detail the name pugi is an alias to the isolated namespace (CORRECTIONS.md, item 8)
+namespace pugi = ooxpress_pugi::pugi;
 
 // Maximum XML tree traversal depth to protect against Stack Overflow DoS
 inline constexpr std::size_t kMaxDomDepth = 256;
@@ -377,4 +377,4 @@ void collect_block_container_text(pugi::xml_node container,
 [[nodiscard]] bool uses_list_numbering(const pugi::xml_node& root) noexcept;
 [[nodiscard]] bool uses_dynamic_fields(const pugi::xml_node& root) noexcept;
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

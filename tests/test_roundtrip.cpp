@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -38,23 +38,23 @@ constexpr std::uint8_t kMinimalPng[] = {
 } // namespace
 
 int main() {
-    const std::filesystem::path path1 = std::filesystem::temp_directory_path() / "docxlite_rt_step1.docx";
-    const std::filesystem::path path2 = std::filesystem::temp_directory_path() / "docxlite_rt_step2.docx";
+    const std::filesystem::path path1 = std::filesystem::temp_directory_path() / "ooxpress_rt_step1.docx";
+    const std::filesystem::path path2 = std::filesystem::temp_directory_path() / "ooxpress_rt_step2.docx";
 
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         doc.set_properties({
             .title = "Round-Trip Specification",
             .subject = "ISO/IEC 29500 Compliance",
-            .author = "DocxLite Architect",
+            .author = "ooxpress Architect",
             .keywords = "C++20, OpenXML, DOCX",
             .description = "Automated round-trip verification package",
             .last_modified_by = "CTest Runner",
             .revision = 7,
             .category = "Engineering",
-            .company = "DocxLite Labs"
+            .company = "ooxpress Labs"
         });
 
         // By default update_fields_on_open == false, but add_table_of_contents() must
@@ -75,9 +75,9 @@ int main() {
         auto p_img = doc.add_paragraph();
         TEST_CHECK(doc.add_image_from_memory(p_img, kMinimalPng, sizeof(kMinimalPng), "png", 64.0, 64.0));
 
-        docxlite::ChartData chart;
+        ooxpress::ChartData chart;
         chart.title = "Node load";
-        chart.type = docxlite::ChartType::Line;
+        chart.type = ooxpress::ChartType::Line;
         chart.categories = {"Jan", "Feb", "Mar"};
         chart.series.push_back({.name = "Server A", .values = {42.5, 58.0, 71.2}});
         doc.add_chart(chart);
@@ -87,17 +87,17 @@ int main() {
 
     // Stage 2: Open the saved archive, verify all entities, modify, and re-save (Zero-RAM Media Streaming)
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open(path1));
         TEST_CHECK(doc.update_fields_on_open());
 
         const auto& props = doc.properties();
         TEST_CHECK(props.title == "Round-Trip Specification");
         TEST_CHECK(props.subject == "ISO/IEC 29500 Compliance");
-        TEST_CHECK(props.author == "DocxLite Architect");
+        TEST_CHECK(props.author == "ooxpress Architect");
         TEST_CHECK(props.keywords == "C++20, OpenXML, DOCX");
         TEST_CHECK(props.revision == 7);
-        TEST_CHECK(props.company == "DocxLite Labs");
+        TEST_CHECK(props.company == "ooxpress Labs");
 
         auto bms = doc.bookmarks();
         TEST_CHECK(bms.size() == 1);
@@ -112,7 +112,7 @@ int main() {
         TEST_CHECK(charts.size() == 1);
         auto cd = doc.extract_chart_data(charts[0].relationship_id);
         TEST_CHECK(cd.title == "Node load");
-        TEST_CHECK(cd.type == docxlite::ChartType::Line);
+        TEST_CHECK(cd.type == ooxpress::ChartType::Line);
         TEST_CHECK(cd.series.size() == 1);
         TEST_CHECK(cd.series[0].values.size() == 3);
 
@@ -122,7 +122,7 @@ int main() {
 
     // Stage 3: Check that the lazily carried image and chart remained intact in the second archive
     {
-        docxlite::Document doc2;
+        ooxpress::Document doc2;
         TEST_CHECK(doc2.open(path2));
 
         bool found_image = false;

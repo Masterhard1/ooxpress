@@ -44,14 +44,14 @@
 #include <shared_mutex>
 #include <vector>
 
-namespace docxlite {
+namespace ooxpress {
 
-// Vendored pugixml lives in docxlite_pugi; inside detail the name pugi is an alias (CORRECTIONS.md item 8)
-namespace pugi = docxlite_pugi::pugi;
+// Vendored pugixml lives in ooxpress_pugi; inside detail the name pugi is an alias (CORRECTIONS.md item 8)
+namespace pugi = ooxpress_pugi::pugi;
 class Document;
-} // namespace docxlite
+} // namespace ooxpress
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 class DocumentAnchor;
 
@@ -209,4 +209,4 @@ void note_untracked_table_mutation() noexcept;
 // Number of note_untracked_table_mutation announcements since process start
 [[nodiscard]] std::uint64_t untracked_table_mutation_count() noexcept;
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

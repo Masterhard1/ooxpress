@@ -1,13 +1,13 @@
 #include "detail/table_cache.hpp"
 
-#include "docxlite/export.hpp"
+#include "ooxpress/export.hpp"
 
 #include <cassert>
 #include <cstring>
 #include <mutex>
 #include <utility>
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 namespace {
 
@@ -253,4 +253,4 @@ std::uint64_t untracked_table_mutation_count() noexcept {
     return untracked_table_mutations().load(std::memory_order_relaxed);
 }
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

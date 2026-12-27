@@ -1,13 +1,13 @@
 // Regression tests for fixes of the 3rd audit round (CORRECTIONS.md, items 1-3):
 //   - Item 1: struct/class TableStructureCache mismatch and signed MZ_DEFAULT_COMPRESSION —
-//     compile-time checks, covered by a build with DOCXLITE_STRICT_WARNINGS=ON (/W4 /WX);
+//     compile-time checks, covered by a build with OOXPRESS_STRICT_WARNINGS=ON (/W4 /WX);
 //   - Item 2: case-insensitivity of OPC paths on save — leak of word/Comments.xml after
 //     accept_all_revisions_and_strip_comments() and duplicate parts differing only in case;
-//   - Item 3: defaults of DOCXLITE_BUILD_TESTS/EXAMPLES/BENCHMARKS = PROJECT_IS_TOP_LEVEL,
+//   - Item 3: defaults of OOXPRESS_BUILD_TESTS/EXAMPLES/BENCHMARKS = PROJECT_IS_TOP_LEVEL,
 //     the Conan recipe, and LICENSE — build-system checks, outside this file.
-#include "docxlite/docxlite.hpp"
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+#include "ooxpress/ooxpress.hpp"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 
 #include <cctype>
 #include <cstdint>
@@ -227,7 +227,7 @@ std::vector<std::pair<std::string, std::string>> base_entries(bool reference_com
     };
 }
 
-std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
+std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     std::vector<std::uint8_t> out;
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
@@ -242,7 +242,7 @@ void run_sanitize_does_not_leak_uppercase_comments_part() {
     const auto archive = build_docx(entries);
     TEST_CHECK(!archive.empty());
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
     TEST_CHECK(!doc.comments().empty()); // part found and loaded (case-insensitive lookup)
 
@@ -271,7 +271,7 @@ void run_api_comment_writes_single_part() {
     const auto archive = build_docx(entries);
     TEST_CHECK(!archive.empty());
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
     TEST_CHECK(doc.comments().size() == 1); // source comment loaded
 
@@ -301,7 +301,7 @@ void run_uppercase_styles_part_not_duplicated() {
     const auto archive = build_docx(entries);
     TEST_CHECK(!archive.empty());
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     TEST_CHECK(doc.open_from_memory(archive));
 
     const auto out = save_to_u8(doc);

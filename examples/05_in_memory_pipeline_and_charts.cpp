@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -98,15 +98,15 @@ int main() {
 
     // 1. Generate the report entirely in RAM (a typical HTTP microservice scenario)
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         doc.set_properties({
             .title = "In-Memory Telemetry Digest",
-            .author = "DocxLite Microservice",
-            .company = "DocxLite Engineering"
+            .author = "ooxpress Microservice",
+            .company = "ooxpress Engineering"
         });
 
-        auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+        auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
         auto hdr_p = hdr.add_paragraph("Telemetry Service  ");
         doc.add_image_from_memory(hdr_p, status_icon_png.data(), status_icon_png.size(), "png", 14.0, 14.0);
 
@@ -117,21 +117,21 @@ int main() {
         doc.add_image_from_memory(p_logo, status_icon_png.data(), status_icon_png.size(), "png", 16.0, 16.0);
 
         // Pie chart (ECMA-376 CT_PieChart)
-        docxlite::ChartData pie;
+        ooxpress::ChartData pie;
         pie.title = "Request processing time distribution (%)";
-        pie.type = docxlite::ChartType::Pie;
+        pie.type = ooxpress::ChartType::Pie;
         pie.categories = {"XML serialization", "ZIP DEFLATE", "Network I/O"};
         pie.series.push_back({.name = "Share", .values = {42.0, 38.0, 20.0}});
-        doc.add_chart(pie, docxlite::Alignment::Center);
+        doc.add_chart(pie, ooxpress::Alignment::Center);
 
         // Line chart
-        docxlite::ChartData line;
+        ooxpress::ChartData line;
         line.title = "Average generation latency (ms)";
-        line.type = docxlite::ChartType::Line;
+        line.type = ooxpress::ChartType::Line;
         line.categories = {"Mon", "Tue", "Wed", "Thu", "Fri"};
         line.series.push_back({.name = "p50", .values = {3.2, 3.0, 2.9, 3.1, 2.8}});
         line.series.push_back({.name = "p99", .values = {11.4, 10.8, 10.2, 11.0, 9.7}});
-        doc.add_chart(line, docxlite::Alignment::Center);
+        doc.add_chart(line, ooxpress::Alignment::Center);
 
         if (!doc.save_to_memory(in_memory_docx)) {
             std::string err = std::format("save_to_memory error: {}\n", doc.last_error());
@@ -142,7 +142,7 @@ int main() {
 
     // 2. Open from RAM with strict SecurityLimits, introspect, and finally export to a file
     {
-        docxlite::Document reader;
+        ooxpress::Document reader;
         reader.set_security_limits({
             .max_single_part_bytes = 8ULL * 1024ULL * 1024ULL,
             .max_total_xml_bytes = 32ULL * 1024ULL * 1024ULL,

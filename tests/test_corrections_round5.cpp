@@ -8,9 +8,9 @@
 //     the attribute via set_attr_utf8;
 //   - Item 11: Threads::Threads/find_dependency and FULL paths of pkg-config — build-system
 //     checks (install + find_package + absolute LIBDIR), outside this file.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-#include "docxlite_miniz_prefix.h"
+#include "ooxpress_miniz_prefix.h"
 
 #include <atomic>
 #include <cstdint>
@@ -43,9 +43,9 @@ std::string_view nul_text() { return std::string_view("a\0b", 3); }
 
 void run_last_error_code_concurrency() {
     std::printf("-- last_error_code: concurrent writers/readers stay consistent\n");
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::Success);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::Success);
 
     std::atomic<bool> stop{false};
     std::atomic<int> bad_reads{0};
@@ -54,7 +54,7 @@ void run_last_error_code_concurrency() {
     std::vector<std::thread> writers;
     for (int w = 0; w < 2; ++w) {
         writers.emplace_back([&doc] {
-            docxlite::Paragraph p = doc.add_paragraph("writer");
+            ooxpress::Paragraph p = doc.add_paragraph("writer");
             for (int i = 0; i < 2000; ++i) {
                 (void)doc.add_table(0, 0);   // InvalidArgument -> records an error
             }
@@ -66,7 +66,7 @@ void run_last_error_code_concurrency() {
     for (int r = 0; r < 3; ++r) {
         readers.emplace_back([&doc, &stop, &bad_reads] {
             while (!stop.load(std::memory_order_relaxed)) {
-                const docxlite::ErrorCode code = doc.last_error_code();
+                const ooxpress::ErrorCode code = doc.last_error_code();
                 const int raw = static_cast<int>(code);
                 if (raw < 0) ++bad_reads;  // must not be outside the enum
             }
@@ -79,15 +79,15 @@ void run_last_error_code_concurrency() {
 
     TEST_CHECK(bad_reads.load() == 0);
     // After the writers finish, the reader sees the code of the last write (release/acquire)
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
     // Moved-from document (impl == nullptr) — diagnostic code InvalidArgument
-    docxlite::Document tmp_doc;
-    docxlite::Document moved_away = std::move(tmp_doc);
-    TEST_CHECK(tmp_doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    ooxpress::Document tmp_doc;
+    ooxpress::Document moved_away = std::move(tmp_doc);
+    TEST_CHECK(tmp_doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 }
 
 // Helper: number of direct children of a paragraph node (to check "DOM did not change")
-std::size_t child_count(const docxlite::Paragraph& p) {
+std::size_t child_count(const ooxpress::Paragraph& p) {
     pugi::xml_node node = pugi::xml_node{static_cast<pugi::xml_node_struct*>(p.raw_handle().internal_ptr)};
     std::size_t n = 0;
     for (pugi::xml_node c = node.first_child(); c; c = c.next_sibling()) ++n;
@@ -98,15 +98,15 @@ std::size_t child_count(const docxlite::Paragraph& p) {
 
 void run_nul_rejected_before_mutation() {
     std::printf("-- embedded NUL rejected before DOM mutation and id allocation\n");
-    docxlite::Document doc;
-    docxlite::Paragraph p = doc.add_paragraph("anchor");
+    ooxpress::Document doc;
+    ooxpress::Paragraph p = doc.add_paragraph("anchor");
 
     // Footnote/endnote/comment: -1, the paragraph DOM is not changed
     const std::size_t before = child_count(p);
     TEST_CHECK(doc.add_footnote(p, nul_text()) == -1);
     TEST_CHECK(doc.add_endnote(p, nul_text()) == -1);
     TEST_CHECK(doc.add_comment(p, nul_text()) == -1);
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
     TEST_CHECK(child_count(p) == before);
 
     // Hyperlink: invalid TextRun, the relationship is not registered
@@ -118,13 +118,13 @@ void run_nul_rejected_before_mutation() {
     TEST_CHECK(child_count(p) == before);
 
     // Shape with text
-    docxlite::ShapeInfo shape;
+    ooxpress::ShapeInfo shape;
     shape.text = std::string(nul_text());
     TEST_CHECK(!p.add_shape(shape).is_valid());
     TEST_CHECK(child_count(p) == before);
 
     // Row cell: invalid cell, the table is unchanged
-    docxlite::Table t = doc.add_table(1, 1);
+    ooxpress::Table t = doc.add_table(1, 1);
     const std::size_t rows_before = t.rows().size();
     const std::size_t grid_before = [&t] {
         pugi::xml_node tbl = pugi::xml_node{static_cast<pugi::xml_node_struct*>(t.raw_handle().internal_ptr)};
@@ -142,8 +142,8 @@ void run_nul_rejected_before_mutation() {
     }()));
 
     // Equations: no input adds nodes
-    docxlite::Paragraph pe = doc.add_paragraph();
-    docxlite::Equation eq = pe.add_equation();
+    ooxpress::Paragraph pe = doc.add_paragraph();
+    ooxpress::Equation eq = pe.add_equation();
     const std::size_t eq_children_before = child_count(pe);
     (void)eq.add_text(nul_text());
     (void)eq.add_fraction(nul_text(), "2");
@@ -156,14 +156,14 @@ void run_nul_rejected_before_mutation() {
     (void)eq.add_integral(nul_text(), "1", "x dx");
     (void)eq.add_summation("i=1", nul_text(), "i");
     (void)eq.add_matrix(1, 1, {std::string(nul_text())});
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
     TEST_CHECK(child_count(pe) == eq_children_before);
     TEST_CHECK(eq.to_text().find('\0') == std::string::npos);
     TEST_CHECK(eq.to_text().empty());
 
     // Watermark: not created for NUL text
     doc.set_watermark(nul_text());
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
     TEST_CHECK(!doc.has_watermark());
 
     // Table::set_style_id: the attribute is written via set_attr_utf8 — C0 characters are removed,

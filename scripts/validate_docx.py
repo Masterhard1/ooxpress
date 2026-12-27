@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Automatic .docx package validator for the DocxLite CI/CD pipeline:
+Automatic .docx package validator for the ooxpress CI/CD pipeline:
 1. Always checks ZIP container integrity, Zip Slip protection, presence of
    mandatory OPC parts, and syntax validity of all XML/.rels files
    using the Python standard library (even if xmllint is not installed).
@@ -92,7 +92,7 @@ def validate_zip_and_xml(
         print("[ERROR] --require-xmllint specified, but xmllint is not installed.", file=sys.stderr)
         return False
 
-    with tempfile.TemporaryDirectory(prefix="docxlite_xsd_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="ooxpress_xsd_") as tmp_dir:
         tmp_path = Path(tmp_dir)
 
         # 1. Mandatory ZIP container and OPC structure check (always runs, regardless of xmllint)
@@ -185,7 +185,7 @@ def validate_headless_pdf(docx_path: Path, require_pdf: bool = False) -> bool:
         print("[WARN] LibreOffice not found in PATH, skipping headless PDF conversion.")
         return True
 
-    with tempfile.TemporaryDirectory(prefix="docxlite_lo_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="ooxpress_lo_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         profile_dir = tmp_path / "lo_profile"
         out_dir = tmp_path / "pdf_out"

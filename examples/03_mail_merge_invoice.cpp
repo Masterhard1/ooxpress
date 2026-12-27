@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdio>
 #include <format>
@@ -7,11 +7,11 @@
 #include <vector>
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     // 1. Build the template document (in a real scenario it can be loaded via doc.open("template.docx"))
-    auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+    auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
     hdr.add_paragraph("Invoice # {{invoice_no}} dated {{invoice_date}}", {.bold = false, .italic = true, .color_hex = "595959"});
 
     doc.set_watermark("{{doc_status}}");
@@ -55,8 +55,8 @@ int main() {
         {"{{payment_terms}}", "VAT is not applicable. Payment term — 10 business days."}
     };
 
-    std::vector<docxlite::TemplateRowData> items = {
-        {{"idx", "1"}, {"name", "DocxLite Enterprise Server license"}, {"qty", "2 pcs"}, {"total", "300,000.00 RUB"}},
+    std::vector<ooxpress::TemplateRowData> items = {
+        {{"idx", "1"}, {"name", "ooxpress Enterprise Server license"}, {"qty", "2 pcs"}, {"total", "300,000.00 RUB"}},
         {{"idx", "2"}, {"name", "Tables Pro report generation module\n(includes 12 months of technical support)"}, {"qty", "1 set"}, {"total", "140,000.00 RUB"}},
         {{"idx", "3"}, {"name", "Consulting services for integration"}, {"qty", "10 h"}, {"total", "50,000.00 RUB"}}
     };

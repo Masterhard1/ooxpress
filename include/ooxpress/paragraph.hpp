@@ -6,19 +6,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
-#include "docxlite/text_run.hpp"
-#include "docxlite/objects.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
+#include "ooxpress/text_run.hpp"
+#include "ooxpress/objects.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 class Document;
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Lightweight wrapper over a <w:p> node (Paragraph — a document paragraph)
-class DOCXLITE_API Paragraph {
+class OOXPRESS_API Paragraph {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -88,7 +88,7 @@ public:
 
     // Bulleted and numbered lists (level: 0..8 — list nesting level).
     // set_list() takes numId from word/numbering.xml of the opened document (adding a definition of the
-    // required type if it is missing), so it also works correctly in files not created by DocxLite;
+    // required type if it is missing), so it also works correctly in files not created by ooxpress;
     // list_type() determines the type from the numFmt of this numId
     [[nodiscard]] ListType list_type() const noexcept;
     [[nodiscard]] int list_level() const noexcept;
@@ -101,7 +101,7 @@ public:
     int add_footnote(std::string_view text, const TextStyle& style = {});
     int add_endnote(std::string_view text, const TextStyle& style = {});
     int add_comment(std::string_view text,
-                    std::string_view author = "DocxLite",
+                    std::string_view author = "ooxpress",
                     std::string_view initials = "DL",
                     std::string_view date_iso8601 = "");
 
@@ -191,6 +191,6 @@ public:
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
-} // namespace docxlite
+} // namespace ooxpress

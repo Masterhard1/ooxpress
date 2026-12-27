@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -314,7 +314,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     if (m_has_core_props_doc) {
         if (pugi::xml_node cp = find_child_by_local_name(m_core_props_doc, "coreProperties")) {
             // Fields missing in the source document are reset to an empty value,
-            // so as not to overwrite metadata with "DocxLite" defaults on save.
+            // so as not to overwrite metadata with "ooxpress" defaults on save.
             if (pugi::xml_node n = find_child_by_local_name(cp, "title"))          m_properties.title = n.child_value();
             else m_properties.title.clear();
             if (pugi::xml_node n = find_child_by_local_name(cp, "subject"))        m_properties.subject = n.child_value();
@@ -656,4 +656,4 @@ void Document::create_empty() {
     m_impl->set_error(ErrorCode::Success, "");
 }
 
-} // namespace docxlite
+} // namespace ooxpress

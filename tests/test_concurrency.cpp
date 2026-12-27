@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -41,7 +41,7 @@ void worker_routine(int thread_id, int iterations) {
         std::vector<std::byte> archive;
 
         {
-            docxlite::Document doc;
+            ooxpress::Document doc;
             doc.create_empty();
             doc.set_properties({
                 .title = std::format("Worker {} Report {}", thread_id, iter),
@@ -58,7 +58,7 @@ void worker_routine(int thread_id, int iterations) {
             p.add_comment("Comment with a UTC timestamp", "Worker", "WK");
 
             doc.add_shape({
-                .type = docxlite::ShapeType::Rectangle,
+                .type = ooxpress::ShapeType::Rectangle,
                 .width_pt = 100.0,
                 .height_pt = 40.0,
                 .text = "{{uid}}"
@@ -78,7 +78,7 @@ void worker_routine(int thread_id, int iterations) {
                 {"{{status}}", "OK"},
                 {"{{uid}}", expected_uid}
             };
-            std::vector<docxlite::TemplateRowData> rows = {
+            std::vector<ooxpress::TemplateRowData> rows = {
                 {{"k", "A"}, {"v", expected_uid}},
                 {{"k", "B"}, {"v", "42"}}
             };
@@ -91,7 +91,7 @@ void worker_routine(int thread_id, int iterations) {
 
         // Verify reverse deserialization and data integrity in the same thread
         {
-            docxlite::Document reloaded;
+            ooxpress::Document reloaded;
             TEST_CHECK(reloaded.open_from_memory(std::move(archive)));
             const std::string expected_uid = std::format("T{}-I{}", thread_id, iter);
             const std::string txt = reloaded.get_text();

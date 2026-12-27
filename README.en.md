@@ -1,4 +1,4 @@
-# DocxLite
+# ooxpress
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B)](https://isocpp.org/)
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
@@ -7,7 +7,7 @@
 
 [Русский](README.md) | **English**
 
-**DocxLite** is a high-performance, self-contained, modular C++20 library for creating, reading, introspecting, templating (Mail Merge), and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
+**ooxpress** is a high-performance, self-contained, modular C++20 library for creating, reading, introspecting, templating (Mail Merge), and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
 
 It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for fast XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and strictly isolated behind a clean PIMPL ABI boundary.
 
@@ -15,7 +15,7 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ## Table of Contents
 
-1. [Why DocxLite?](#-why-docxlite)
+1. [Why ooxpress?](#-why-ooxpress)
 2. [Feature Matrix](#-feature-matrix)
 3. [Building, Installation & CMake Integration](#-building-installation--cmake-integration)
 4. [Comprehensive API Guide](#-comprehensive-api-guide)
@@ -35,11 +35,11 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ---
 
-## Why DocxLite?
+## Why ooxpress?
 
 * **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
 * **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)`, automatically invalidates stale handles when a document is reopened, and detects structural deletions (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, subtree-removing `set_text`): a wrapper whose node was removed reports `is_valid() == false`.
-* **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `DocxLite` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
+* **Strict ECMA-376 XSD Conformance**: Desktop Microsoft Word enforces strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants so generated files pass XSD validation and open without repair prompts.
 * **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy (no "unreadable content" in Word).
 * **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
 * **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
@@ -70,9 +70,9 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ### Standalone Build & Test Suite
 ```bash
-git clone https://github.com/Masterhard1/DocxLite.git
-cd docxlite
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_TESTS=ON -DDOCXLITE_BUILD_EXAMPLES=ON
+git clone https://github.com/Masterhard1/ooxpress.git
+cd ooxpress
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_TESTS=ON -DOOXPRESS_BUILD_EXAMPLES=ON
 cmake --build build --parallel
 
 # Run the modular unit and round-trip test suite
@@ -80,14 +80,14 @@ ctest --test-dir build --output-on-failure
 ```
 
 ### Building & Running Benchmarks
-Benchmarks (`benchmarks/benchmark_docxlite.cpp`) are built with the `DOCXLITE_BUILD_BENCHMARKS` option (enabled by default for root-project builds) and are not part of `ctest` — a standalone target for manual performance measurements:
+Benchmarks (`benchmarks/benchmark_ooxpress.cpp`) are built with the `OOXPRESS_BUILD_BENCHMARKS` option (enabled by default for root-project builds) and are not part of `ctest` — a standalone target for manual performance measurements:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON
-cmake --build build --target benchmark_docxlite --parallel
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON
+cmake --build build --target benchmark_ooxpress --parallel
 
 # The argument is the number of runs per scenario (default 3, the best result is reported)
-./build/benchmark_docxlite 5
+./build/benchmark_ooxpress 5
 ```
 
 Measurements only make sense in a Release build: in Debug the table structure cache additionally verifies itself against the DOM (a debug consistency check), so operation timings are not representative.
@@ -99,15 +99,15 @@ cmake --install build --prefix /usr/local
 In your `CMakeLists.txt`:
 ```cmake
 # Option 1: Installed package (CMake Config / vcpkg / Conan)
-find_package(DocxLite CONFIG REQUIRED)
-target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
+find_package(ooxpress CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE ooxpress::ooxpress)
 
 # Option 2: Vendored source tree.
 # When included via add_subdirectory, tests, examples and benchmarks are not built
-# by default (DOCXLITE_BUILD_TESTS / DOCXLITE_BUILD_EXAMPLES /
-# DOCXLITE_BUILD_BENCHMARKS default to ON only in the root project)
-add_subdirectory(external/docxlite)
-target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
+# by default (OOXPRESS_BUILD_TESTS / OOXPRESS_BUILD_EXAMPLES /
+# OOXPRESS_BUILD_BENCHMARKS default to ON only in the root project)
+add_subdirectory(external/ooxpress)
+target_link_libraries(your_target PRIVATE ooxpress::ooxpress)
 ```
 
 ---
@@ -116,13 +116,13 @@ target_link_libraries(your_target PRIVATE DocxLite::DocxLite)
 
 Include the single umbrella header:
 ```cpp
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 ```
 
 ### 1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.create_empty();
 
 // Configure package metadata (docProps/core.xml and docProps/app.xml).
@@ -134,7 +134,7 @@ doc.set_properties({
     .author = "Systems Engineering",
     .keywords = "C++20, OpenXML, DOCX",
     .revision = 3,
-    .company = "DocxLite Engineering"
+    .company = "ooxpress Engineering"
 });
 
 // Serialize directly into a memory buffer without touching disk
@@ -142,7 +142,7 @@ std::vector<std::byte> archive_bytes;
 doc.save_to_memory(archive_bytes);
 
 // Open from memory using zero-copy move semantics
-docxlite::Document doc_in_ram;
+ooxpress::Document doc_in_ram;
 if (doc_in_ram.open_from_memory(std::move(archive_bytes))) {
     std::string full_text = doc_in_ram.get_text();
 }
@@ -155,10 +155,10 @@ doc_in_ram.save("report.docx");
 
 ### 2. Template Engine (Mail Merge) & Split-Run Coalescing
 
-Desktop Word frequently fragments template tags like `{{customer_name}}` across multiple `<w:r>` nodes due to `<w:proofErr/>` markers and `w:rsidR` attributes. `DocxLite` coalesces adjacent runs and replaces placeholders in a single pass:
+Desktop Word frequently fragments template tags like `{{customer_name}}` across multiple `<w:r>` nodes due to `<w:proofErr/>` markers and `w:rsidR` attributes. `ooxpress` coalesces adjacent runs and replaces placeholders in a single pass:
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.open("invoice_template.docx");
 
 std::unordered_map<std::string, std::string> global_fields = {
@@ -168,8 +168,8 @@ std::unordered_map<std::string, std::string> global_fields = {
 };
 
 // Table rows wrapped in {{#items}} ... {{/items}} are automatically cloned and populated
-std::vector<docxlite::TemplateRowData> item_rows = {
-    {{"idx", "1"}, {"title", "DocxLite Enterprise Server"}, {"qty", "2"}, {"price", "$2,400.00"}},
+std::vector<ooxpress::TemplateRowData> item_rows = {
+    {{"idx", "1"}, {"title", "ooxpress Enterprise Server"}, {"qty", "2"}, {"price", "$2,400.00"}},
     {{"idx", "2"}, {"title", "Tables Pro Reporting Module"}, {"qty", "1"}, {"price", "$950.00"}}
 };
 
@@ -182,7 +182,7 @@ Inside a block, row data is substituted both into paragraph text and into Drawin
 The extended `render_document(const TemplateContext&)` pass adds conditionals, paragraph loops, image placeholders, and `w:sdt` handling:
 
 ```cpp
-docxlite::TemplateContext ctx;
+ooxpress::TemplateContext ctx;
 ctx.replacements = {{"{{customer_name}}", "TechnoProm LLC"}};
 ctx.conditions = {{"is_vip", true}};                 // {{#if !flag}} and replacements fallback are supported too
 
@@ -193,7 +193,7 @@ ctx.paragraph_blocks["rows"] = {
 };
 
 // Image placeholder {{image:logo}}
-docxlite::TemplateImage logo;
+ooxpress::TemplateImage logo;
 logo.path = "logo.png";                              // or logo.data = bytes; logo.extension is optional
 logo.options.width_px = 180.0;                       // 0 enables PNG/JPEG auto-sizing
 ctx.images["logo"] = logo;
@@ -209,22 +209,22 @@ doc.render_document(ctx);
 
 ```cpp
 // Configure the active (last) section of the document
-doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Portrait);
-doc.set_page_margins(docxlite::PageMarginPreset::Normal);
+doc.set_page_size(ooxpress::PageSizePreset::A4, ooxpress::PageOrientation::Portrait);
+doc.set_page_margins(ooxpress::PageMarginPreset::Normal);
 doc.set_page_color("FAFBFD");
 doc.set_page_borders({
-    .style = docxlite::BorderStyle::Double,
+    .style = ooxpress::BorderStyle::Double,
     .size_pt = 1.5,
     .color_hex = "1F4E79",
     .space_pt = 20.0
-}, docxlite::PageBorderOffset::Page);
+}, ooxpress::PageBorderOffset::Page);
 
 // Insert a section break switching the next page to Landscape
-doc.add_section_break(docxlite::PageOrientation::Landscape, docxlite::SectionBreakType::NextPage);
+doc.add_section_break(ooxpress::PageOrientation::Landscape, ooxpress::SectionBreakType::NextPage);
 doc.add_paragraph("Wide financial table on a Landscape page.");
 
 // Inspect or modify individual sections
-for (docxlite::Section& sec : doc.sections()) {
+for (ooxpress::Section& sec : doc.sections()) {
     if (sec.is_landscape()) {
         sec.set_columns(2, 24.0, /*separator_line=*/true);
     }
@@ -241,10 +241,10 @@ doc.add_cover_page({
     .title = "System Architecture Specification",
     .subtitle = "High-Throughput Native Document Pipeline",
     .author = "Core Systems Team",
-    .organization = "DocxLite Engineering",
+    .organization = "ooxpress Engineering",
     .date = "November 2026",
     .abstract_text = "Executive summary with an accented border.",
-    .style = docxlite::CoverPageStyle::Modern
+    .style = ooxpress::CoverPageStyle::Modern
 });
 
 // Automated Table of Contents (enables <w:updateFields w:val="true"/> in word/settings.xml)
@@ -252,15 +252,15 @@ doc.add_table_of_contents("Table of Contents", /*max_level=*/3);
 doc.add_page_break();
 
 // Headers & dynamic page numbering fields
-auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-hdr.add_paragraph("DocxLite Specification", {.italic = true, .color_hex = "595959"})
-   .set_alignment(docxlite::Alignment::Right);
+auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
+hdr.add_paragraph("ooxpress Specification", {.italic = true, .color_hex = "595959"})
+   .set_alignment(ooxpress::Alignment::Right);
 
-auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
-ftr.add_page_number(docxlite::Alignment::Center, "Page ", " of ", "");
+auto ftr = doc.footer(ooxpress::HeaderFooterType::Default);
+ftr.add_page_number(ooxpress::Alignment::Center, "Page ", " of ", "");
 
 // Diagonal VML WordArt watermark — placed into the headers of every section
-doc.set_watermark("CONFIDENTIAL", "D9D9D9", docxlite::WatermarkLayout::Diagonal);
+doc.set_watermark("CONFIDENTIAL", "D9D9D9", ooxpress::WatermarkLayout::Diagonal);
 ```
 
 ---
@@ -274,7 +274,7 @@ doc.add_style({
     .style_id = "CalloutQuote",
     .name = "Callout Quote",
     .based_on = "Normal",
-    .alignment = docxlite::Alignment::Justify,
+    .alignment = ooxpress::Alignment::Justify,
     .space_before_pt = 6.0,
     .space_after_pt = 6.0,
     .text_style = {.italic = true, .font_size_pt = 11.5, .color_hex = "1F4E79"}
@@ -302,7 +302,7 @@ doc.add_hyperlink(p_nav, "ECMA-376 Standard", "https://ecma-international.org");
 
 // Multilevel lists
 auto li = doc.add_paragraph("Numbered list item");
-li.set_list(docxlite::ListType::Numbered, /*level=*/0);
+li.set_list(ooxpress::ListType::Numbered, /*level=*/0);
 // set_list() also works on files authored in Word: the numId comes from the existing
 // word/numbering.xml (or a matching list definition is added); list_type() reads that numId's numFmt
 
@@ -340,14 +340,14 @@ doc.accept_all_revisions_and_strip_comments();
 
 ```cpp
 auto tbl = doc.add_table(4, 4);
-tbl.set_alignment(docxlite::Alignment::Center);
+tbl.set_alignment(ooxpress::Alignment::Center);
 tbl.set_column_widths({140.0, 110.0, 110.0, 120.0});
 tbl.set_default_cell_margins(5.0, 5.0, 8.0, 8.0);
 
 auto hdr_row = tbl.rows()[0];
 hdr_row.set_header(true);
 hdr_row.set_cant_split(true);
-hdr_row.set_height(26.0, docxlite::RowHeightRule::AtLeast);
+hdr_row.set_height(26.0, ooxpress::RowHeightRule::AtLeast);
 
 tbl.cell(0, 0).set_text("Department", {.bold = true, .color_hex = "FFFFFF"});
 tbl.cell(0, 1).set_text("Semi-Annual (H1 & H2)", {.bold = true, .color_hex = "FFFFFF"});
@@ -357,7 +357,7 @@ tbl.merge_cells_horizontal(/*row=*/0, /*start_col=*/1, /*span=*/2);
 // Merge a 2x2 rectangular region (rows 1..2, columns 1..2)
 tbl.cell(1, 1).set_text("High-Availability Cluster");
 tbl.cell(1, 1).set_background_color("FFF8E1");
-tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
+tbl.cell(1, 1).set_vertical_alignment(ooxpress::CellVerticalAlign::Center);
 tbl.merge_range(1, 1, 2, 2);
 
 // Dynamically insert a row while automatically extending active vertical merges (<w:vMerge>)
@@ -371,7 +371,7 @@ Vertical and rectangular merges validate grid alignment first: in every row the 
 ### 8. Office Math ML (OMML) Equations
 
 ```cpp
-auto eq = doc.add_equation(docxlite::Alignment::Center);
+auto eq = doc.add_equation(ooxpress::Alignment::Center);
 eq.add_text("R(N) = ")
   .add_fraction("N", "1 + α(N - 1) + βN(N - 1)")
   .add_text(" + ")
@@ -403,16 +403,16 @@ sum.body.add_fraction("1", "k");
 // Zero width_px/height_px enables PNG/JPEG header auto-sizing; one non-zero side
 // scales the other proportionally
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
-docxlite::ImageDimensions dims = docxlite::detect_image_dimensions(png_bytes);
+ooxpress::ImageDimensions dims = ooxpress::detect_image_dimensions(png_bytes);
 
 // Floating wp:anchor image (wrap mode, anchor base, offsets, z-order)
-docxlite::ImageOptions floating;
+ooxpress::ImageOptions floating;
 floating.width_px = 160.0;
 floating.height_px = 0.0;               // proportional auto height
 floating.floating = true;
-floating.floating_options.wrap = docxlite::ImageWrapMode::Square;
-floating.floating_options.horizontal_anchor = docxlite::ImageHorizontalAnchor::Page;
-floating.floating_options.vertical_anchor = docxlite::ImageVerticalAnchor::Paragraph;
+floating.floating_options.wrap = ooxpress::ImageWrapMode::Square;
+floating.floating_options.horizontal_anchor = ooxpress::ImageHorizontalAnchor::Page;
+floating.floating_options.vertical_anchor = ooxpress::ImageVerticalAnchor::Paragraph;
 floating.floating_options.offset_x_pt = 12.0;
 floating.floating_options.offset_y_pt = 24.0;
 doc.add_image("logo.png", floating);
@@ -431,9 +431,9 @@ inner_tbl.cell(0, 0).set_text("Revision");
 inner_tbl.cell(0, 1).set_text("DL-2026");
 
 // 3. Native DrawingML Chart (Bar, Line, Pie)
-docxlite::ChartData chart;
+ooxpress::ChartData chart;
 chart.title = "Quarterly Throughput (kOps/s)";
-chart.type = docxlite::ChartType::Bar;
+chart.type = ooxpress::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
 chart.series.push_back({.name = "Planned", .values = {120.0, 140.0, 165.0, 190.0}});
 chart.series.push_back({.name = "Actual",  .values = {128.0, 152.0, 178.0, 210.0}});
@@ -446,7 +446,7 @@ doc.add_chart(chart);
 
 ## Performance Benchmarks
 
-Results of the `benchmark_docxlite` target (best of 5 runs per scenario):
+Results of the `benchmark_ooxpress` target (best of 5 runs per scenario):
 
 | Hardware | OS | Compiler | Configuration |
 | :--- | :--- | :--- | :--- |
@@ -468,16 +468,16 @@ Results of the `benchmark_docxlite` target (best of 5 runs per scenario):
 | Reopening the saved archive (`open_from_memory`) | 1.3 ms |
 | Table Mail Merge over 400 data rows + save | 6.0 ms |
 
-The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them. To reproduce: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DDOCXLITE_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_docxlite && ./build/benchmark_docxlite 5`.
+The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them. To reproduce: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_ooxpress && ./build/benchmark_ooxpress 5`.
 
 ---
 
 ## Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling
 
-When opening untrusted `.docx` files, `DocxLite` monitors streaming decompression in real time (defending against spoofed ZIP header sizes) and rejects malicious OPC relationship targets (`../`, drive letters, or null bytes):
+When opening untrusted `.docx` files, `ooxpress` monitors streaming decompression in real time (defending against spoofed ZIP header sizes) and rejects malicious OPC relationship targets (`../`, drive letters, or null bytes):
 
 ```cpp
-docxlite::Document doc;
+ooxpress::Document doc;
 doc.set_security_limits({
     .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Max 32 MB per XML part
     .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Max 128 MB total in RAM (incl. media parts)
@@ -488,7 +488,7 @@ doc.set_security_limits({
 });
 
 if (!doc.open("untrusted.docx")) {
-    const docxlite::ErrorInfo info = doc.last_error_info();
+    const ooxpress::ErrorInfo info = doc.last_error_info();
     std::cerr << "Error Code: " << static_cast<int>(info.code)
               << " | Message: " << info.message << "\n";
 }
@@ -511,7 +511,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 ## Internal Architecture & Reliability Guarantees
 
 1. **Strict ABI Isolation (PIMPL + `XmlNodeHandle`)**  
-   Public headers under `include/docxlite/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`.
+   Public headers under `include/ooxpress/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`.
 2. **Active Anchor Rotation (`DocumentAnchorPtr`)**  
    Each `Document` manages an indirect heap anchor. Moving a `Document` updates the anchor target seamlessly, while calling `open()`, `open_from_memory()`, or `create_empty()` retires and nulls the previous anchor so stale wrapper handles immediately report `is_valid() == false`.
 3. **Deterministic XSD Sorting & OPC Garbage Collection**  
@@ -526,12 +526,12 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 ## Repository Layout
 
 ```text
-DocxLite/
-├── benchmarks/                 # Performance benchmarks (benchmark_docxlite, not part of ctest)
+ooxpress/
+├── benchmarks/                 # Performance benchmarks (benchmark_ooxpress, not part of ctest)
 ├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
 ├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
-├── include/docxlite/           # Modular C++20 Public API Headers
-│   ├── docxlite.hpp            # Umbrella Header
+├── include/ooxpress/           # Modular C++20 Public API Headers
+│   ├── ooxpress.hpp            # Umbrella Header
 │   ├── export.hpp              # DLL/SO visibility macros and opaque XmlNodeHandle
 │   ├── types.hpp               # Enums, structs, SecurityLimits, and ErrorCode
 │   ├── text_run.hpp            # Text chunk styling (<w:r>)

@@ -1,11 +1,11 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdio>
 #include <format>
 #include <string>
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     // 1. Package metadata (docProps/core.xml and docProps/app.xml)
@@ -13,10 +13,10 @@ int main() {
         .title = "Technical Architecture Regulation",
         .subject = "ECMA-376 Office Open XML Standard",
         .author = "Engineering Department",
-        .keywords = "C++20, DocxLite, OpenXML, Report",
+        .keywords = "C++20, ooxpress, OpenXML, Report",
         .description = "Example of generating a document with a table of contents, bookmarks, and headers/footers",
         .revision = 1,
-        .company = "DocxLite Engineering"
+        .company = "ooxpress Engineering"
     });
 
     // 2. Cover page and watermark
@@ -24,21 +24,21 @@ int main() {
         .title = "Technical Regulation",
         .subtitle = "High-speed document generation in C++20",
         .author = "Engineering Department",
-        .organization = "DocxLite Engineering",
+        .organization = "ooxpress Engineering",
         .date = "07.11.2026",
         .abstract_text = "The document was generated automatically without external dependencies.",
-        .style = docxlite::CoverPageStyle::Modern
+        .style = ooxpress::CoverPageStyle::Modern
     });
 
-    doc.set_watermark("APPROVED", "E0E6ED", docxlite::WatermarkLayout::Diagonal);
+    doc.set_watermark("APPROVED", "E0E6ED", ooxpress::WatermarkLayout::Diagonal);
 
     // 3. Header and footer with page numbering
-    auto hdr = doc.header(docxlite::HeaderFooterType::Default);
-    auto hp = hdr.add_paragraph("Technical Regulation — DocxLite", {.italic = true, .color_hex = "595959"});
-    hp.set_alignment(docxlite::Alignment::Right);
+    auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
+    auto hp = hdr.add_paragraph("Technical Regulation — ooxpress", {.italic = true, .color_hex = "595959"});
+    hp.set_alignment(ooxpress::Alignment::Right);
 
-    auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
-    ftr.add_page_number(docxlite::Alignment::Center, "Page ", " of ", "");
+    auto ftr = doc.footer(ooxpress::HeaderFooterType::Default);
+    ftr.add_page_number(ooxpress::Alignment::Center, "Page ", " of ", "");
 
     // 4. Automatic table of contents (TOC \o "1-3" \h \z \u + w:updateFields)
     doc.add_table_of_contents("Table of Contents", 3);
@@ -51,18 +51,18 @@ int main() {
     doc.add_bookmark(h1, "sec_general");
 
     auto p1 = doc.add_paragraph(
-        "The DocxLite library ensures deterministic generation of XML nodes in strict accordance with the ECMA-376 schema."
+        "The ooxpress library ensures deterministic generation of XML nodes in strict accordance with the ECMA-376 schema."
     );
-    p1.set_alignment(docxlite::Alignment::Justify);
+    p1.set_alignment(ooxpress::Alignment::Justify);
     p1.set_indent(0.0, 0.0, 24.0);
 
     auto h2 = doc.add_paragraph("1.1. Supported Primitives");
     h2.set_heading_level(2);
 
     auto li1 = doc.add_paragraph("Merging split text fragments (Split-Run Coalescing)");
-    li1.set_list(docxlite::ListType::Bulleted, 0);
+    li1.set_list(ooxpress::ListType::Bulleted, 0);
     auto li2 = doc.add_paragraph("Table Mail Merge and multi-line substitutions");
-    li2.set_list(docxlite::ListType::Bulleted, 0);
+    li2.set_list(ooxpress::ListType::Bulleted, 0);
 
     auto p_nav = doc.add_paragraph("Navigation: ");
     doc.add_internal_hyperlink(p_nav, "Back to section 1", "sec_general");

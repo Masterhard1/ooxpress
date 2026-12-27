@@ -1,10 +1,10 @@
-// Internal DocxLite header (not installed with the library).
+// Internal ooxpress header (not installed with the library).
 // Full definition of Document::Impl (PIMPL) and shared helpers for the document_*.cpp TUs.
 // Does not affect the public ABI: from the outside Document remains an opaque unique_ptr<Impl>,
 // and the Impl definition never leaves src/ and never appears in public headers.
 #pragma once
 
-#include "docxlite/document.hpp"
+#include "ooxpress/document.hpp"
 #include "detail/xml_utils.hpp"
 #include "detail/table_cache.hpp"
 #include "detail/zip_archive.hpp"
@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 // ==== Shared constants and helpers (previously an anonymous namespace in document.cpp); needed by several TUs ====
 
@@ -227,9 +227,9 @@ inline void ensure_part_root_namespaces(pugi::xml_node root) {
     return paras;
 }
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -564,7 +564,7 @@ struct Document::Impl {
     int ensure_builtin_list_numid(bool numbered);
     // Same as ensure_builtin_list_numid, but allows requiring a hierarchical 1.1.1. decimal definition
     int ensure_list_definition_ex(bool numbered, bool multilevel);
-    // Materializes word/numbering.xml with DocxLite's default definitions (bullet + decimal) when absent
+    // Materializes word/numbering.xml with ooxpress's default definitions (bullet + decimal) when absent
     void ensure_numbering_doc_initialized();
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();
@@ -590,4 +590,4 @@ struct Document::Impl {
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 };
 
-} // namespace docxlite
+} // namespace ooxpress

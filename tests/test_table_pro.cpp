@@ -1,4 +1,4 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #include <cmath>
@@ -24,17 +24,17 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 } // namespace
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto tbl = doc.add_table(4, 4);
-    tbl.set_alignment(docxlite::Alignment::Center);
+    tbl.set_alignment(ooxpress::Alignment::Center);
     tbl.set_column_widths({120.0, 100.0, 100.0, 140.0});
     tbl.set_default_cell_margins(4.0, 4.0, 6.0, 6.0);
 
     TEST_CHECK(tbl.row_count() == 4);
     TEST_CHECK(tbl.column_count() == 4);
-    TEST_CHECK(tbl.alignment() == docxlite::Alignment::Center);
+    TEST_CHECK(tbl.alignment() == ooxpress::Alignment::Center);
 
     auto widths = tbl.column_widths();
     TEST_CHECK(widths.size() == 4);
@@ -45,11 +45,11 @@ int main() {
     auto row0 = tbl.rows()[0];
     row0.set_header(true);
     row0.set_cant_split(true);
-    row0.set_height(24.0, docxlite::RowHeightRule::Exact);
+    row0.set_height(24.0, ooxpress::RowHeightRule::Exact);
     TEST_CHECK(row0.is_header());
     TEST_CHECK(row0.cant_split());
     TEST_CHECK(std::abs(row0.height() - 24.0) < 0.1);
-    TEST_CHECK(row0.height_rule() == docxlite::RowHeightRule::Exact);
+    TEST_CHECK(row0.height_rule() == ooxpress::RowHeightRule::Exact);
 
     // Horizontal merge of columns 1 and 2 in row 0
     tbl.cell(0, 0).set_text("Category");
@@ -63,39 +63,39 @@ int main() {
 
     // Rectangular 2x2 merge (rows 1..2, columns 1..2)
     tbl.cell(1, 1).set_text("2x2 block");
-    tbl.cell(1, 1).set_background_color("#D9E1F2", docxlite::ThemeColor::Accent1);
-    tbl.cell(1, 1).set_vertical_alignment(docxlite::CellVerticalAlign::Center);
+    tbl.cell(1, 1).set_background_color("#D9E1F2", ooxpress::ThemeColor::Accent1);
+    tbl.cell(1, 1).set_vertical_alignment(ooxpress::CellVerticalAlign::Center);
     tbl.cell(1, 1).set_no_wrap(true);
     TEST_CHECK(tbl.merge_range(1, 1, 2, 2));
 
     TEST_CHECK(tbl.cell(1, 1).grid_span() == 2);
-    TEST_CHECK(tbl.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Restart);
-    TEST_CHECK(tbl.cell(2, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
+    TEST_CHECK(tbl.cell(1, 1).vertical_merge() == ooxpress::VerticalMergeType::Restart);
+    TEST_CHECK(tbl.cell(2, 1).vertical_merge() == ooxpress::VerticalMergeType::Continue);
     TEST_CHECK(tbl.cell(1, 1).background_color() == "D9E1F2");
-    TEST_CHECK(tbl.cell(1, 1).vertical_alignment() == docxlite::CellVerticalAlign::Center);
+    TEST_CHECK(tbl.cell(1, 1).vertical_alignment() == ooxpress::CellVerticalAlign::Center);
     TEST_CHECK(tbl.cell(1, 1).no_wrap());
 
     // Inserting a row into the middle of a rectangular block (rows 1..2, columns 1..2) must inherit both vMerge and gridSpan
     tbl.insert_row(2);
     TEST_CHECK(tbl.row_count() == 5);
-    TEST_CHECK(tbl.cell(2, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
+    TEST_CHECK(tbl.cell(2, 1).vertical_merge() == ooxpress::VerticalMergeType::Continue);
     TEST_CHECK(tbl.cell(2, 1).grid_span() == 2);
     TEST_CHECK(std::abs(tbl.cell(2, 1).width() - 200.0) < 0.1);
 
     // merge_range transactionality: a row out-of-range must not partially corrupt existing rows
     auto tbl_tx = doc.add_table(2, 3);
     TEST_CHECK(!tbl_tx.merge_range(0, 0, 5, 2));
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
     TEST_CHECK(tbl_tx.rows()[0].cells().size() == 3);
     TEST_CHECK(tbl_tx.cell(0, 0).grid_span() == 1);
 
     // Guard against an orphaned vMerge=Continue when a horizontal merge covers the start of a vertical merge
     auto tbl_vm = doc.add_table(2, 3);
     TEST_CHECK(tbl_vm.merge_cells_vertical(1, 0, 2));
-    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Continue);
+    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == ooxpress::VerticalMergeType::Continue);
     TEST_CHECK(tbl_vm.merge_cells_horizontal(0, 0, 2));
     // After absorbing (0,1), cell (1,1) must become Restart rather than remain an orphaned Continue
-    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == docxlite::VerticalMergeType::Restart);
+    TEST_CHECK(tbl_vm.cell(1, 1).vertical_merge() == ooxpress::VerticalMergeType::Restart);
 
     // Check a nested table inside a cell (TableCell::add_table / TableCell::tables)
     auto nested_tbl = tbl.cell(4, 0).add_table(2, 2);

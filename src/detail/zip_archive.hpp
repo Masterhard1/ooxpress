@@ -1,13 +1,13 @@
 #pragma once
 
-#include "docxlite/types.hpp"
+#include "ooxpress/types.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -27,7 +27,7 @@
 #include <system_error>
 #include <vector>
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 inline constexpr mz_uint kZipCompression = 6;
 inline constexpr mz_uint kZipFastCompression = 1;
@@ -421,4 +421,4 @@ public:
     [[nodiscard]] mz_zip_archive* ptr() noexcept { return &m_zip; }
 };
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

@@ -1,10 +1,10 @@
 vcpkg_from_github(
         OUT_SOURCE_PATH SOURCE_PATH
-        REPO Masterhard1/DocxLite
+        REPO Masterhard1/ooxpress
         REF "v${VERSION}"
         # Before publishing the port replace with the SHA512 of the release archive:
-        # curl -LO https://github.com/Masterhard1/DocxLite/archive/refs/tags/v0.9.0.tar.gz
-        # vcpkg hash DocxLite-0.9.0.tar.gz
+        # curl -LO https://github.com/Masterhard1/ooxpress/archive/refs/tags/v0.9.0.tar.gz
+        # vcpkg hash ooxpress-0.9.0.tar.gz
         SHA512 0
         HEAD_REF main
 )
@@ -12,17 +12,17 @@ vcpkg_from_github(
 vcpkg_cmake_configure(
         SOURCE_PATH "${SOURCE_PATH}"
         OPTIONS
-        -DDOCXLITE_BUILD_TESTS=OFF
-        -DDOCXLITE_BUILD_EXAMPLES=OFF
-        -DDOCXLITE_BUILD_BENCHMARKS=OFF
-        -DDOCXLITE_STRICT_WARNINGS=OFF
+        -DOOXPRESS_BUILD_TESTS=OFF
+        -DOOXPRESS_BUILD_EXAMPLES=OFF
+        -DOOXPRESS_BUILD_BENCHMARKS=OFF
+        -DOOXPRESS_STRICT_WARNINGS=OFF
 )
 
 vcpkg_cmake_install()
 
 vcpkg_cmake_config_fixup(
-        PACKAGE_NAME DocxLite
-        CONFIG_PATH lib/cmake/DocxLite
+        PACKAGE_NAME ooxpress
+        CONFIG_PATH lib/cmake/ooxpress
 )
 
 vcpkg_fixup_pkgconfig()

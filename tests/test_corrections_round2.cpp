@@ -7,10 +7,10 @@
 //   - Item 7 (P2-F): serial insert_row / remove_row / add_row — row list cache;
 //   - Item 8 (P2-G): Table::cell(r, c) — row cell index instead of a linear scan;
 //   - Item 9 (P3): clamping of page and margin geometry when writing w:pgSz / w:pgMar.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 
 #include <charconv>
 #include <chrono>
@@ -228,7 +228,7 @@ bool is_strict_valid_xml_utf8(std::string_view s) noexcept {
     return true;
 }
 
-std::vector<std::uint8_t> save_to_u8(docxlite::Document& doc) {
+std::vector<std::uint8_t> save_to_u8(ooxpress::Document& doc) {
     std::vector<std::uint8_t> out;
     return doc.save_to_memory(out) ? out : std::vector<std::uint8_t>{};
 }
@@ -265,7 +265,7 @@ struct TempFileGuard {
 } // namespace
 
 int main() {
-    using namespace docxlite;
+    using namespace ooxpress;
 
     // =========================================================================
     // Item 2 (P1-A): upper bounds of add_table(rows, cols) at all entry points
@@ -801,7 +801,7 @@ int main() {
     {
         const std::filesystem::path tmp_dir =
             std::filesystem::temp_directory_path() /
-            std::format("docxlite_p2e_{}", static_cast<long long>(
+            std::format("ooxpress_p2e_{}", static_cast<long long>(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         std::error_code ec;
         std::filesystem::create_directories(tmp_dir, ec);
@@ -1467,7 +1467,7 @@ int main() {
     {
         // 1) open(directory) — a separate NotAFile code instead of a "corrupted archive"
         {
-            const auto dir = std::filesystem::temp_directory_path() / "docxlite_not_a_file_dir";
+            const auto dir = std::filesystem::temp_directory_path() / "ooxpress_not_a_file_dir";
             std::filesystem::create_directories(dir);
             Document doc;
             TEST_CHECK(!doc.open(dir));
@@ -1482,7 +1482,7 @@ int main() {
         //    by the Win32 code (sharing violation), without an unconditional hint about Word
 #if defined(_WIN32)
         {
-            const auto target = std::filesystem::temp_directory_path() / "docxlite_locked_target.docx";
+            const auto target = std::filesystem::temp_directory_path() / "ooxpress_locked_target.docx";
             {
                 std::ofstream holder(target, std::ios::binary | std::ios::trunc);
                 holder << "locked";

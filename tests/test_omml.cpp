@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -22,10 +22,10 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 } // namespace
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
-    auto eq = doc.add_equation(docxlite::Alignment::Center);
+    auto eq = doc.add_equation(ooxpress::Alignment::Center);
     eq.add_text("E = ")
       .add_fraction("mc^2", "1 - v^2/c^2")
       .add_text(" + ")
@@ -41,7 +41,7 @@ int main() {
 
     // Guard against generating an empty matrix <m:m/>
     eq.add_matrix(0, 2, {});
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
     TEST_CHECK(eq.is_valid());
     const std::string xml = eq.raw_xml();
@@ -70,7 +70,7 @@ int main() {
     // Guard against a zero table inside a TextBox
     auto invalid_inner = tb.add_table(0, 1);
     TEST_CHECK(!invalid_inner.is_valid());
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
     auto inner_tbl = tb.add_table(2, 2);
     TEST_CHECK(inner_tbl.is_valid());

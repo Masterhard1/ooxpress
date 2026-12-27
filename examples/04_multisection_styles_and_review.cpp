@@ -1,11 +1,11 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdio>
 #include <format>
 #include <string>
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     // 1. Document's global font and a custom named style (word/styles.xml)
@@ -14,7 +14,7 @@ int main() {
         .style_id = "EditorialNote",
         .name = "Editorial Note",
         .based_on = "Normal",
-        .alignment = docxlite::Alignment::Justify,
+        .alignment = ooxpress::Alignment::Justify,
         .space_before_pt = 6.0,
         .space_after_pt = 8.0,
         .line_spacing_multiplier = 1.25,
@@ -22,15 +22,15 @@ int main() {
     });
 
     // 2. Section 1 (Portrait): its own header/footer, footnotes, and review comments
-    doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Portrait);
-    doc.set_page_margins(docxlite::PageMarginPreset::Normal);
+    doc.set_page_size(ooxpress::PageSizePreset::A4, ooxpress::PageOrientation::Portrait);
+    doc.set_page_margins(ooxpress::PageMarginPreset::Normal);
 
-    auto hdr1 = doc.header(docxlite::HeaderFooterType::Default);
+    auto hdr1 = doc.header(ooxpress::HeaderFooterType::Default);
     hdr1.add_paragraph("Section I — Explanatory note (Portrait)", {.italic = true, .font_size_pt = 9.0, .color_hex = "595959"})
-        .set_alignment(docxlite::Alignment::Right);
+        .set_alignment(ooxpress::Alignment::Right);
 
-    auto ftr1 = doc.footer(docxlite::HeaderFooterType::Default);
-    ftr1.add_page_number(docxlite::Alignment::Center, "Page ", " of ", "", {.font_size_pt = 9.0});
+    auto ftr1 = doc.footer(ooxpress::HeaderFooterType::Default);
+    ftr1.add_page_number(ooxpress::Alignment::Center, "Page ", " of ", "", {.font_size_pt = 9.0});
 
     auto h1 = doc.add_paragraph("1. Architecture overview");
     h1.set_heading_level(1);
@@ -45,10 +45,10 @@ int main() {
     p_intro.add_comment("Draft reviewer comment (will be removed before publication).", "Editor", "ED");
 
     // 3. Section 2 (Landscape): isolated header/footer and a wide summary table
-    doc.add_section_break(docxlite::PageOrientation::Landscape, docxlite::SectionBreakType::NextPage);
-    auto hdr2 = doc.header(docxlite::HeaderFooterType::Default);
+    doc.add_section_break(ooxpress::PageOrientation::Landscape, ooxpress::SectionBreakType::NextPage);
+    auto hdr2 = doc.header(ooxpress::HeaderFooterType::Default);
     hdr2.add_paragraph("Section II — Wide metrics matrix (Landscape)", {.bold = true, .font_size_pt = 9.0, .color_hex = "1F4E79"})
-        .set_alignment(docxlite::Alignment::Right);
+        .set_alignment(ooxpress::Alignment::Right);
 
     auto h2 = doc.add_paragraph("2. Regional SLA summary matrix");
     h2.set_heading_level(1);
@@ -60,7 +60,7 @@ int main() {
     for (std::size_t c = 0; c < 6; ++c) {
         auto cell = tbl.cell(0, c);
         cell.set_background_color("1F4E79");
-        cell.set_vertical_alignment(docxlite::CellVerticalAlign::Center);
+        cell.set_vertical_alignment(ooxpress::CellVerticalAlign::Center);
         cell.set_text(cols[c], {.bold = true, .color_hex = "FFFFFF"});
     }
     tbl.cell(1, 0).set_text("West Europe");
@@ -78,14 +78,14 @@ int main() {
     tbl.cell(2, 5).set_text("99.95%", {.bold = true, .color_hex = "2E7D32"});
 
     // 4. Section 3 (Portrait, 2 columns with a vertical separator)
-    doc.add_section_break(docxlite::PageOrientation::Portrait, docxlite::SectionBreakType::NextPage);
+    doc.add_section_break(ooxpress::PageOrientation::Portrait, ooxpress::SectionBreakType::NextPage);
     doc.set_columns(2, 24.0, /*separator_line=*/true);
 
     auto h3 = doc.add_paragraph("3. Conclusions (two-column layout)");
     h3.set_heading_level(1);
 
     doc.add_paragraph("Left column: section breaks allow combining portrait and landscape pages in one document.");
-    doc.add_break(docxlite::BreakType::Column);
+    doc.add_break(ooxpress::BreakType::Column);
     doc.add_paragraph("Right column: each section keeps independent margins, headers/footers, and column count.");
 
     // 5. Sanitization before release: accept all revisions and delete internal reviewer comments

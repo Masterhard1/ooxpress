@@ -1,8 +1,8 @@
 {
-  "name": "docxlite",
+  "name": "ooxpress",
   "version-semver": "0.9.0",
   "description": "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents",
-  "homepage": "https://github.com/Masterhard1/DocxLite",
+  "homepage": "https://github.com/Masterhard1/ooxpress",
   "license": "MIT",
   "supports": "windows | linux | osx",
   "dependencies": [

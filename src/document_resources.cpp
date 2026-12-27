@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -630,4 +630,4 @@ bool Document::Impl::remove_footer_for_sect(pugi::xml_node sect, HeaderFooterTyp
     return removed;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

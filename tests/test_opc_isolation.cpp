@@ -1,12 +1,12 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -150,11 +150,11 @@ int main() {
     // 1. Test rId1 isolation between package parts and cleanup of broken header/footer relationships + Round-Trip footnotes.xml.rels
     {
         auto src_zip = build_colliding_rid_docx();
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src_zip));
 
         // Clear the header (removing the rId1 image -> media/hdr_img.png), but DO NOT touch the body (rId1 -> media/body_img.png)
-        auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+        auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
         hdr.clear();
         hdr.add_paragraph("Header text without image");
 
@@ -212,10 +212,10 @@ int main() {
 
     // 2. Test dynamic calculation of the TOC right tab on a landscape page (Landscape + Narrow margins)
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
-        doc.set_page_size(docxlite::PageSizePreset::A4, docxlite::PageOrientation::Landscape);
-        doc.set_page_margins(docxlite::PageMarginPreset::Narrow); // left = 36pt (720 twip), right = 36pt (720 twip)
+        doc.set_page_size(ooxpress::PageSizePreset::A4, ooxpress::PageOrientation::Landscape);
+        doc.set_page_margins(ooxpress::PageMarginPreset::Narrow); // left = 36pt (720 twip), right = 36pt (720 twip)
 
         doc.add_table_of_contents("Table of Contents", 2);
         auto h1 = doc.add_paragraph("Section 1. Landscape layout");

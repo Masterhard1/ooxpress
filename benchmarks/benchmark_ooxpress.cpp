@@ -1,6 +1,6 @@
-// benchmark_docxlite.cpp — benchmarks of the library's hot paths through the public API.
+// benchmark_ooxpress.cpp — benchmarks of the library's hot paths through the public API.
 // Not part of ctest: a tool for performance measurements. Run:
-//   benchmark_docxlite [reps]        (reps — runs per scenario, default 3;
+//   benchmark_ooxpress [reps]        (reps — runs per scenario, default 3;
 //                                     the best result is printed)
 //
 // Scenarios are tailored to the key complexity guarantees:
@@ -12,7 +12,7 @@
 //     goes via direct DOM traversal.
 // Measurements make sense only in Release: in Debug the cache is additionally checked against the DOM.
 
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -66,8 +66,8 @@ void report(const std::string& label, double ms) {
 // Filling cells by rows or by columns (cell index and traversal order)
 void bench_fill(int reps, std::size_t rows_n, std::size_t cols_n, bool col_major) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table t = d.add_table(rows_n, cols_n);
+        ooxpress::Document d;
+        ooxpress::Table t = d.add_table(rows_n, cols_n);
         BENCH_CHECK(t.is_valid());
         for (std::size_t i = 0; i < rows_n * cols_n; ++i) {
             const std::size_t r = col_major ? i % rows_n : i / cols_n;
@@ -82,8 +82,8 @@ void bench_fill(int reps, std::size_t rows_n, std::size_t cols_n, bool col_major
 // Removing the whole table row by row (from the start or from the end)
 void bench_remove(int reps, std::size_t rows_n, bool from_back) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table t = d.add_table(rows_n, 2);
+        ooxpress::Document d;
+        ooxpress::Table t = d.add_table(rows_n, 2);
         BENCH_CHECK(t.is_valid());
         for (std::size_t i = 0; i < rows_n; ++i) {
             BENCH_CHECK(t.remove_row(from_back ? t.row_count() - 1 : 0));
@@ -97,12 +97,12 @@ void bench_remove(int reps, std::size_t rows_n, bool from_back) {
 // Inserting rows at one point (at the end / at the start / in the middle)
 void bench_insert(int reps, std::size_t rows_n, int mode) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table t = d.add_table(1, 4);
+        ooxpress::Document d;
+        ooxpress::Table t = d.add_table(1, 4);
         BENCH_CHECK(t.is_valid());
         const std::size_t kMax = std::numeric_limits<std::size_t>::max();
         for (std::size_t i = 0; i < rows_n; ++i) {
-            docxlite::TableRow row = (mode == 0) ? t.add_row()
+            ooxpress::TableRow row = (mode == 0) ? t.add_row()
                                    : (mode == 1) ? t.insert_row(kMax)
                                                  : t.insert_row(t.row_count() / 2);
             BENCH_CHECK(row.is_valid());
@@ -116,8 +116,8 @@ void bench_insert(int reps, std::size_t rows_n, int mode) {
 // A random mix of insertions and removals by index against a reference model
 void bench_storm(int reps, int steps) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table t = d.add_table(1, 2);
+        ooxpress::Document d;
+        ooxpress::Table t = d.add_table(1, 2);
         t.cell(0, 0).set_text("s0");
         std::vector<std::string> model{"s0"};
         std::mt19937 rng(20261226u);
@@ -126,7 +126,7 @@ void bench_storm(int reps, int steps) {
         for (int step = 0; step < steps; ++step) {
             if (model.size() < 2 || rng() % 3 != 0) {
                 const std::size_t at = rng() % (model.size() + 1);
-                const docxlite::TableRow row =
+                const ooxpress::TableRow row =
                     (at == model.size()) ? t.insert_row(kMax) : t.insert_row(at);
                 BENCH_CHECK(row.is_valid());
                 t.cell(at, 0).set_text(std::format("m{}", next_id));
@@ -147,8 +147,8 @@ void bench_storm(int reps, int steps) {
 // Random access cell(r, c) via the ready index
 void bench_cell_random(int reps, std::size_t rows_n, std::size_t cols_n, int lookups) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table t = d.add_table(rows_n, cols_n);
+        ooxpress::Document d;
+        ooxpress::Table t = d.add_table(rows_n, cols_n);
         BENCH_CHECK(t.is_valid());
         for (std::size_t r = 0; r < rows_n; ++r) t.cell(r, 0).set_text("x");
         std::mt19937 rng(20261226u);
@@ -166,17 +166,17 @@ void bench_cell_random(int reps, std::size_t rows_n, std::size_t cols_n, int loo
 // Nested tables: the outer table and tables in cells alternate (two cache slots)
 void bench_nested(int reps) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
-        docxlite::Table outer = d.add_table(300, 5);
+        ooxpress::Document d;
+        ooxpress::Table outer = d.add_table(300, 5);
         BENCH_CHECK(outer.is_valid());
         std::size_t filled = 0;
-        std::vector<docxlite::Table> inners;
+        std::vector<ooxpress::Table> inners;
         inners.reserve(300 * 5);
         for (std::size_t r = 0; r < 300; ++r) {
             for (std::size_t c = 0; c < 5; ++c) {
-                docxlite::TableCell oc = outer.cell(r, c);
+                ooxpress::TableCell oc = outer.cell(r, c);
                 BENCH_CHECK(oc.is_valid());
-                docxlite::Table inner = oc.add_table(2, 2);
+                ooxpress::Table inner = oc.add_table(2, 2);
                 BENCH_CHECK(inner.is_valid());
                 inners.push_back(inner);
                 for (std::size_t ir = 0; ir < 2; ++ir) {
@@ -187,7 +187,7 @@ void bench_nested(int reps) {
                 }
             }
         }
-        for (const docxlite::Table& inner : inners) {
+        for (const ooxpress::Table& inner : inners) {
             BENCH_CHECK(inner.cell(1, 1).text() == "n\n");
         }
         BENCH_CHECK(filled == 300 * 5 * 4);
@@ -198,9 +198,9 @@ void bench_nested(int reps) {
 // Document pipeline: paragraphs + bulk removal + table + save to memory
 void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
+        ooxpress::Document d;
         d.create_empty();
-        std::vector<docxlite::Paragraph> created;
+        std::vector<ooxpress::Paragraph> created;
         created.reserve(1000);
         for (int i = 0; i < 1000; ++i) {
             created.push_back(d.add_paragraph(
@@ -211,7 +211,7 @@ void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
             BENCH_CHECK(d.remove_paragraph(created[i]));
         }
         BENCH_CHECK(d.paragraphs().size() == 500);
-        docxlite::Table tbl = d.add_table(300, 8);
+        ooxpress::Table tbl = d.add_table(300, 8);
         for (std::size_t r = 0; r < 300; ++r) {
             for (std::size_t c = 0; c < 8; ++c) {
                 tbl.cell(r, c).set_text(std::format("R{}C{}", r, c));
@@ -226,7 +226,7 @@ void bench_document_pipeline(int reps, std::vector<std::byte>& out_archive) {
 // Reopening the saved archive
 void bench_open(int reps, const std::vector<std::byte>& archive) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
+        ooxpress::Document d;
         BENCH_CHECK(d.open_from_memory(std::span<const std::byte>(archive)));
         BENCH_CHECK(d.paragraphs().size() == 500);
         BENCH_CHECK(d.tables().size() == 1);
@@ -239,13 +239,13 @@ void bench_open(int reps, const std::vector<std::byte>& archive) {
 // Table Mail Merge: cloning a block of 400 data rows + saving
 void bench_mail_merge(int reps) {
     const double ms = min_ms(reps, [&] {
-        docxlite::Document d;
+        ooxpress::Document d;
         d.create_empty();
         for (int i = 0; i < 200; ++i) {
             d.add_paragraph(std::format("Static paragraph without placeholders #{}", i));
         }
         d.add_paragraph("Client: {{client}}, contract #{{doc_id}}");
-        docxlite::Table tbl = d.add_table(2, 4);
+        ooxpress::Table tbl = d.add_table(2, 4);
         tbl.cell(0, 0).set_text("ID", {.bold = true});
         tbl.cell(0, 1).set_text("Item", {.bold = true});
         tbl.cell(0, 2).set_text("Qty", {.bold = true});
@@ -254,7 +254,7 @@ void bench_mail_merge(int reps) {
         tbl.cell(1, 1).set_text("{{name}}");
         tbl.cell(1, 2).set_text("{{qty}}");
         tbl.cell(1, 3).set_text("{{sum}}{{/rows}}");
-        std::vector<docxlite::TemplateRowData> rows;
+        std::vector<ooxpress::TemplateRowData> rows;
         rows.reserve(400);
         for (int i = 1; i <= 400; ++i) {
             rows.push_back({
@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
         if (reps < 1) reps = 1;
     }
 
-    std::printf("DocxLite benchmarks (public API), best of %d\n", reps);
+    std::printf("ooxpress benchmarks (public API), best of %d\n", reps);
 #ifndef NDEBUG
     std::printf("[WARN] Debug build: timings are not representative; use -DCMAKE_BUILD_TYPE=Release\n");
 #endif

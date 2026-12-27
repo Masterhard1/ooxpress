@@ -1,4 +1,4 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 
 #include <cassert>
 #include <iostream>
@@ -8,7 +8,7 @@
 
 // ============================================================================
 // Compile-time check: neither pugixml nor miniz may leak
-// into the user namespace when <docxlite/docxlite.hpp> is included
+// into the user namespace when <ooxpress/ooxpress.hpp> is included
 // ============================================================================
 #if defined(HEADER_PUGIXML_HPP) || defined(PUGIXML_VERSION)
 #  error "ABI Violation: pugixml.hpp leaked into public headers!"
@@ -19,7 +19,7 @@
 #endif
 
 int main() {
-    using namespace docxlite;
+    using namespace ooxpress;
 
     // 1. Check the standard layout and size of the lightweight wrappers
     static_assert(sizeof(detail::XmlNodeHandle) == sizeof(void*), "XmlNodeHandle must be pointer-sized");

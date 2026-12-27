@@ -3,7 +3,7 @@
 //    <w:vMerge/> remains (invariants A3/B2: every Continue has a start above it);
 //  - the document is serialized (save_to_memory) and reopens preserving the row count.
 // main() takes a corpus file path in argv[1].
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -26,17 +26,17 @@ void check(bool ok, const char* what) {
 
 // Orphaned vertical merge continuation: <w:vMerge/> (Continue) with no vertically merged cell
 // in the same start logical column above it
-void check_no_orphan_vmerge(docxlite::Table& tbl) {
+void check_no_orphan_vmerge(ooxpress::Table& tbl) {
     const std::size_t rows = tbl.row_count();
     const std::size_t cols = tbl.column_count();
     for (std::size_t r = 1; r < rows; ++r) {
         for (std::size_t c = 0; c < cols; ++c) {
-            const docxlite::TableCell cur = tbl.cell(r, c);
-            if (!cur || cur.vertical_merge() != docxlite::VerticalMergeType::Continue) continue;
+            const ooxpress::TableCell cur = tbl.cell(r, c);
+            if (!cur || cur.vertical_merge() != ooxpress::VerticalMergeType::Continue) continue;
             std::size_t start = c;
             while (start > 0 && tbl.cell(r, start - 1).raw_handle() == cur.raw_handle()) --start;
-            const docxlite::TableCell above = tbl.cell(r - 1, start);
-            check(above && above.vertical_merge() != docxlite::VerticalMergeType::None,
+            const ooxpress::TableCell above = tbl.cell(r - 1, start);
+            check(above && above.vertical_merge() != ooxpress::VerticalMergeType::None,
                   "vMerge Continue without a start above");
         }
     }
@@ -50,7 +50,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::size_t rows = (data[0] % 8) + 1;
     const std::size_t cols = (data[1] % 8) + 1;
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
     auto tbl = doc.add_table(rows, cols);
 
@@ -90,7 +90,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "save_to_memory after mutations");
     if (!out.empty()) {
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         check(reopened.open_from_memory(out), "reopen after mutations");
         check(reopened.tables().size() == 1, "table preserved");
         if (reopened.tables().size() == 1) {
@@ -101,7 +101,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     return 0;
 }
 
-#ifndef DOCXLITE_LIBFUZZER_BUILD
+#ifndef OOXPRESS_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
     // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {

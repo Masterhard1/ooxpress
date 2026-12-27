@@ -5,20 +5,20 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 class Document;
 class Paragraph;
 class Table;
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Full-featured text box container (TextBox), inside which you can place
 // formatted paragraphs, lists, and tables
-class DOCXLITE_API TextBox {
+class OOXPRESS_API TextBox {
     detail::XmlNodeHandle m_shape_handle;
     detail::XmlNodeHandle m_content_handle; // <w:txbxContent>
     detail::DocumentAnchor m_doc_anchor;
@@ -68,7 +68,7 @@ struct EquationNary;
 // Full support for Office Math ML equations (<m:oMath>).
 // The zero-argument overloads of the structured builders return slot handles for composing
 // nested formulas, e.g. eq.add_fraction().numerator.add_superscript("a", "2")
-class DOCXLITE_API Equation {
+class OOXPRESS_API Equation {
     detail::XmlNodeHandle m_handle; // <m:oMath>
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -171,6 +171,6 @@ struct EquationNary {
     Equation body;
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
-} // namespace docxlite
+} // namespace ooxpress

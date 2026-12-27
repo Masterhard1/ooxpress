@@ -17,7 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -104,7 +104,7 @@ void Document::Impl::ensure_numbering_doc_initialized() {
 }
 
 int Document::Impl::ensure_builtin_list_numid(bool numbered) {
-    // Document without word/numbering.xml: on save, the default numbering.xml of DocxLite will be generated
+    // Document without word/numbering.xml: on save, the default numbering.xml of ooxpress will be generated
     // with numId 1 = bullet and numId 2 = decimal — use them.
     if (!m_has_numbering_doc) return numbered ? 2 : 1;
     return ensure_list_definition_ex(numbered, false);
@@ -112,7 +112,7 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
 
 int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     if (!m_has_numbering_doc) {
-        // Implicit DocxLite defaults already contain a hierarchical decimal definition for numId 2
+        // Implicit ooxpress defaults already contain a hierarchical decimal definition for numId 2
         if (!multilevel) return numbered ? 2 : 1;
         ensure_numbering_doc_initialized();
     }
@@ -162,7 +162,7 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
         }
     }
 
-    // 2) Not found — add a new definition in the style of the default numbering.xml of DocxLite
+    // 2) Not found — add a new definition in the style of the default numbering.xml of ooxpress
     int max_abstract_id = 0;
     int max_num_id = 0;
     for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
@@ -608,4 +608,4 @@ void Document::set_watermark(const WatermarkOptions& opt) {
     }
 }
 
-} // namespace docxlite
+} // namespace ooxpress

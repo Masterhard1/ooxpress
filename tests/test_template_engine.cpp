@@ -1,4 +1,4 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #include <cstdio>
@@ -25,7 +25,7 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 } // namespace
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     // 1. Simulate a placeholder {{client_name}} broken up in desktop Word
@@ -55,10 +55,10 @@ int main() {
     auto p_addr = doc.add_paragraph("Shipping address: {{shipping_address}}");
 
     // 3. Global scope: headers/footers, TextBox, and VML watermark
-    auto hdr = doc.header(docxlite::HeaderFooterType::Default);
+    auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
     hdr.add_paragraph("Invoice # {{invoice_id}} | Client: {{client_name}}");
 
-    auto ftr = doc.footer(docxlite::HeaderFooterType::Default);
+    auto ftr = doc.footer(ooxpress::HeaderFooterType::Default);
     ftr.add_paragraph("Signatory: {{signer_name}}");
 
     auto tb = doc.add_text_box();
@@ -97,7 +97,7 @@ int main() {
         {"{{injected_secret}}", "DO_NOT_LEAK_GLOBAL_SECRET"}
     };
 
-    std::vector<docxlite::TemplateRowData> items_rows = {
+    std::vector<ooxpress::TemplateRowData> items_rows = {
         {{"title", "Server communication node"}, {"spec_code", "SRV-01"}, {"qty", "2"}, {"price", "240,000 RUB"}},
         // The second row contains the string "{{injected_secret}}", which must NOT be replaced by the global dictionary
         {{"title", "Injection test {{injected_secret}}"}, {"spec_code", "SEC-02"}, {"qty", "8"}, {"price", "32,000 RUB"}},

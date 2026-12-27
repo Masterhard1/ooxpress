@@ -2,7 +2,7 @@
 // input — arbitrary/corrupted bytes; a document successfully opened and re-saved
 // by the library must reopen (invariant B1: own output is accepted).
 // main() takes a corpus file path in argv[1] (inputs are no longer hardcoded).
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +27,7 @@ void check(bool ok, const char* what) {
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.set_security_limits({
         .max_single_part_bytes = 2ULL * 1024ULL * 1024ULL,
         .max_total_xml_bytes = 4ULL * 1024ULL * 1024ULL,
@@ -48,7 +48,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         // Roundtrip invariant: own saved archive reopens
         std::vector<std::uint8_t> out;
         if (doc.save_to_memory(out)) {
-            docxlite::Document reopened;
+            ooxpress::Document reopened;
             reopened.set_security_limits({
                 .max_single_part_bytes = 2ULL * 1024ULL * 1024ULL,
                 .max_total_xml_bytes = 4ULL * 1024ULL * 1024ULL,
@@ -61,7 +61,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     return 0;
 }
 
-#ifndef DOCXLITE_LIBFUZZER_BUILD
+#ifndef OOXPRESS_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
     // Without arguments — a built-in sample (ctest smoke test); with argv[1] — reading a corpus file
     if (argc > 1) {
@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     (void)LLVMFuzzerTestOneInput(dummy, sizeof(dummy));
 
     // Smoke check of a real roundtrip and hostile content (broken UTF-8, INT_MAX/SIZE_MAX IDs)
-    docxlite::Document sample_doc;
+    ooxpress::Document sample_doc;
     sample_doc.add_paragraph(std::string("smoke\xED\xA0\x80\xE2\x82"));
     std::vector<std::uint8_t> sample_zip;
     if (sample_doc.save_to_memory(sample_zip)) {

@@ -1,4 +1,4 @@
-name: DocxLite CI
+name: ooxpress CI
 
 on:
   push:
@@ -88,10 +88,10 @@ jobs:
           cmake -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
-          -DDOCXLITE_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
-          -DDOCXLITE_STRICT_WARNINGS=ON
-          -DDOCXLITE_BUILD_TESTS=ON
-          -DDOCXLITE_BUILD_EXAMPLES=ON
+          -DOOXPRESS_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
+          -DOOXPRESS_STRICT_WARNINGS=ON
+          -DOOXPRESS_BUILD_TESTS=ON
+          -DOOXPRESS_BUILD_EXAMPLES=ON
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
@@ -99,9 +99,9 @@ jobs:
           cmake -B build -G "Ninja"
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
-          -DDOCXLITE_STRICT_WARNINGS=ON
-          -DDOCXLITE_BUILD_TESTS=ON
-          -DDOCXLITE_BUILD_EXAMPLES=ON
+          -DOOXPRESS_STRICT_WARNINGS=ON
+          -DOOXPRESS_BUILD_TESTS=ON
+          -DOOXPRESS_BUILD_EXAMPLES=ON
 
       - name: Build Library, Tests, Fuzz Smoke Targets and Examples
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -112,9 +112,9 @@ jobs:
       - name: Verify CMake Install & pkg-config Metadata (Linux)
         if: matrix.strict_validation == 'true'
         run: |
-          cmake --install build --prefix "${{ runner.temp }}/docxlite_install"
-          PKG_CONFIG_PATH="${{ runner.temp }}/docxlite_install/lib/pkgconfig" pkg-config --validate docxlite
-          PKG_CONFIG_PATH="${{ runner.temp }}/docxlite_install/lib/pkgconfig" pkg-config --cflags --libs docxlite
+          cmake --install build --prefix "${{ runner.temp }}/ooxpress_install"
+          PKG_CONFIG_PATH="${{ runner.temp }}/ooxpress_install/lib/pkgconfig" pkg-config --validate ooxpress
+          PKG_CONFIG_PATH="${{ runner.temp }}/ooxpress_install/lib/pkgconfig" pkg-config --cflags --libs ooxpress
 
       - name: Run Examples & Validate Generated DOCX (Linux / macOS)
         if: runner.os != 'Windows'

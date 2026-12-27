@@ -5,19 +5,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
-#include "docxlite/paragraph.hpp"
-#include "docxlite/table.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
+#include "ooxpress/paragraph.hpp"
+#include "ooxpress/table.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 class Document;
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Full-featured header or footer container (<w:hdr> / <w:ftr>)
-class DOCXLITE_API HeaderFooter {
+class OOXPRESS_API HeaderFooter {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -60,9 +60,9 @@ public:
                               const TextStyle& style = {});
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
 using Header = HeaderFooter;
 using Footer = HeaderFooter;
 
-} // namespace docxlite
+} // namespace ooxpress

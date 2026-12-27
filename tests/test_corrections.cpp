@@ -1,9 +1,9 @@
 // Regression tests for fixes from CORRECTIONS.md.
 // Each block is marked with the number of the fix it guards against regression.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 
 #if defined(_WIN32)
 #   ifndef WIN32_LEAN_AND_MEAN
@@ -223,7 +223,7 @@ int main() {
     // Fix 1: sanitize_bookmark_name does not split multi-byte UTF-8 characters
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto p = doc.add_paragraph();
 
@@ -265,19 +265,19 @@ int main() {
         });
         TEST_CHECK(!src.empty());
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
         std::vector<std::uint8_t> out;
         TEST_CHECK(doc.save_to_memory(out)); // before the fix: MediaReadFailed
         TEST_CHECK(!out.empty());
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::Success);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::Success);
     }
 
     // =========================================================================
     // Fix 3: add_table_of_contents() enables updateFields on open in Word
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         TEST_CHECK(!doc.update_fields_on_open());
         doc.add_table_of_contents("Table of Contents", 3);
@@ -288,7 +288,7 @@ int main() {
         const std::string settings = extract_part(out, "word/settings.xml");
         TEST_CHECK(settings.find("updateFields") != std::string::npos);
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.update_fields_on_open());
     }
@@ -298,14 +298,14 @@ int main() {
     // no basedOn="Normal" for a character style
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
-        docxlite::TextStyle ts;
+        ooxpress::TextStyle ts;
         ts.bold = true;
         ts.font_size_pt = 14.0;
 
-        docxlite::StyleDefinition def;
+        ooxpress::StyleDefinition def;
         def.style_id = "MyStyle";
         def.name = "My Style";
         def.based_on = "Normal";
@@ -313,12 +313,12 @@ int main() {
         doc.add_style(def);
 
         // Updating the same style without text_style: the old rPr must disappear
-        docxlite::StyleDefinition def2 = def;
+        ooxpress::StyleDefinition def2 = def;
         def2.text_style = {};
         doc.add_style(def2);
 
         // Character style with the default based_on="Normal": basedOn is forbidden (ECMA-376 §17.7.4.3)
-        docxlite::StyleDefinition char_def;
+        ooxpress::StyleDefinition char_def;
         char_def.style_id = "MyCharStyle";
         char_def.is_character_style = true;
         doc.add_style(char_def);
@@ -364,15 +364,15 @@ int main() {
     // =========================================================================
     {
         // 5a. A comment anchored in a header/footer must survive save()
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
-        auto hdr = doc.sections().front().header(docxlite::HeaderFooterType::Default);
-        docxlite::Paragraph hdr_para = hdr.add_paragraph("Header text");
+        auto hdr = doc.sections().front().header(ooxpress::HeaderFooterType::Default);
+        ooxpress::Paragraph hdr_para = hdr.add_paragraph("Header text");
         TEST_CHECK(doc.add_comment(hdr_para, "Reviewer comment", "Reviewer") >= 0);
 
         std::vector<std::uint8_t> out;
         TEST_CHECK(doc.save_to_memory(out));
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
         TEST_CHECK(reopened.comments().size() == 1);
         TEST_CHECK(reopened.comments().front().text == "Reviewer comment");
@@ -404,7 +404,7 @@ int main() {
             {"word/comments.xml", comments_xml},
         });
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
         TEST_CHECK(doc.footnotes().size() == 1);
         doc.accept_all_revisions_and_strip_comments();
@@ -424,7 +424,7 @@ int main() {
     // Fix 6: OpenXML toggle flags (w:val="0") are enabled correctly by setters
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         auto p = doc.add_paragraph();
@@ -481,7 +481,7 @@ int main() {
     }
     {
         // Section: w:titlePg w:val="0" is not treated as enabled; set_columns resets equalWidth
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto sect = doc.sections().front();
         pugi::xml_node sect_node = sect.raw_node();
@@ -492,7 +492,7 @@ int main() {
         sect.set_different_first_page(false);
         TEST_CHECK(!sect.different_first_page());
 
-        docxlite::ColumnsConfig cfg;
+        ooxpress::ColumnsConfig cfg;
         cfg.count = 3;
         cfg.equal_width = true;
         sect.set_columns(cfg);
@@ -500,7 +500,7 @@ int main() {
         TEST_CHECK(static_cast<bool>(cols));
         TEST_CHECK(std::string_view(cols.attribute("w:equalWidth").as_string()) == "1");
 
-        docxlite::ColumnsConfig cfg2 = cfg;
+        ooxpress::ColumnsConfig cfg2 = cfg;
         cfg2.equal_width = false;
         sect.set_columns(cfg2);
         TEST_CHECK(!static_cast<bool>(cols.attribute("w:equalWidth"))); // cleared, not "0"
@@ -527,7 +527,7 @@ int main() {
     // Fix 8: an empty infix does not glue NUMPAGES to PAGE
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         auto p1 = doc.add_paragraph();
@@ -554,12 +554,12 @@ int main() {
     // =========================================================================
     {
         // 9a. A Continuous section break does not increase the page number
-        docxlite::Document doc_cont;
+        ooxpress::Document doc_cont;
         doc_cont.create_empty();
         doc_cont.add_table_of_contents("", 3);
         auto h1 = doc_cont.add_paragraph("Chapter one");
         h1.set_heading_level(1);
-        doc_cont.add_section_break(docxlite::SectionBreakType::Continuous);
+        doc_cont.add_section_break(ooxpress::SectionBreakType::Continuous);
         auto h2 = doc_cont.add_paragraph("Chapter two");
         h2.set_heading_level(1);
         doc_cont.refresh_table_of_contents();
@@ -574,7 +574,7 @@ int main() {
             TEST_CHECK(pages_cont[1] == "1"); // continuous: page did not advance
         }
 
-        docxlite::Document doc_next;
+        ooxpress::Document doc_next;
         doc_next.create_empty();
         doc_next.add_table_of_contents("", 3);
         auto n1 = doc_next.add_paragraph("Chapter one");
@@ -596,7 +596,7 @@ int main() {
     }
     {
         // 9b. Removing all headings updates the TOC instead of leaving stale entries
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         doc.add_table_of_contents("", 3);
         auto h1 = doc.add_paragraph("First chapter");
@@ -604,7 +604,7 @@ int main() {
         auto h2 = doc.add_paragraph("Second chapter");
         h2.set_heading_level(1);
 
-        std::vector<docxlite::Paragraph> headings;
+        std::vector<ooxpress::Paragraph> headings;
         for (const auto& para : doc.paragraphs()) {
             if (para.heading_level() >= 1) headings.push_back(para);
         }
@@ -638,7 +638,7 @@ int main() {
     }
     {
         // 9c. The service bookmark _GoBack is not used as a TOC hyperlink anchor
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         doc.add_table_of_contents("", 3);
         auto h = doc.add_paragraph("Chapter with GoBack");
@@ -666,7 +666,7 @@ int main() {
     // =========================================================================
     {
         // 10a. Cloning rows regenerates wp:docPr/@id and bookmark pairs
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
         tbl.cell(0, 0).paragraphs().front().add_run("{{#items}}");
@@ -676,7 +676,7 @@ int main() {
         TEST_CHECK(doc.add_bookmark(content_para, "bm_template") >= 0);
         tbl.cell(2, 0).paragraphs().front().add_run("{{/items}}");
 
-        const std::vector<docxlite::TemplateRowData> rows = {
+        const std::vector<ooxpress::TemplateRowData> rows = {
             {{"name", "Alpha"}},
             {{"name", "Beta"}},
         };
@@ -720,14 +720,14 @@ int main() {
     }
     {
         // 10b. Fallback keys ($key) work even if {{key}} in the paragraph has already fired
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
         tbl.cell(0, 0).paragraphs().front().add_run("{{#b}}");
         tbl.cell(1, 0).paragraphs().front().add_run("{{name}} $total");
         tbl.cell(2, 0).paragraphs().front().add_run("{{/b}}");
 
-        const std::vector<docxlite::TemplateRowData> rows = {
+        const std::vector<ooxpress::TemplateRowData> rows = {
             {{"name", "X"}, {"$total", "100"}},
         };
         doc.render_template({}, {{"b", rows}});
@@ -746,7 +746,7 @@ int main() {
     }
     {
         // 10c. Row data is substituted into VML (v:textpath/@string) of cloned rows
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto tbl = doc.add_table(3, 1);
         tbl.cell(0, 0).paragraphs().front().add_run("{{#b}}");
@@ -757,7 +757,7 @@ int main() {
         pict.append_child("v:textpath").append_attribute("string") = "{{name}}";
         tbl.cell(2, 0).paragraphs().front().add_run("{{/b}}");
 
-        const std::vector<docxlite::TemplateRowData> rows = {
+        const std::vector<ooxpress::TemplateRowData> rows = {
             {{"name", "VML"}},
         };
         doc.render_template({}, {{"b", rows}});
@@ -787,28 +787,28 @@ int main() {
     // Fix 11: table grid geometry
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         // 11a. Vertical merge rejects rows with different gridSpan
         auto tbl = doc.add_table(2, 3);
         TEST_CHECK(tbl.merge_cells_horizontal(0, 0, 2)); // row 0: [span2][1]
         TEST_CHECK(!tbl.merge_cells_vertical(0, 0, 2));  // span 2 vs span 1 — rejected
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
-        TEST_CHECK(tbl.cell(0, 0).vertical_merge() == docxlite::VerticalMergeType::None);
-        TEST_CHECK(tbl.cell(1, 0).vertical_merge() == docxlite::VerticalMergeType::None);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
+        TEST_CHECK(tbl.cell(0, 0).vertical_merge() == ooxpress::VerticalMergeType::None);
+        TEST_CHECK(tbl.cell(1, 0).vertical_merge() == ooxpress::VerticalMergeType::None);
 
         // 11b. Rejection when the covering cell starts before the target column
         auto tbl2 = doc.add_table(2, 3);
         TEST_CHECK(tbl2.merge_cells_horizontal(0, 0, 2)); // row 0: [span2][1][1]
         TEST_CHECK(!tbl2.merge_cells_vertical(1, 0, 2));  // column 1 in row 0 "starts" at 0
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
 
         // 11c. merge_range is transactional on a misaligned grid
         auto tbl3 = doc.add_table(2, 3);
         TEST_CHECK(tbl3.merge_cells_horizontal(0, 0, 3)); // row 0 is one whole cell
         TEST_CHECK(!tbl3.merge_range(0, 1, 1, 2));
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(tbl3.rows()[1].cells().size() == 3); // row 1 is not corrupted
         TEST_CHECK(tbl3.cell(1, 0).grid_span() == 1);
 
@@ -829,7 +829,7 @@ int main() {
     // Fix 12a: lists in existing files (numbering.xml with "swapped" numIds)
     // =========================================================================
     {
-        // numId=1 -> decimal, numId=2 -> bullet (opposite of the DocxLite default)
+        // numId=1 -> decimal, numId=2 -> bullet (opposite of the ooxpress default)
         const std::string numbering_xml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -851,17 +851,17 @@ int main() {
             {"word/numbering.xml", numbering_xml},
         });
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
         auto p_num = doc.paragraphs().front();
-        p_num.set_list(docxlite::ListType::Numbered, 0);
-        TEST_CHECK(p_num.list_type() == docxlite::ListType::Numbered);
+        p_num.set_list(ooxpress::ListType::Numbered, 0);
+        TEST_CHECK(p_num.list_type() == ooxpress::ListType::Numbered);
         const int num_id_num = p_num.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
         TEST_CHECK(num_id_num == 1); // existing decimal definition, not hardcoded 2
 
         auto p_bul = doc.add_paragraph("bulleted");
-        p_bul.set_list(docxlite::ListType::Bulleted, 0);
-        TEST_CHECK(p_bul.list_type() == docxlite::ListType::Bulleted);
+        p_bul.set_list(ooxpress::ListType::Bulleted, 0);
+        TEST_CHECK(p_bul.list_type() == ooxpress::ListType::Bulleted);
         const int num_id_bul = p_bul.raw_node().child("w:pPr").child("w:numPr").child("w:numId").attribute("w:val").as_int(0);
         TEST_CHECK(num_id_bul == 2);
 
@@ -872,23 +872,23 @@ int main() {
         TEST_CHECK(saved_numbering.find("decimal") != std::string::npos);
         TEST_CHECK(saved_numbering.find("bullet") != std::string::npos);
 
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         TEST_CHECK(reopened.open_from_memory(out));
-        TEST_CHECK(reopened.paragraphs().front().list_type() == docxlite::ListType::Numbered);
+        TEST_CHECK(reopened.paragraphs().front().list_type() == ooxpress::ListType::Numbered);
     }
 
     // =========================================================================
     // Fix 12b: the watermark is placed in ALL sections
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         doc.add_section_break(); // two sections
         TEST_CHECK(doc.sections().size() == 2);
         doc.set_watermark("Confidential");
 
         for (auto& sect : doc.sections()) {
-            auto hdr = sect.header(docxlite::HeaderFooterType::Default);
+            auto hdr = sect.header(ooxpress::HeaderFooterType::Default);
             bool has_wm = false;
             std::vector<pugi::xml_node> stack;
             pugi::xml_node hdr_node = hdr.raw_node();
@@ -961,7 +961,7 @@ int main() {
             {"word/media/image2.png", image_b_str},
         });
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
 
         // "rId1" must point to the image from document.xml.rels, not from footnotes.xml.rels
@@ -1002,10 +1002,10 @@ int main() {
              "</Properties>"},
         });
 
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(src));
 
-        // Missing fields are not substituted with "DocxLite" defaults
+        // Missing fields are not substituted with "ooxpress" defaults
         TEST_CHECK(doc.properties().title.empty());
         TEST_CHECK(doc.properties().author.empty());
         TEST_CHECK(doc.properties().company.empty());
@@ -1021,7 +1021,7 @@ int main() {
         TEST_CHECK(root_rels.find("word/document.xml") != std::string::npos);
 
         const std::string core = extract_part(out, "docProps/core.xml");
-        TEST_CHECK(core.find("DocxLite Document") == std::string::npos);
+        TEST_CHECK(core.find("ooxpress Document") == std::string::npos);
         pugi::xml_document core_xml = parse_xml(core);
         pugi::xml_node cp = core_xml.child("cp:coreProperties");
         TEST_CHECK(static_cast<bool>(cp));
@@ -1039,7 +1039,7 @@ int main() {
     // Fix 12e: insert_paragraph_before/after for a paragraph not from body — an error, not a silent failure
     // =========================================================================
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto in_body = doc.add_paragraph("paragraph in body");
         auto tbl = doc.add_table(1, 1);
@@ -1047,11 +1047,11 @@ int main() {
 
         auto before = doc.insert_paragraph_before(p_cell, "before");
         TEST_CHECK(!before.is_valid());
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
         auto after = doc.insert_paragraph_after(p_cell, "after");
         TEST_CHECK(!after.is_valid());
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
         // For a direct child of body insertion still works
         auto ok_para = doc.insert_paragraph_after(in_body, "normal");
@@ -1064,7 +1064,7 @@ int main() {
 #if defined(_WIN32)
     {
         const std::filesystem::path locked =
-            std::filesystem::temp_directory_path() / "docxlite_corrections_locked.docx";
+            std::filesystem::temp_directory_path() / "ooxpress_corrections_locked.docx";
         {
             std::ofstream f(locked, std::ios::binary);
             f << "PK\x03\x04stub-not-a-real-zip";
@@ -1079,9 +1079,9 @@ int main() {
                                FILE_ATTRIBUTE_NORMAL,
                                nullptr);
         if (h != INVALID_HANDLE_VALUE) {
-            docxlite::Document doc;
+            ooxpress::Document doc;
             TEST_CHECK(!doc.open(locked));
-            TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::FileAccessDenied);
+            TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::FileAccessDenied);
             CloseHandle(h);
         } else {
             // Could not lock the file (no permissions) — the test is skipped without error

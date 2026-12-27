@@ -1,7 +1,7 @@
 #include "xml_utils.hpp"
-#include "docxlite/document.hpp"
-#include "docxlite/paragraph.hpp"
-#include "docxlite/table.hpp"
+#include "ooxpress/document.hpp"
+#include "ooxpress/paragraph.hpp"
+#include "ooxpress/table.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 // ============================================================================
 // Ref-Counted AnchorBlock (Use-After-Free protection without global leaks)
@@ -1555,4 +1555,4 @@ bool uses_dynamic_fields(const pugi::xml_node& root) noexcept {
     return found;
 }
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

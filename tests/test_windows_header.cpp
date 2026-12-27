@@ -1,4 +1,4 @@
-// Compatibility of public headers with <windows.h> included BEFORE docxlite.hpp — a typical
+// Compatibility of public headers with <windows.h> included BEFORE ooxpress.hpp — a typical
 // configuration of a Windows application with a precompiled header.
 //
 // winspool.h from windows.h defines the macro DocumentProperties -> DocumentPropertiesA,
@@ -14,7 +14,7 @@
 #   include <windows.h>
 #endif
 
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -32,31 +32,31 @@ int main() {
     };
 
 #if defined(_WIN32) && defined(DocumentProperties)
-    // The conflicting environment is reproduced: the winspool.h macro is defined, DocxLite headers
+    // The conflicting environment is reproduced: the winspool.h macro is defined, ooxpress headers
     // no longer depend on it
     std::printf("[INFO] test_windows_header: DocumentProperties macro defined (winspool.h)\n");
 #endif
 
     // The type name is used explicitly: with the old name the macro would turn it into DocumentPropertiesA
-    static_assert(std::is_same_v<decltype(std::declval<const docxlite::Document&>().properties()),
-                                  const docxlite::DocProperties&>);
+    static_assert(std::is_same_v<decltype(std::declval<const ooxpress::Document&>().properties()),
+                                  const ooxpress::DocProperties&>);
 
-    docxlite::Document doc;
-    docxlite::DocProperties props;
-    props.title = "windows.h before docxlite.hpp";
-    props.author = "DocxLite";
+    ooxpress::Document doc;
+    ooxpress::DocProperties props;
+    props.title = "windows.h before ooxpress.hpp";
+    props.author = "ooxpress";
     props.revision = 7;
     doc.set_properties(props);
 
-    check(doc.properties().title == "windows.h before docxlite.hpp", "properties().title");
+    check(doc.properties().title == "windows.h before ooxpress.hpp", "properties().title");
     check(doc.properties().revision == 7, "properties().revision");
 
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "save_to_memory");
 
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     check(reopened.open_from_memory(out), "open_from_memory");
-    check(reopened.properties().title == "windows.h before docxlite.hpp", "roundtrip title");
+    check(reopened.properties().title == "windows.h before ooxpress.hpp", "roundtrip title");
 
     if (failures == 0) {
         const char* ok = "[PASS] test_windows_header passed successfully.\n";

@@ -1,12 +1,12 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-// the shim renames all miniz symbols to docxlite_* (CORRECTIONS.md, item 8)
-#include "docxlite_miniz_prefix.h"
+// the shim renames all miniz symbols to ooxpress_* (CORRECTIONS.md, item 8)
+#include "ooxpress_miniz_prefix.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -94,12 +94,12 @@ std::vector<std::byte> build_custom_zip(const char* rel_target,
 int main() {
     // 0. Check that all wrappers (including TextRun) have no Heap Use-After-Free after ~Document()
     {
-        docxlite::Paragraph dangling_para;
-        docxlite::TextRun dangling_run;
-        docxlite::Table dangling_table;
-        docxlite::Section dangling_section;
+        ooxpress::Paragraph dangling_para;
+        ooxpress::TextRun dangling_run;
+        ooxpress::Table dangling_table;
+        ooxpress::Section dangling_section;
         {
-            docxlite::Document temp_doc;
+            ooxpress::Document temp_doc;
             temp_doc.create_empty();
             dangling_para = temp_doc.add_paragraph("Temporary paragraph");
             dangling_run = dangling_para.runs().front();
@@ -123,20 +123,20 @@ int main() {
     // 1. Testing Bidirectional DOM, styles, footnotes, revisions, tables, and section isolation
     std::vector<std::byte> mem_archive_step1;
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         // Check protection against zero-size tables and OMML matrices
         auto bad_tbl = doc.add_table(0, 2);
         TEST_CHECK(!bad_tbl.is_valid());
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
         doc.set_default_font("Times New Roman", 14.0, "000000");
         doc.add_style({
             .style_id = "GOSTQuote",
             .name = "GOST Quote",
             .based_on = "Normal",
-            .alignment = docxlite::Alignment::Justify,
+            .alignment = ooxpress::Alignment::Justify,
             .space_before_pt = 6.0,
             .space_after_pt = 6.0,
             .text_style = {.italic = true, .font_size_pt = 12.0, .color_hex = "1F4E79"}
@@ -144,7 +144,7 @@ int main() {
         TEST_CHECK(doc.has_style("GOSTQuote"));
 
         auto p1 = doc.add_paragraph("Paragraph 1");
-        p1.set_alignment(docxlite::Alignment::Center);
+        p1.set_alignment(ooxpress::Alignment::Center);
         p1.set_style_id("GOSTQuote");
         auto p2 = doc.add_paragraph("Paragraph 2");
         auto p0 = doc.insert_paragraph_before(p1, "Paragraph 0 (inserted before 1)", {.bold = true, .color_hex = "C00000"});
@@ -171,12 +171,12 @@ int main() {
 
         tbl.insert_row(1);
         TEST_CHECK(tbl.row_count() == 4);
-        TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
+        TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == ooxpress::VerticalMergeType::Continue);
 
         TEST_CHECK(tbl.remove_row(0));
         TEST_CHECK(tbl.row_count() == 3);
-        TEST_CHECK(tbl.cell(0, 0).get_vertical_merge() == docxlite::VerticalMergeType::Restart);
-        TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == docxlite::VerticalMergeType::Continue);
+        TEST_CHECK(tbl.cell(0, 0).get_vertical_merge() == ooxpress::VerticalMergeType::Restart);
+        TEST_CHECK(tbl.cell(1, 0).get_vertical_merge() == ooxpress::VerticalMergeType::Continue);
 
         auto p_img = doc.add_paragraph();
         // Check image extension sanitization (Path Traversal in extension must be dropped)
@@ -188,7 +188,7 @@ int main() {
         TEST_CHECK(doc.add_image_from_memory(hdr_p, kTinyPng, sizeof(kTinyPng), "png", 16.0, 16.0));
 
         // Section break: the header of the second section must be isolated from the first
-        doc.add_section_break(docxlite::PageOrientation::Landscape);
+        doc.add_section_break(ooxpress::PageOrientation::Landscape);
         auto hdr2 = doc.header();
         hdr2.add_paragraph("Section 2 header");
         TEST_CHECK(doc.sections().size() == 2);
@@ -203,7 +203,7 @@ int main() {
     // 2. Open from RAM, getter introspection, revision sanitization, and re-save to memory
     std::vector<std::byte> mem_archive_step2;
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(mem_archive_step1));
 
         const auto def_font = doc.default_font();
@@ -216,7 +216,7 @@ int main() {
         TEST_CHECK(paras[0].get_text() == "Paragraph 0 (inserted before 1)");
         TEST_CHECK(paras[0].runs().front().get_style().bold);
         TEST_CHECK(paras[0].runs().front().get_style().color_hex == "C00000");
-        TEST_CHECK(paras[1].get_alignment() == docxlite::Alignment::Center);
+        TEST_CHECK(paras[1].get_alignment() == ooxpress::Alignment::Center);
         TEST_CHECK(paras[1].style_id() == "GOSTQuote");
 
         auto fns = doc.footnotes();
@@ -241,9 +241,9 @@ int main() {
         auto tbl = doc.tables().front();
         auto bad_cell = tbl.cell(99, 99);
         TEST_CHECK(!bad_cell.is_valid());
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
         TEST_CHECK(!tbl.merge_range(0, 0, 50, 50));
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidTableCoordinates);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidTableCoordinates);
 
         TEST_CHECK(doc.save_to_memory(mem_archive_step2));
         TEST_CHECK(!mem_archive_step2.empty());
@@ -251,7 +251,7 @@ int main() {
 
     // 3. Check lazy media streaming is preserved after a RAM -> RAM -> RAM chain (including the image in the section 0 header)
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(mem_archive_step2));
         TEST_CHECK(doc.comments().empty());
         TEST_CHECK(doc.section_count() == 2);
@@ -286,19 +286,19 @@ int main() {
             "../customXml/item1.xml",
             32,
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml");
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(legal_rel_zip));
     }
     {
         // Escaping the ZIP archive root (word/ + ../../etc/passwd -> escape) must be blocked
         auto traversal_zip = build_custom_zip("../../etc/passwd", 32);
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(!doc.open_from_memory(traversal_zip));
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::SecurityViolation);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::SecurityViolation);
     }
     {
         auto bomb_zip = build_custom_zip(nullptr, 200 * 1024);
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.set_security_limits({
             .max_single_part_bytes = 64 * 1024 * 1024,
             .max_total_xml_bytes = 256 * 1024 * 1024,
@@ -306,11 +306,11 @@ int main() {
             .max_archive_entries = 100
         });
         TEST_CHECK(!doc.open_from_memory(bomb_zip));
-        TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::DecompressionLimitExceeded);
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::DecompressionLimitExceeded);
     }
     {
         // Ultra-deep tag nesting (500 levels of <w:ins>) must not cause a stack overflow
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
         auto p = doc.add_paragraph();
         pugi::xml_node cur = p.raw_node();

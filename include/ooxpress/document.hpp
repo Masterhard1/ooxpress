@@ -10,15 +10,15 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
-#include "docxlite/text_run.hpp"
-#include "docxlite/objects.hpp"
-#include "docxlite/paragraph.hpp"
-#include "docxlite/table.hpp"
-#include "docxlite/header_footer.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
+#include "ooxpress/text_run.hpp"
+#include "ooxpress/objects.hpp"
+#include "ooxpress/paragraph.hpp"
+#include "ooxpress/table.hpp"
+#include "ooxpress/header_footer.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 using TemplateRowData = std::unordered_map<std::string, std::string>;
 
@@ -49,7 +49,7 @@ struct TemplateContext {
 
 // Detects image dimensions from PNG (IHDR) or JPEG (SOF) header bytes.
 // Returns invalid dimensions for unsupported/corrupted data.
-[[nodiscard]] DOCXLITE_API ImageDimensions detect_image_dimensions(std::span<const std::uint8_t> data) noexcept;
+[[nodiscard]] OOXPRESS_API ImageDimensions detect_image_dimensions(std::span<const std::uint8_t> data) noexcept;
 
 // Default table-of-contents heading style for add_table_of_contents:
 // bold, 16 pt, Office brand blue. A separate function instead of a designated initializer
@@ -72,11 +72,11 @@ TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
 } // namespace detail
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Full-featured document section (ECMA-376 §17.6 / §17.10), encapsulating <w:sectPr>
 // with its own headers/footers, margins, orientation, page size, and columns
-class DOCXLITE_API Section {
+class OOXPRESS_API Section {
     detail::XmlNodeHandle m_sect_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -140,7 +140,7 @@ public:
 };
 
 // Main .docx document class implementing the PIMPL idiom for full isolation of pugixml and miniz
-class DOCXLITE_API Document {
+class OOXPRESS_API Document {
     friend class Section;
     // Access to the table structure cache (see src/detail/table_cache.hpp): Table::cell/insert_row/remove_row
     // and cache invalidation on DOM mutations outside these methods
@@ -189,7 +189,7 @@ public:
     // target_paragraph must belong to this document and be a list item; otherwise returns false
     bool restart_list_numbering(Paragraph target_paragraph);
     // Determines from word/numbering.xml whether numId is a numbered list (false — bulleted
-    // or unknown numId). In a document without numbering.xml the DocxLite convention applies: 1 — bullet, 2 — decimal
+    // or unknown numId). In a document without numbering.xml the ooxpress convention applies: 1 — bullet, 2 — decimal
     [[nodiscard]] bool list_numid_is_numbered(int num_id) const;
 
     // Parser security limits control (ZIP bomb and memory overflow protection)
@@ -295,7 +295,7 @@ public:
     // For an invalid paragraph returns -1
     int add_comment(Paragraph target_paragraph,
                     std::string_view text,
-                    std::string_view author = "DocxLite",
+                    std::string_view author = "ooxpress",
                     std::string_view initials = "DL",
                     std::string_view date_iso8601 = "");
     [[nodiscard]] std::vector<CommentInfo> comments() const;
@@ -482,6 +482,6 @@ public:
     [[nodiscard]] ChartData extract_chart_data(std::string_view rel_id_or_archive_path) const;
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
-} // namespace docxlite
+} // namespace ooxpress

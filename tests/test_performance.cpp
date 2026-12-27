@@ -1,4 +1,4 @@
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -37,7 +37,7 @@ int main() {
     const auto t_anchor = clock::now();
     {
         for (int i = 0; i < 5000; ++i) {
-            docxlite::Document doc;
+            ooxpress::Document doc;
             auto p = doc.add_paragraph("Anchor lifecycle check");
             auto r = p.runs().front();
             TEST_CHECK(p.is_valid() && r.is_valid());
@@ -50,10 +50,10 @@ int main() {
     const auto t_dom = clock::now();
     std::vector<std::byte> archive_bytes;
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
-        std::vector<docxlite::Paragraph> created;
+        std::vector<ooxpress::Paragraph> created;
         created.reserve(1000);
         for (int i = 0; i < 1000; ++i) {
             created.push_back(doc.add_paragraph(
@@ -84,7 +84,7 @@ int main() {
     // 3. Load the large archive back from memory and check integrity
     const auto t_open = clock::now();
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(std::move(archive_bytes)));
         TEST_CHECK(doc.paragraphs().size() == 500);
         TEST_CHECK(doc.tables().size() == 1);
@@ -97,7 +97,7 @@ int main() {
     // 4. Bulk table Mail Merge (400 rows) + global replacements in 200 paragraphs without matches
     const auto t_merge = clock::now();
     {
-        docxlite::Document doc;
+        ooxpress::Document doc;
         doc.create_empty();
 
         for (int i = 0; i < 200; ++i) {
@@ -116,7 +116,7 @@ int main() {
         tbl.cell(1, 2).set_text("{{qty}}");
         tbl.cell(1, 3).set_text("{{sum}}{{/rows}}");
 
-        std::vector<docxlite::TemplateRowData> rows;
+        std::vector<ooxpress::TemplateRowData> rows;
         rows.reserve(400);
         for (int i = 1; i <= 400; ++i) {
             rows.push_back({

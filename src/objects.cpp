@@ -1,12 +1,12 @@
-#include "docxlite/objects.hpp"
-#include "docxlite/document.hpp"
-#include "docxlite/paragraph.hpp"
-#include "docxlite/table.hpp"
+#include "ooxpress/objects.hpp"
+#include "ooxpress/document.hpp"
+#include "ooxpress/paragraph.hpp"
+#include "ooxpress/table.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <cstring>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -388,4 +388,4 @@ std::string Equation::raw_xml() const {
     return writer.xml;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

@@ -5,19 +5,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "docxlite/export.hpp"
-#include "docxlite/types.hpp"
-#include "docxlite/paragraph.hpp"
+#include "ooxpress/export.hpp"
+#include "ooxpress/types.hpp"
+#include "ooxpress/paragraph.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 class Document;
 class Table;
 
-DOCXLITE_SUPPRESS_C4251_PUSH
+OOXPRESS_SUPPRESS_C4251_PUSH
 
 // Table cell <w:tc> (with Tables Pro features and nested tables support)
-class DOCXLITE_API TableCell {
+class OOXPRESS_API TableCell {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -98,7 +98,7 @@ public:
 };
 
 // Table row <w:tr> (with Tables Pro features support)
-class DOCXLITE_API TableRow {
+class OOXPRESS_API TableRow {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -139,7 +139,7 @@ public:
 };
 
 // Document table <w:tbl> (with <w:tblGrid> and Tables Pro features support)
-class DOCXLITE_API Table {
+class OOXPRESS_API Table {
     detail::XmlNodeHandle m_handle;
     detail::DocumentAnchor m_doc_anchor;
     std::uint64_t m_dom_epoch = 0; // DOM epoch at creation time (see DocumentAnchor::dom_epoch)
@@ -232,6 +232,6 @@ public:
     bool merge_range(size_t top_row, size_t left_col, size_t bottom_row, size_t right_col);
 };
 
-DOCXLITE_SUPPRESS_C4251_POP
+OOXPRESS_SUPPRESS_C4251_POP
 
-} // namespace docxlite
+} // namespace ooxpress

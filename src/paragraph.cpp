@@ -1,5 +1,5 @@
-#include "docxlite/paragraph.hpp"
-#include "docxlite/document.hpp"
+#include "ooxpress/paragraph.hpp"
+#include "ooxpress/document.hpp"
 #include "detail/xml_utils.hpp"
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <format>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -1308,4 +1308,4 @@ void Paragraph::set_indent(double left_pt, double right_pt, double first_line_pt
     sort_pPr(pPr);
 }
 
-} // namespace docxlite
+} // namespace ooxpress

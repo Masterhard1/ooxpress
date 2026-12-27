@@ -1,4 +1,4 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #include <cstdio>
@@ -43,14 +43,14 @@ int rpr_tag_rank(std::string_view name) noexcept {
 } // namespace
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto p = doc.add_paragraph();
 
     // 1. Check setting properties in arbitrary order, the character style <w:rStyle>, and strict sort_rPr ordering (CT_RPr)
     auto run = p.add_run("Formatted Run");
-    run.set_vertical_align(docxlite::VerticalAlign::Superscript);
+    run.set_vertical_align(ooxpress::VerticalAlign::Superscript);
     run.set_background("EFEFEF");
     run.set_underline(true);
     run.set_highlight("yellow");
@@ -68,7 +68,7 @@ int main() {
     TEST_CHECK(run.is_italic());
     TEST_CHECK(run.is_underline());
     TEST_CHECK(run.is_strikethrough());
-    TEST_CHECK(run.vertical_align() == docxlite::VerticalAlign::Superscript);
+    TEST_CHECK(run.vertical_align() == ooxpress::VerticalAlign::Superscript);
     TEST_CHECK(run.font_size() == 14.5);
     TEST_CHECK(run.color() == "1F4E79");
     TEST_CHECK(run.font_family() == "Calibri");
@@ -112,19 +112,19 @@ int main() {
 
     // 3. Check Office theme colors, themeColor reset on set_color(), set_theme_color(None), and <w:sym> symbols
     auto run_theme = p.add_run("Accent Text");
-    run_theme.set_theme_color(docxlite::ThemeColor::Accent1, "BF", "80");
-    TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::Accent1);
+    run_theme.set_theme_color(ooxpress::ThemeColor::Accent1, "BF", "80");
+    TEST_CHECK(run_theme.theme_color() == ooxpress::ThemeColor::Accent1);
 
     // Resetting via ThemeColor::None must remove w:themeColor
-    run_theme.set_theme_color(docxlite::ThemeColor::None);
-    TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
+    run_theme.set_theme_color(ooxpress::ThemeColor::None);
+    TEST_CHECK(run_theme.theme_color() == ooxpress::ThemeColor::None);
     TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeColor"));
 
     // Setting an explicit RGB color on top of themeColor must clear w:themeColor/themeShade/themeTint
-    run_theme.set_theme_color(docxlite::ThemeColor::Accent2, "AA", "");
+    run_theme.set_theme_color(ooxpress::ThemeColor::Accent2, "AA", "");
     run_theme.set_color("#f0a");
     TEST_CHECK(run_theme.color() == "FF00AA");
-    TEST_CHECK(run_theme.theme_color() == docxlite::ThemeColor::None);
+    TEST_CHECK(run_theme.theme_color() == ooxpress::ThemeColor::None);
     TEST_CHECK(!run_theme.raw_node().child("w:rPr").child("w:color").attribute("w:themeShade"));
 
     // 4. Check the font_family() fallback to w:hAnsi when w:ascii is absent (typical for Cyrillic)

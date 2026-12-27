@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -431,4 +431,4 @@ Paragraph Document::add_shape(const ShapeInfo& shape, Alignment align) {
     return p;
 }
 
-} // namespace docxlite
+} // namespace ooxpress

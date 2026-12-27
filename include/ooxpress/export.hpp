@@ -4,67 +4,67 @@
 #include <cstdint>
 
 // ============================================================================
-// Dynamic (Shared / DLL) and static linking support (DOCXLITE_API)
+// Dynamic (Shared / DLL) and static linking support (OOXPRESS_API)
 // ============================================================================
-#if defined(DOCXLITE_STATIC_DEFINE)
-#  define DOCXLITE_API
-#  define DOCXLITE_NO_EXPORT
+#if defined(OOXPRESS_STATIC_DEFINE)
+#  define OOXPRESS_API
+#  define OOXPRESS_NO_EXPORT
 #else
 #  if defined(_WIN32) || defined(__CYGWIN__)
-#    if defined(DOCXLITE_EXPORTS)
-#      define DOCXLITE_API __declspec(dllexport)
+#    if defined(OOXPRESS_EXPORTS)
+#      define OOXPRESS_API __declspec(dllexport)
 #    else
-#      define DOCXLITE_API __declspec(dllimport)
+#      define OOXPRESS_API __declspec(dllimport)
 #    endif
-#    define DOCXLITE_NO_EXPORT
+#    define OOXPRESS_NO_EXPORT
 #  elif defined(__GNUC__) || defined(__clang__)
-#    define DOCXLITE_API __attribute__((visibility("default")))
-#    define DOCXLITE_NO_EXPORT __attribute__((visibility("hidden")))
+#    define OOXPRESS_API __attribute__((visibility("default")))
+#    define OOXPRESS_NO_EXPORT __attribute__((visibility("hidden")))
 #  else
-#    define DOCXLITE_API
-#    define DOCXLITE_NO_EXPORT
+#    define OOXPRESS_API
+#    define OOXPRESS_NO_EXPORT
 #  endif
 #endif
 
 // Macros suppressing MSVC warning C4251 for private STL fields (e.g. std::unique_ptr<Impl>)
 #if defined(_MSC_VER)
-#  define DOCXLITE_SUPPRESS_C4251_PUSH __pragma(warning(push)) __pragma(warning(disable : 4251))
-#  define DOCXLITE_SUPPRESS_C4251_POP  __pragma(warning(pop))
+#  define OOXPRESS_SUPPRESS_C4251_PUSH __pragma(warning(push)) __pragma(warning(disable : 4251))
+#  define OOXPRESS_SUPPRESS_C4251_POP  __pragma(warning(pop))
 #else
-#  define DOCXLITE_SUPPRESS_C4251_PUSH
-#  define DOCXLITE_SUPPRESS_C4251_POP
+#  define OOXPRESS_SUPPRESS_C4251_PUSH
+#  define OOXPRESS_SUPPRESS_C4251_POP
 #endif
 
 // Safe bridge for internal white-box tests:
 // Included in the GLOBAL SCOPE (before namespace) so as not to break <variant>, <format>, and std::
-#if defined(DOCXLITE_INTERNAL_TEST) && !defined(HEADER_PUGIXML_HPP)
+#if defined(OOXPRESS_INTERNAL_TEST) && !defined(HEADER_PUGIXML_HPP)
 #  include "pugixml.hpp"
 #endif
 
-namespace docxlite {
+namespace ooxpress {
 class Document;
-} // namespace docxlite
+} // namespace ooxpress
 
-namespace docxlite::detail {
+namespace ooxpress::detail {
 
 // Opaque control block of the Document owner anchor with atomic reference counting.
 // Freed automatically when Document and all wrappers referencing it are destroyed,
 // preventing memory leaks without exporting STL types across the ABI/DLL boundary.
 struct AnchorBlock;
 
-DOCXLITE_API void anchor_retain(AnchorBlock* block) noexcept;
-DOCXLITE_API void anchor_release(AnchorBlock* block) noexcept;
-DOCXLITE_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
-DOCXLITE_API std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
-DOCXLITE_API void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
+OOXPRESS_API void anchor_retain(AnchorBlock* block) noexcept;
+OOXPRESS_API void anchor_release(AnchorBlock* block) noexcept;
+OOXPRESS_API Document* anchor_get_owner(const AnchorBlock* block) noexcept;
+OOXPRESS_API std::uint64_t anchor_dom_epoch(const AnchorBlock* block) noexcept;
+OOXPRESS_API void anchor_bump_dom_epoch(AnchorBlock* block) noexcept;
 // true if the node was retired (tombstone) AFTER epoch since_epoch — a wrapper holding this
 // epoch and pointing to that node is invalid
-DOCXLITE_API bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept;
+OOXPRESS_API bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept;
 
 // Lightweight RAII reference to the Document control block (sized exactly sizeof(void*)).
 // Survives std::move(Document) and is automatically reset when the document is reopened
 // (open / open_from_memory / create_empty) and on ~Document().
-class DOCXLITE_API DocumentAnchor {
+class OOXPRESS_API DocumentAnchor {
     AnchorBlock* m_block = nullptr;
 
 public:
@@ -145,8 +145,8 @@ using DocumentAnchorPtr = DocumentAnchor;
 
 // Layout-compatible opaque XML node handle.
 // Fully isolates public headers and ABI from the internal pugixml structure.
-// Deliberately not marked DOCXLITE_API since it is fully header-only and contains
-// conditional inline methods for white-box tests (DOCXLITE_INTERNAL_TEST).
+// Deliberately not marked OOXPRESS_API since it is fully header-only and contains
+// conditional inline methods for white-box tests (OOXPRESS_INTERNAL_TEST).
 struct XmlNodeHandle {
     void* internal_ptr = nullptr;
 
@@ -163,7 +163,7 @@ struct XmlNodeHandle {
         return a.internal_ptr != b.internal_ptr;
     }
 
-#if defined(DOCXLITE_INTERNAL_TEST) && defined(HEADER_PUGIXML_HPP)
+#if defined(OOXPRESS_INTERNAL_TEST) && defined(HEADER_PUGIXML_HPP)
     operator pugi::xml_node() const noexcept {
         return pugi::xml_node{static_cast<pugi::xml_node_struct*>(internal_ptr)};
     }
@@ -194,4 +194,4 @@ struct XmlNodeHandle {
 #endif
 };
 
-} // namespace docxlite::detail
+} // namespace ooxpress::detail

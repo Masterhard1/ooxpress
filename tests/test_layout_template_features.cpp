@@ -1,9 +1,9 @@
 // Regression tests for template engine blocks ({{#if}}, paragraph loops, image placeholders,
 // w:sdt), layout features (wp:anchor, PNG/JPEG auto-sizing, numbering restart/multilevel 1.1.1.,
 // charts with embedded .xlsx) and nested OMML formulas.
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
-#include "docxlite_miniz_prefix.h"
+#include "ooxpress_miniz_prefix.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -85,7 +85,7 @@ pugi::xml_node append_raw_paragraph(pugi::xml_node container, std::string_view t
     return p;
 }
 
-std::size_t count_paragraph_text(const docxlite::Document& doc, std::string_view expected) {
+std::size_t count_paragraph_text(const ooxpress::Document& doc, std::string_view expected) {
     std::size_t count = 0;
     for (const auto& p : doc.paragraphs()) {
         if (p.text() == expected) ++count;
@@ -96,7 +96,7 @@ std::size_t count_paragraph_text(const docxlite::Document& doc, std::string_view
 // ---- Template engine: {{#if}}, paragraph loops, image placeholders, w:sdt ----
 
 void test_template_blocks_and_sdt() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     doc.add_paragraph("{{#if show}}");
@@ -147,7 +147,7 @@ void test_template_blocks_and_sdt() {
     auto p_image = doc.add_paragraph("{{image:logo}}");
     auto p_mixed = doc.add_paragraph("Pic {{image:logo}}");
 
-    docxlite::TemplateContext context;
+    ooxpress::TemplateContext context;
     context.replacements = {{"{{name}}", "Alice"}};
     context.conditions = {{"show", true}, {"flag", false}};
     context.paragraph_blocks = {
@@ -155,7 +155,7 @@ void test_template_blocks_and_sdt() {
         {"rows2", {{{"sub", "A"}}, {{"sub", "B"}}}},
         {"cards", {{{"title", "C1"}}, {{"title", "C2"}}}}
     };
-    docxlite::TemplateImage logo;
+    ooxpress::TemplateImage logo;
     logo.data.assign(kTinyPng, kTinyPng + sizeof(kTinyPng));
     logo.extension = "png";
     logo.options.width_px = 0.0;
@@ -216,7 +216,7 @@ void test_images_anchor_and_autosize() {
         0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00, 0x50,
         0x08, 0x06, 0x00, 0x00, 0x00
     };
-    const docxlite::ImageDimensions png_dims = docxlite::detect_image_dimensions(png120x80);
+    const ooxpress::ImageDimensions png_dims = ooxpress::detect_image_dimensions(png120x80);
     TEST_CHECK(png_dims.valid());
     TEST_CHECK(png_dims.width_px == 120.0);
     TEST_CHECK(png_dims.height_px == 80.0);
@@ -229,15 +229,15 @@ void test_images_anchor_and_autosize() {
         0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
         0xFF, 0xD9
     };
-    const docxlite::ImageDimensions jpeg_dims = docxlite::detect_image_dimensions(jpeg96x64);
+    const ooxpress::ImageDimensions jpeg_dims = ooxpress::detect_image_dimensions(jpeg96x64);
     TEST_CHECK(jpeg_dims.valid());
     TEST_CHECK(jpeg_dims.width_px == 96.0);
     TEST_CHECK(jpeg_dims.height_px == 64.0);
 
     const std::uint8_t garbage[] = {1, 2, 3, 4, 5, 6, 7, 8};
-    TEST_CHECK(!docxlite::detect_image_dimensions(garbage).valid());
+    TEST_CHECK(!ooxpress::detect_image_dimensions(garbage).valid());
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto p_auto = doc.add_paragraph();
@@ -254,34 +254,34 @@ void test_images_anchor_and_autosize() {
 
     auto p_invalid = doc.add_paragraph();
     TEST_CHECK(!doc.add_image_from_memory(p_invalid, garbage, sizeof(garbage), "bin", 0.0, 0.0));
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
     auto p_float = doc.add_paragraph();
-    docxlite::ImageOptions float_opts;
+    ooxpress::ImageOptions float_opts;
     float_opts.width_px = 100.0;
     float_opts.height_px = 50.0;
     float_opts.floating = true;
-    float_opts.floating_options.wrap = docxlite::ImageWrapMode::Square;
-    float_opts.floating_options.horizontal_anchor = docxlite::ImageHorizontalAnchor::Page;
-    float_opts.floating_options.vertical_anchor = docxlite::ImageVerticalAnchor::Paragraph;
+    float_opts.floating_options.wrap = ooxpress::ImageWrapMode::Square;
+    float_opts.floating_options.horizontal_anchor = ooxpress::ImageHorizontalAnchor::Page;
+    float_opts.floating_options.vertical_anchor = ooxpress::ImageVerticalAnchor::Paragraph;
     float_opts.floating_options.offset_x_pt = 12.0;
     float_opts.floating_options.offset_y_pt = -6.0;
     float_opts.floating_options.z_order = 5;
     TEST_CHECK(doc.add_image_from_memory(p_float, kTinyPng, sizeof(kTinyPng), "png", float_opts));
     TEST_CHECK(p_float.images().size() == 1);
     TEST_CHECK(p_float.images()[0].floating);
-    TEST_CHECK(p_float.images()[0].wrap == docxlite::ImageWrapMode::Square);
+    TEST_CHECK(p_float.images()[0].wrap == ooxpress::ImageWrapMode::Square);
     TEST_CHECK(p_float.images()[0].width_px == 100.0);
     TEST_CHECK(p_float.images()[0].height_px == 50.0);
 
     auto p_behind = doc.add_paragraph();
-    docxlite::ImageOptions behind_opts = float_opts;
-    behind_opts.floating_options.wrap = docxlite::ImageWrapMode::BehindText;
+    ooxpress::ImageOptions behind_opts = float_opts;
+    behind_opts.floating_options.wrap = ooxpress::ImageWrapMode::BehindText;
     behind_opts.floating_options.offset_x_pt = 0.0;
     behind_opts.floating_options.offset_y_pt = 0.0;
     TEST_CHECK(doc.add_image_from_memory(p_behind, kTinyPng, sizeof(kTinyPng), "png", behind_opts));
     TEST_CHECK(p_behind.images()[0].floating);
-    TEST_CHECK(p_behind.images()[0].wrap == docxlite::ImageWrapMode::BehindText);
+    TEST_CHECK(p_behind.images()[0].wrap == ooxpress::ImageWrapMode::BehindText);
 
     std::vector<std::uint8_t> bytes;
     TEST_CHECK(doc.save_to_memory(bytes));
@@ -294,14 +294,14 @@ void test_images_anchor_and_autosize() {
     TEST_CHECK(doc_xml.find("relativeFrom=\"page\"") != std::string::npos);
     TEST_CHECK(doc_xml.find(">152400<") != std::string::npos); // 12 pt horizontal offset in EMU
 
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     TEST_CHECK(reopened.open_from_memory(bytes));
     bool found_float = false;
     bool found_behind = false;
     for (const auto& p : reopened.paragraphs()) {
         for (const auto& img : p.images()) {
-            if (img.floating && img.wrap == docxlite::ImageWrapMode::BehindText) found_behind = true;
-            if (img.floating && img.wrap == docxlite::ImageWrapMode::Square &&
+            if (img.floating && img.wrap == ooxpress::ImageWrapMode::BehindText) found_behind = true;
+            if (img.floating && img.wrap == ooxpress::ImageWrapMode::Square &&
                 img.width_px == 100.0 && img.height_px == 50.0) {
                 found_float = true;
             }
@@ -314,7 +314,7 @@ void test_images_anchor_and_autosize() {
 // ---- Numbering: multilevel 1.1.1. and restart via lvlOverride/startOverride ----
 
 void test_numbering_multilevel_and_restart() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto h1 = doc.add_paragraph("1 Heading");
@@ -324,9 +324,9 @@ void test_numbering_multilevel_and_restart() {
     h2.set_multilevel_list(1);
     h3.set_multilevel_list(2);
 
-    TEST_CHECK(h1.list_type() == docxlite::ListType::Numbered);
-    TEST_CHECK(h2.list_type() == docxlite::ListType::Numbered);
-    TEST_CHECK(h3.list_type() == docxlite::ListType::Numbered);
+    TEST_CHECK(h1.list_type() == ooxpress::ListType::Numbered);
+    TEST_CHECK(h2.list_type() == ooxpress::ListType::Numbered);
+    TEST_CHECK(h3.list_type() == ooxpress::ListType::Numbered);
     TEST_CHECK(h1.list_num_id() > 0);
     TEST_CHECK(h1.list_num_id() == h2.list_num_id());
     TEST_CHECK(h2.list_num_id() == h3.list_num_id());
@@ -337,9 +337,9 @@ void test_numbering_multilevel_and_restart() {
     auto l1 = doc.add_paragraph("One");
     auto l2 = doc.add_paragraph("Two");
     auto l3 = doc.add_paragraph("Three");
-    l1.set_list(docxlite::ListType::Numbered, 0);
-    l2.set_list(docxlite::ListType::Numbered, 0);
-    l3.set_list(docxlite::ListType::Numbered, 0);
+    l1.set_list(ooxpress::ListType::Numbered, 0);
+    l2.set_list(ooxpress::ListType::Numbered, 0);
+    l3.set_list(ooxpress::ListType::Numbered, 0);
     const int first_num = l1.list_num_id();
     TEST_CHECK(first_num > 0 && l2.list_num_id() == first_num && l3.list_num_id() == first_num);
 
@@ -350,7 +350,7 @@ void test_numbering_multilevel_and_restart() {
 
     auto not_list = doc.add_paragraph("Plain");
     TEST_CHECK(!doc.restart_list_numbering(not_list));
-    TEST_CHECK(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument);
+    TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
 
     auto h4 = doc.add_paragraph("1.2 Heading");
     h4.set_multilevel_list(1);
@@ -368,22 +368,22 @@ void test_numbering_multilevel_and_restart() {
     TEST_CHECK(numbering_xml.find("<w:startOverride w:val=\"1\"/>") != std::string::npos);
     TEST_CHECK(numbering_xml.find("w:ilvl=\"1\"") != std::string::npos);
 
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     TEST_CHECK(reopened.open_from_memory(bytes));
     TEST_CHECK(reopened.paragraphs().size() == 8);
-    TEST_CHECK(reopened.paragraphs()[0].list_type() == docxlite::ListType::Numbered);
+    TEST_CHECK(reopened.paragraphs()[0].list_type() == ooxpress::ListType::Numbered);
     TEST_CHECK(reopened.paragraphs()[2].list_level() == 2);
 }
 
 // ---- Charts with embedded .xlsx ----
 
 void test_chart_embedded_xlsx() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
-    docxlite::ChartData chart;
+    ooxpress::ChartData chart;
     chart.title = "Traffic";
-    chart.type = docxlite::ChartType::Bar;
+    chart.type = ooxpress::ChartType::Bar;
     chart.categories = {"Q1", "Q2"};
     chart.series.push_back({.name = "Plan", .values = {120.0, 140.0}});
     auto p_chart = doc.add_chart(chart);
@@ -436,11 +436,11 @@ void test_chart_embedded_xlsx() {
     TEST_CHECK(content_types.find("spreadsheetml.sheet") != std::string::npos);
 
     // Round-trip: the workbook and chart relationships survive save/open/save and data is parsed
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     TEST_CHECK(reopened.open_from_memory(bytes));
     const auto charts = reopened.charts();
     TEST_CHECK(charts.size() == 1);
-    const docxlite::ChartData extracted = reopened.extract_chart_data(charts[0].relationship_id);
+    const ooxpress::ChartData extracted = reopened.extract_chart_data(charts[0].relationship_id);
     TEST_CHECK(extracted.categories.size() == 2 && extracted.categories[0] == "Q1");
     TEST_CHECK(extracted.series.size() == 1);
     TEST_CHECK(extracted.series[0].name == "Plan");
@@ -462,7 +462,7 @@ void test_chart_embedded_xlsx() {
 // ---- Nested OMML formulas ----
 
 void test_nested_omml() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     auto eq = doc.add_equation();
@@ -520,7 +520,7 @@ void test_nested_omml() {
 
     std::vector<std::uint8_t> bytes;
     TEST_CHECK(doc.save_to_memory(bytes));
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     TEST_CHECK(reopened.open_from_memory(bytes));
     TEST_CHECK(reopened.paragraphs().size() == 1);
     TEST_CHECK(reopened.paragraphs()[0].equations().size() == 1);

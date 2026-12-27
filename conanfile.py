@@ -5,13 +5,13 @@ from conan.tools.files import copy
 import os
 
 
-class DocxLiteConan(ConanFile):
-    name = "docxlite"
+class OoxpressConan(ConanFile):
+    name = "ooxpress"
     version = "0.9.0"
     description = "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
     license = "MIT"
-    url = "https://github.com/Masterhard1/DocxLite"
-    homepage = "https://github.com/Masterhard1/DocxLite"
+    url = "https://github.com/Masterhard1/ooxpress"
+    homepage = "https://github.com/Masterhard1/ooxpress"
     topics = ("docx", "openxml", "ecma-376", "word", "document", "cpp20")
     package_type = "library"
 
@@ -54,10 +54,10 @@ class DocxLiteConan(ConanFile):
         # The tests/, examples/, and benchmarks/ directories are not part of exports_sources —
         # the corresponding options must be disabled, otherwise cmake.configure() fails
         # on missing sources
-        tc.variables["DOCXLITE_BUILD_TESTS"] = False
-        tc.variables["DOCXLITE_BUILD_EXAMPLES"] = False
-        tc.variables["DOCXLITE_BUILD_BENCHMARKS"] = False
-        tc.variables["DOCXLITE_STRICT_WARNINGS"] = False
+        tc.variables["OOXPRESS_BUILD_TESTS"] = False
+        tc.variables["OOXPRESS_BUILD_EXAMPLES"] = False
+        tc.variables["OOXPRESS_BUILD_BENCHMARKS"] = False
+        tc.variables["OOXPRESS_STRICT_WARNINGS"] = False
         tc.generate()
 
     def build(self):
@@ -76,13 +76,13 @@ class DocxLiteConan(ConanFile):
         cmake.install()
 
     def package_info(self):
-        self.cpp_info.set_property("cmake_file_name", "DocxLite")
-        self.cpp_info.set_property("cmake_target_name", "DocxLite::DocxLite")
-        self.cpp_info.set_property("pkg_config_name", "docxlite")
+        self.cpp_info.set_property("cmake_file_name", "ooxpress")
+        self.cpp_info.set_property("cmake_target_name", "ooxpress::ooxpress")
+        self.cpp_info.set_property("pkg_config_name", "ooxpress")
 
-        self.cpp_info.libs = ["DocxLite"]
+        self.cpp_info.libs = ["ooxpress"]
 
         if self.options.shared:
-            self.cpp_info.defines.append("DOCXLITE_SHARED_DEFINE")
+            self.cpp_info.defines.append("OOXPRESS_SHARED_DEFINE")
         else:
-            self.cpp_info.defines.append("DOCXLITE_STATIC_DEFINE")
+            self.cpp_info.defines.append("OOXPRESS_STATIC_DEFINE")

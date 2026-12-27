@@ -1,4 +1,4 @@
-#include "docxlite/docxlite.hpp"
+#include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 
 #include <cstdio>
@@ -38,30 +38,30 @@ int ppr_tag_rank(std::string_view name) noexcept {
 } // namespace
 
 int main() {
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.create_empty();
 
     // 1. Paragraph properties and XSD ordering check in <w:pPr>
     auto p = doc.add_paragraph("1. Subsystem architecture");
     p.set_indent(18.0, 12.0, 24.0);
-    p.set_alignment(docxlite::Alignment::Justify);
+    p.set_alignment(ooxpress::Alignment::Justify);
     p.set_spacing(12.0, 6.0, 1.25);
-    p.set_shading("F2F4F8", docxlite::ThemeColor::Accent1);
-    p.set_border(docxlite::BorderPosition::Left, {
-        .style = docxlite::BorderStyle::Single,
+    p.set_shading("F2F4F8", ooxpress::ThemeColor::Accent1);
+    p.set_border(ooxpress::BorderPosition::Left, {
+        .style = ooxpress::BorderStyle::Single,
         .size_pt = 3.0,
         .color_hex = "1F4E79",
         .space_pt = 6.0
     });
-    p.set_list(docxlite::ListType::Numbered, 2);
+    p.set_list(ooxpress::ListType::Numbered, 2);
     p.set_page_break_before(true);
     p.set_keep_lines_together(true);
     p.set_keep_with_next(true);
     p.set_heading_level(2);
 
-    TEST_CHECK(p.alignment() == docxlite::Alignment::Justify);
+    TEST_CHECK(p.alignment() == ooxpress::Alignment::Justify);
     TEST_CHECK(p.heading_level() == 2);
-    TEST_CHECK(p.list_type() == docxlite::ListType::Numbered);
+    TEST_CHECK(p.list_type() == ooxpress::ListType::Numbered);
     TEST_CHECK(p.list_level() == 2);
     TEST_CHECK(p.keep_with_next());
     TEST_CHECK(p.keep_lines_together());

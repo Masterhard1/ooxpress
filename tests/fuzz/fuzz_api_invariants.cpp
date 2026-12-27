@@ -6,10 +6,10 @@
 //   - mode 4 (P2-E): add_image(path, ...) on nonexistent, empty, and valid files.
 //
 // Runs in three modes:
-//   - with -DDOCXLITE_LIBFUZZER_BUILD=1 (Clang libFuzzer);
+//   - with -DOOXPRESS_LIBFUZZER_BUILD=1 (Clang libFuzzer);
 //   - with a corpus file path in argv[1] (or several files argv[1..N]);
 //   - without arguments — a built-in deterministic smoke set (64 iterations over all 5 modes) in ctest.
-#include <docxlite/docxlite.hpp>
+#include <ooxpress/ooxpress.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -225,11 +225,11 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     const std::size_t rows = pick_table_dim(r_raw, r_sel);
     const std::size_t cols = pick_table_dim(c_raw, c_sel);
 
-    docxlite::Document doc;
-    docxlite::Table tbl = doc.add_table(rows, cols);
+    ooxpress::Document doc;
+    ooxpress::Table tbl = doc.add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
         check(!tbl, "P1-A: invalid add_table sizes must be rejected");
-        check(doc.last_error_code() == docxlite::ErrorCode::InvalidArgument,
+        check(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument,
               "P1-A: InvalidArgument error code on add_table rejection");
     } else {
         check(tbl.is_valid(), "P1-A: valid add_table sizes must be accepted");
@@ -237,28 +237,28 @@ void fuzz_table_bounds(const std::uint8_t* data, std::size_t size) {
     }
 
     // Check nested overloads at the same boundaries
-    docxlite::Table host = doc.add_table(1, 1);
-    docxlite::Table nested = host.cell(0, 0).add_table(rows, cols);
-    docxlite::Table hdr_tbl = doc.header().add_table(rows, cols);
-    docxlite::Table tb_tbl = doc.add_text_box().add_table(rows, cols);
+    ooxpress::Table host = doc.add_table(1, 1);
+    ooxpress::Table nested = host.cell(0, 0).add_table(rows, cols);
+    ooxpress::Table hdr_tbl = doc.header().add_table(rows, cols);
+    ooxpress::Table tb_tbl = doc.add_text_box().add_table(rows, cols);
     if (rows == 0 || cols == 0 || cols > 63 || rows > 100000 || rows > 1000000 / cols) {
         check(!nested && !hdr_tbl && !tb_tbl, "P1-A: all add_table overloads reject oversized dimensions");
     }
 
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "P1-A: save after add_table rejection");
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     check(reopened.open_from_memory(out), "P1-A: reopen after add_table rejection");
 }
 
 void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
-    docxlite::Document a;
+    ooxpress::Document a;
     a.add_paragraph("moved-source");
-    docxlite::Document b(std::move(a));
+    ooxpress::Document b(std::move(a));
 
     const std::uint8_t ops = size > 1 ? data[1] : 0xFF;
-    const docxlite::Document& ca = a;
-    check(a.last_error_code() == docxlite::ErrorCode::InvalidArgument, "P1-B: last_error_code moved-from");
+    const ooxpress::Document& ca = a;
+    check(a.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "P1-B: last_error_code moved-from");
     (void)a.last_error();
     (void)a.last_error_info();
     (void)a.paragraphs();
@@ -294,7 +294,7 @@ void fuzz_moved_from_document(const std::uint8_t* data, std::size_t size) {
     // Re-initialization of the moved-from object
     a = std::move(b);
     check(a.paragraphs().size() == 1, "P1-B: reinitialization via move-assign");
-    check(b.last_error_code() == docxlite::ErrorCode::InvalidArgument, "P1-B: former destination became moved-from");
+    check(b.last_error_code() == ooxpress::ErrorCode::InvalidArgument, "P1-B: former destination became moved-from");
 }
 
 void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
@@ -347,7 +347,7 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
         {"word/document.xml", body},
     });
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     if (!doc.open_from_memory(zip)) return;
 
     std::set<int> used_bm;
@@ -355,7 +355,7 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
 
     const int count = 3 + static_cast<int>(size > 3 ? (data[3] % 4) : 0);
     for (int i = 0; i < count; ++i) {
-        docxlite::Paragraph p = doc.add_paragraph("item");
+        ooxpress::Paragraph p = doc.add_paragraph("item");
         const int nid = doc.add_bookmark(p, std::format("nbm_{}", i));
         check(nid > 0, "P2-C: new bookmark id is positive");
         check(used_bm.insert(nid).second, "P2-C: new bookmark id is unique");
@@ -366,7 +366,7 @@ void fuzz_hostile_ids(const std::uint8_t* data, std::size_t size) {
 
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "P2-C: save after ID generation");
-    docxlite::Document reopened;
+    ooxpress::Document reopened;
     check(reopened.open_from_memory(out), "P2-C: reopen after ID generation");
 }
 
@@ -381,12 +381,12 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
         payload += "\xED\xA0\x80\xE2\x82\xC0\xAF\xF4\x90\x80\x80\xEF\xBF\xBE\xEF\xBF\xBF Hello \xF0\x9F\x9A\x80";
     }
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     (void)doc.add_paragraph(std::string_view(payload));
     auto tbl = doc.add_table(1, 1);
     tbl.cell(0, 0).set_text(std::string_view(payload));
 
-    docxlite::Paragraph p = doc.add_paragraph("anchor");
+    ooxpress::Paragraph p = doc.add_paragraph("anchor");
     const int bm_id = doc.add_bookmark(p, std::string_view(payload));
     if (bm_id > 0) {
         for (const auto& bm : doc.bookmarks()) {
@@ -396,7 +396,7 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     (void)doc.add_hyperlink(p, std::string_view(payload), std::string_view(payload), {}, std::string_view(payload));
     (void)doc.add_internal_hyperlink(p, std::string_view(payload), "anc_" + payload.substr(0, 8), {}, std::string_view(payload));
 
-    docxlite::DocProperties props = doc.properties();
+    ooxpress::DocProperties props = doc.properties();
     props.title = payload;
     props.author = payload;
     doc.set_properties(props);
@@ -406,13 +406,13 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     (void)doc.add_comment(p, std::string_view(payload), std::string_view(payload), std::string_view(payload));
     (void)doc.add_footnote(p, std::string_view(payload));
 
-    docxlite::ChartData chart;
+    ooxpress::ChartData chart;
     chart.title = payload;
     chart.categories = {payload, "ok"};
     chart.series.push_back({payload, {1.0}});
     (void)doc.add_chart(chart);
 
-    docxlite::WatermarkOptions wm;
+    ooxpress::WatermarkOptions wm;
     wm.text = payload;
     wm.font_family = payload;
     doc.set_watermark(wm);
@@ -422,7 +422,7 @@ void fuzz_invalid_utf8_and_text(const std::uint8_t* data, std::size_t size) {
     std::vector<std::uint8_t> out;
     check(doc.save_to_memory(out), "P2-D: save_to_memory after invalid UTF-8");
     if (!out.empty()) {
-        docxlite::Document reopened;
+        ooxpress::Document reopened;
         check(reopened.open_from_memory(out), "P2-D: reopen after UTF-8 sanitization");
         check(is_strict_valid_utf8(reopened.get_text()), "P2-D: get_text is valid UTF-8");
     }
@@ -433,7 +433,7 @@ void fuzz_add_image_paths(const std::uint8_t* data, std::size_t size) {
     const auto suffix = static_cast<long long>(
         std::chrono::steady_clock::now().time_since_epoch().count());
     const std::filesystem::path tmp_dir =
-        std::filesystem::temp_directory_path() / std::format("docxlite_fuzz_img_{}", suffix);
+        std::filesystem::temp_directory_path() / std::format("ooxpress_fuzz_img_{}", suffix);
     std::error_code ec;
     std::filesystem::create_directories(tmp_dir, ec);
 
@@ -459,16 +459,16 @@ void fuzz_add_image_paths(const std::uint8_t* data, std::size_t size) {
         expect_valid = true;
     }
 
-    docxlite::Document doc;
+    ooxpress::Document doc;
     doc.add_paragraph("base");
     const std::size_t before = doc.paragraphs().size();
-    docxlite::Paragraph p = doc.add_image(target, 64.0, 64.0);
+    ooxpress::Paragraph p = doc.add_image(target, 64.0, 64.0);
     if (expect_valid) {
         check(p.is_valid(), "P2-E: valid file -> valid Paragraph");
         check(doc.paragraphs().size() == before + 1, "P2-E: valid file added exactly 1 paragraph");
     } else {
         check(!p, "P2-E: missing/empty file -> invalid Paragraph");
-        check(doc.last_error_code() == docxlite::ErrorCode::MediaReadFailed, "P2-E: MediaReadFailed");
+        check(doc.last_error_code() == ooxpress::ErrorCode::MediaReadFailed, "P2-E: MediaReadFailed");
         check(doc.paragraphs().size() == before, "P2-E: no extra empty paragraph on read error");
     }
 }
@@ -487,7 +487,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     return 0;
 }
 
-#ifndef DOCXLITE_LIBFUZZER_BUILD
+#ifndef OOXPRESS_LIBFUZZER_BUILD
 int main(int argc, char** argv) {
     if (argc > 1) {
         for (int i = 1; i < argc; ++i) {

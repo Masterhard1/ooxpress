@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "docxlite/export.hpp"
+#include "ooxpress/export.hpp"
 
-namespace docxlite {
+namespace ooxpress {
 
 // Detailed error codes for precise diagnostics
 enum class ErrorCode {
@@ -386,16 +386,16 @@ struct CoverPageData {
 // unit that includes windows.h failed to link. The old name was removed
 // (no compatibility alias — the macro would break it too)
 struct DocProperties {
-    std::string title = "DocxLite Document";
+    std::string title = "ooxpress Document";
     std::string subject;
-    std::string author = "DocxLite";
+    std::string author = "ooxpress";
     std::string keywords;
     std::string description;
-    std::string last_modified_by = "DocxLite";
+    std::string last_modified_by = "ooxpress";
     int revision = 1;
     std::string category;
-    std::string company = "DocxLite";
-    std::string application = "DocxLite";
+    std::string company = "ooxpress";
+    std::string application = "ooxpress";
     std::string app_version = "1.0";
     std::string created_iso8601;
     std::string modified_iso8601;
@@ -550,4 +550,4 @@ struct ShapeInfo {
 };
 
 
-} // namespace docxlite
+} // namespace ooxpress

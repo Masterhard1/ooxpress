@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -297,7 +297,7 @@ void Document::Impl::refresh_tables_of_contents() {
                     if (anchor.empty()) anchor = std::move(fallback_anchor);
                     if (anchor.empty()) {
                         const int bm_id = m_self->next_bookmark_id();
-                        anchor = std::format("_TocDocxLite{}", bm_id);
+                        anchor = std::format("_Tocooxpress{}", bm_id);
                         pugi::xml_node pPr = child.child("w:pPr");
                         pugi::xml_node bm_start = pPr
                             ? child.insert_child_after("w:bookmarkStart", pPr)
@@ -507,4 +507,4 @@ void Document::Impl::refresh_tables_of_contents() {
     }
 }
 
-} // namespace docxlite
+} // namespace ooxpress

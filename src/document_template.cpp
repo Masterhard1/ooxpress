@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace docxlite {
+namespace ooxpress {
 
 using namespace detail;
 
@@ -966,4 +966,4 @@ std::size_t Document::render_document(const TemplateContext& context) {
     return total_ops;
 }
 
-} // namespace docxlite
+} // namespace ooxpress
