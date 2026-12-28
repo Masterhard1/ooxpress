@@ -15,6 +15,7 @@
 #include <limits>
 #include <mutex>
 #include <system_error>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 
@@ -342,7 +343,19 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             props_node.append_child("ScaleCrop").text().set("false");
         }
         upsert_app_el("Application").text().set(m_properties.application.empty() ? "ooxpress" : m_properties.application.c_str());
-        upsert_app_el("AppVersion").text().set(m_properties.app_version.empty() ? "1.0" : m_properties.app_version.c_str());
+        // Desktop Word requires the "NN.NNNN" format (MS-OI29500) and refuses to open
+        // documents whose AppVersion does not match it (e.g. a semver string "0.1.0")
+        const auto is_word_app_version = [](std::string_view v) {
+            const std::size_t dot = v.find('.');
+            if (dot == std::string_view::npos || dot == 0 || dot + 1 + 4 != v.size()) return false;
+            const auto is_digits = [](std::string_view s) {
+                return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+            };
+            return is_digits(v.substr(0, dot)) && is_digits(v.substr(dot + 1));
+        };
+        const std::string_view app_version = m_properties.app_version.empty() ? std::string_view("1.0000")
+                                                                             : std::string_view(m_properties.app_version);
+        upsert_app_el("AppVersion").text().set(is_word_app_version(app_version) ? app_version : std::string_view("00.0000"));
         if (!find_child_by_local_name(props_node, "DocSecurity")) {
             props_node.append_child("DocSecurity").text().set(0);
         }

@@ -25,6 +25,7 @@ First public alpha release under the name **ooxpress** (the project was previous
 
 ### Fixed
 
+- `docProps/app.xml`: the default `AppVersion` ("0.1.0") and any custom value not matching the "NN.NNNN" pattern made desktop Word refuse to open the saved document (MS-OI29500). The default is now "1.0000", and non-conforming values are normalized to "00.0000" at save time.
 - OPC: case-insensitive part-name handling during comment sanitization and saving (removed comments no longer reappear in the archive; duplicate parts differing only in case are no longer created).
 - Document-ownership checks for `Paragraph` objects passed from another `Document` (footnotes, comments, hyperlinks, bookmarks, images, charts).
 - Protection against second-order template injection in table Mail Merge and DrawingML/VML.

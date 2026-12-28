@@ -396,7 +396,9 @@ struct DocProperties {
     std::string category;
     std::string company = "ooxpress";
     std::string application = "ooxpress";
-    std::string app_version = "0.1.0";
+    // Desktop Word requires the "NN.NNNN" format for AppVersion (MS-OI29500);
+    // a value like "0.1.0" makes Word refuse to open the saved document
+    std::string app_version = "1.0000";
     std::string created_iso8601;
     std::string modified_iso8601;
 };
