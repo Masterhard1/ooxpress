@@ -9,7 +9,7 @@
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#внутреннее-устройство-и-гарантии-надежности)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Status: alpha](https://img.shields.io/badge/status-0.1.0--alpha-orange.svg)](#статус-проекта)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.1--alpha-orange.svg)](#статус-проекта)
 
 [![English](https://img.shields.io/badge/README-English-6E7681.svg)](README.md)
 ![Русский](https://img.shields.io/badge/README-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-2E75B5.svg)
@@ -22,7 +22,7 @@
 
 ## Статус проекта
 
-**`0.1.0-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
+**`0.1.1-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
 
 <sub><em>Это ранняя alpha-версия. Разработчик не несёт ответственности за баги, потерю данных или любой ущерб от использования — используйте на свой страх и риск.</em></sub>
 
@@ -121,20 +121,20 @@ int main() {
 * Компилятор с поддержкой **C++20** и `<format>`: `GCC 13+`, `Clang 14+` (с libstdc++ 13+ или libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
 * **CMake** `3.20` или новее
 
-Сборка версии `0.1.0-alpha` проверена на GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207 и clang-cl 19.1.5.
+Сборка версии `0.1.1-alpha` проверена на GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207 и clang-cl 19.1.5.
 
 ### Готовые сборки (Windows x64)
 
-Готовые сборки **0.1.0-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha):
+Готовые сборки **0.1.1-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.1-alpha):
 
 | Компилятор | Тип библиотеки | Архив |
 | :--- | :--- | :--- |
-| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
-| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.1-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.1-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-shared.zip) |
 
-Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG.
+Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG.
 
 <details>
 <summary><strong>Сборка из исходников и запуск тестов</strong></summary>
@@ -688,7 +688,7 @@ ooxpress/
 │                               # test_windows_header.cpp и др.) и фаззинг-цели (tests/fuzz/)
 ├── vendor/                     # Встроенные зависимости: pugixml и miniz
 ├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
-├── CHANGELOG.md                # История изменений (0.1.0-alpha)
+├── CHANGELOG.md                # История изменений (0.1.1-alpha)
 └── LICENSE                     # Текст лицензии MIT
 ```
 

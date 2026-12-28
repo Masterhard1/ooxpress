@@ -9,7 +9,7 @@
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#internal-architecture--reliability-guarantees)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Status: alpha](https://img.shields.io/badge/status-0.1.0--alpha-orange.svg)](#project-status)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.1--alpha-orange.svg)](#project-status)
 
 ![English](https://img.shields.io/badge/README-English-2E75B5.svg)
 [![Русский](https://img.shields.io/badge/README-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-6E7681.svg)](README.ru.md)
@@ -22,7 +22,7 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ## Project Status
 
-**`0.1.0-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
+**`0.1.1-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
 <sub><em>This is early alpha software. The developer assumes no liability for bugs, data loss, or any damage caused by using it — use at your own risk.</em></sub>
 
@@ -121,20 +121,20 @@ How to link the library is described in [Installation](#installation); the [API 
 * **C++20** compiler with `<format>` support: `GCC 13+`, `Clang 14+` (with libstdc++ 13+ or libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
 * **CMake** `3.20` or newer
 
-The `0.1.0-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
+The `0.1.1-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
 
 ### Prebuilt Binaries (Windows x64)
 
-Prebuilt **0.1.0-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha) page:
+Prebuilt **0.1.1-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.1-alpha) page:
 
 | Compiler | Library type | Archive |
 | :--- | :--- | :--- |
-| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
-| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.1-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.1-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/ooxpress-0.1.1-alpha-windows-x64-mingw-gcc-shared.zip) |
 
-SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG.
+SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.1-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG.
 
 <details>
 <summary><strong>Build from source &amp; run the tests</strong></summary>
@@ -688,7 +688,7 @@ ooxpress/
 │                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration
-├── CHANGELOG.md                # Change history (0.1.0-alpha)
+├── CHANGELOG.md                # Change history (0.1.1-alpha)
 └── LICENSE                     # MIT License text
 ```
 

@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.1-alpha] — 2026-12-28
+
+Hotfix release for [0.1.0-alpha]: documents saved by the 0.1.0-alpha builds could not be opened by desktop Word. The 0.1.0-alpha binaries were superseded by this release instead of being rebuilt in place, so the old tag keeps pointing at the original (broken) artifacts.
+
+### Fixed
+
+- `docProps/app.xml`: the default `AppVersion` ("0.1.0") and any custom value not matching the "NN.NNNN" pattern made desktop Word refuse to open the saved document (MS-OI29500). The default is now "1.0000", and non-conforming values are normalized to "00.0000" at save time.
+
+### Added
+
+- `scripts/validate_docx_deep.py`: a deep diagnostic validator for `.docx` files (ZIP container integrity, OPC package rules, WordprocessingML consistency, desktop-Word strictness heuristics, and optional per-part XSD validation) with a severity-ranked report.
+
+### Changed
+
+- README: added an early-alpha disclaimer (use at your own risk).
+
 ## [0.1.0-alpha] — 2026-12-27
 
 First public alpha release under the name **ooxpress** (the project was previously named DocxLite). The public API may change before `1.0.0` is reached.
