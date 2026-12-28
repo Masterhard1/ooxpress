@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="428" height="128" viewBox="0 0 428 128" role="img" aria-label="OOXPRESS">
+  <title>OOXPRESS</title>
+  <defs>
+    <linearGradient id="tile" gradientUnits="userSpaceOnUse" x1="16" y1="16" x2="112" y2="112">
+      <stop offset="0" stop-color="#4F6DF5"/>
+      <stop offset="1" stop-color="#8E4EF6"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="132" y1="0" x2="212" y2="0">
+      <stop offset="0" stop-color="#4F6DF5"/>
+      <stop offset="1" stop-color="#8E4EF6"/>
+    </linearGradient>
+  </defs>
+  <!-- Icon: a document sheet with speed lines -->
+  <rect x="16" y="16" width="96" height="96" rx="24" fill="url(#tile)"/>
+  <g stroke="#FFFFFF" stroke-width="6" stroke-linecap="round">
+    <line x1="30" y1="45" x2="42" y2="45" opacity="0.7"/>
+    <line x1="24" y1="64" x2="42" y2="64"/>
+    <line x1="32" y1="83" x2="42" y2="83" opacity="0.55"/>
+  </g>
+  <path d="M56 31H81L96 46V93Q96 97 92 97H56Q52 97 52 93V35Q52 31 56 31Z" fill="#FFFFFF"/>
+  <path d="M81 31V42Q81 46 85 46H96Z" fill="#D9DFFF"/>
+  <!-- Wordmark -->
+  <text x="132" y="80" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="64" font-weight="700" textLength="280" lengthAdjust="spacingAndGlyphs"><tspan fill="url(#ink)">OO</tspan><tspan fill="#15181F">XPRESS</tspan></text>
+</svg>

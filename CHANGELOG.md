@@ -1,50 +1,50 @@
 # Changelog
 
-Все значимые изменения проекта фиксируются в этом файле. Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.0.0/), версионирование — по [Semantic Versioning](https://semver.org/lang/ru/).
+All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0-alpha] — 2026-12-27
 
-Первый публичный alpha-релиз под именем **ooxpress** (ранее проект назывался DocxLite). Публичный API может меняться до стабилизации версии `1.0.0`.
+First public alpha release under the name **ooxpress** (the project was previously named DocxLite). The public API may change before `1.0.0` is reached.
 
-### Добавлено
+### Added
 
-- Шаблонизатор: `Document::render_document(const TemplateContext&)` — условные блоки `{{#if ...}}` / `{{else}}` / `{{/if}}`, циклы по абзацам `{{#name}}...{{/name}}` и `{{#each name}}...{{/each}}`, подстановка изображений `{{image:key}}`, обработка и клонирование содержимого `w:sdt`.
-- Плавающие изображения `wp:anchor` (`ImageOptions::floating`, режимы `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText`, привязка и смещения) и автоопределение размеров PNG/JPEG (`detect_image_dimensions`, нулевые `width_px`/`height_px` в `ImageOptions`).
-- Многоуровневая нумерация `1.`, `1.1.`, `1.1.1.` и перезапуск нумерации списка (`set_multilevel_list`, `restart_list_numbering`, `w:lvlOverride`/`w:startOverride`).
-- Диаграммы со встроенной книгой `.xlsx` (`word/embeddings/*.xlsx`, связь `c:externalData`, кэшированные `c:strRef`/`c:numRef`).
-- Вложенные формулы OMML: слоты `add_fraction()`, `add_radical()`, `add_superscript()`, `add_subscript()`, `add_sub_superscript()`, `add_parentheses()`, `add_integral()`, `add_summation()`.
-- Новые тесты и фаззинг-цели для шаблонных блоков, плавающих изображений, нумерации, диаграмм с `.xlsx` и вложенных формул; примеры использования в `examples/`.
+- Template engine: `Document::render_document(const TemplateContext&)` — conditional blocks `{{#if ...}}` / `{{else}}` / `{{/if}}`, paragraph loops `{{#name}}...{{/name}}` and `{{#each name}}...{{/each}}`, image placeholders `{{image:key}}`, and processing/cloning of `w:sdt` content.
+- Floating images via `wp:anchor` (`ImageOptions::floating`, `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText` wrap modes, anchors and offsets) and PNG/JPEG header dimension auto-detection (`detect_image_dimensions`, zero `width_px`/`height_px` in `ImageOptions`).
+- Multilevel `1.`, `1.1.`, `1.1.1.` numbering and list numbering restart (`set_multilevel_list`, `restart_list_numbering`, `w:lvlOverride`/`w:startOverride`).
+- Charts with an embedded `.xlsx` workbook (`word/embeddings/*.xlsx`, the `c:externalData` relationship, cached `c:strRef`/`c:numRef`).
+- Nested OMML formulas: the `add_fraction()`, `add_radical()`, `add_superscript()`, `add_subscript()`, `add_sub_superscript()`, `add_parentheses()`, `add_integral()`, and `add_summation()` slots.
+- New tests and fuzzing targets for template blocks, floating images, numbering, charts with `.xlsx`, and nested formulas; usage examples in `examples/`.
 
-### Изменено
+### Changed
 
-- Переименование проекта DocxLite → ooxpress: пространство имён `ooxpress`, заголовки `include/ooxpress/`, цель CMake `ooxpress::ooxpress`, пакеты `ooxpress` в CMake/Conan/vcpkg/pkg-config.
-- Версия проекта — `0.1.0-alpha` (pre-release). Публичный API может меняться до `1.0.0`.
-- Vendored-библиотеки `pugixml` и `miniz` изолированы от публичного ABI и переименованы во внутренние символы, чтобы статическая линковка не конфликтовала с собственными копиями потребителя.
-- Тесты, примеры и бенчмарки по умолчанию собираются только в корневом проекте (`add_subdirectory()` подключает только библиотеку).
-- Документация (README.md, README.en.md) переработана: добавлены статус проекта, ограничения, модель потокобезопасности, актуальная таблица бенчмарков для GCC/Clang/MSVC/clang-cl.
+- Project rename DocxLite → ooxpress: the `ooxpress` namespace, headers under `include/ooxpress/`, the `ooxpress::ooxpress` CMake target, and the `ooxpress` CMake/pkg-config package names.
+- Project version is `0.1.0-alpha` (pre-release). The public API may change until `1.0.0`.
+- The vendored `pugixml` and `miniz` libraries are isolated from the public ABI and their internal symbols are renamed, so static linking does not collide with the consumer's own copies.
+- Tests, examples, and benchmarks are built by default only in the root project (`add_subdirectory()` pulls in the library alone).
+- Documentation (README.md, README.ru.md) reworked: project status, limitations, the thread-safety model, and an up-to-date benchmark table for GCC/Clang/MSVC/clang-cl.
 
-### Исправлено
+### Fixed
 
-- OPC: регистронезависимая обработка имён частей при санитизации комментариев и сохранении (удалённые комментарии не возвращаются в архив; дубликаты частей по регистру не создаются).
-- Проверка принадлежности документа при передаче `Paragraph` из другого `Document` (сноски, комментарии, гиперссылки, закладки, изображения, диаграммы).
-- Защита от повторного раскрытия шаблонных подстановок (second-order template injection) в табличном Mail Merge и DrawingML/VML.
-- Корректная загрузка диаграмм и изображений вторичных частей (колонтитулы, сноски, комментарии), пути `.rels` для частей во вложенных каталогах.
-- Защита от Use-After-Free: инвалидация обёрток при структурных удалениях узлов и сброс кэша структуры таблиц.
-- Устранена гонка данных в `Document::last_error_code()` (атомарный `ErrorCode`).
-- Тексты со встроенным `\0` отклоняются до мутации DOM и выделения идентификаторов.
-- Строгие предупреждения: сборка с `-Werror` / `/W4 /WX` на GCC, Clang, MSVC и clang-cl; исправлены `C4099` и несовпадения типов.
-- Исправлены рецепт Conan 2, параметры CMake и переносимость `ooxpress.pc` при установке через `--prefix`.
-- Исправлен порядок выбора XSD-схемы для `.rels` в `scripts/validate_docx.py`.
-- Текстовые поля и векторные фигуры записываются как VML (`w:pict`), а не `wps:wsp`: документы с ними проходят XSD-валидацию ECMA-376; чтение документов с ранее созданной разметкой `wps` сохранено.
-- Устранены дубликаты `w:numId`/`w:abstractNumId` при насыщении счётчиков до `INT_MAX` (`restart_list_numbering`, `ensure_list_definition`).
-- XML-части в UTF-16 отклоняются с понятной ошибкой `XmlParseError` вместо `InvalidDocumentStructure`.
-- Неизвестные записи ZIP с ведущим `/` больше не копируются в сохраняемый пакет.
-- В CI добавлена валидация примеров по XSD-схемам ECMA-376 (`scripts/fetch_xsd.py` + `validate_docx.py --xsd-dir`).
+- OPC: case-insensitive part-name handling during comment sanitization and saving (removed comments no longer reappear in the archive; duplicate parts differing only in case are no longer created).
+- Document-ownership checks for `Paragraph` objects passed from another `Document` (footnotes, comments, hyperlinks, bookmarks, images, charts).
+- Protection against second-order template injection in table Mail Merge and DrawingML/VML.
+- Correct loading of charts and images of secondary parts (headers/footers, footnotes, comments); `.rels` paths for parts located in nested directories.
+- Use-After-Free protection: wrapper invalidation on structural node removals and table-structure cache resets.
+- Fixed a data race in `Document::last_error_code()` (atomic `ErrorCode`).
+- Text with an embedded `\0` is rejected before DOM mutations and identifier allocation.
+- Strict warnings: the build is clean with `-Werror` / `/W4 /WX` on GCC, Clang, MSVC, and clang-cl; fixed `C4099` and type mismatches.
+- Fixed CMake package parameters and the portability of `ooxpress.pc` when installed via `--prefix`.
+- Fixed the XSD schema selection order for `.rels` in `scripts/validate_docx.py`.
+- Text boxes and vector shapes are now written as VML (`w:pict`) instead of `wps:wsp`: documents containing them pass ECMA-376 XSD validation; reading documents with previously written `wps` markup is preserved.
+- Fixed duplicate `w:numId`/`w:abstractNumId` entries when counters saturate towards `INT_MAX` (`restart_list_numbering`, `ensure_list_definition`).
+- XML parts in UTF-16 are rejected with a clear `XmlParseError` instead of `InvalidDocumentStructure`.
+- Unknown ZIP entries with a leading `/` are no longer copied into the saved package.
+- CI now validates the examples against the ECMA-376 XSD schemas (`scripts/fetch_xsd.py` + `validate_docx.py --xsd-dir`).
 
-### Известные ограничения
+### Known Limitations
 
-- XML-части в кодировке UTF-16 при открытии не поддерживаются (`ErrorCode::XmlParseError`).
-- Блочные маркеры шаблонизатора (`{{#if ...}}`, `{{else}}`, `{{/if}}`, `{{#name}}`) должны занимать весь абзац; циклы по абзацам не работают внутри таблиц.
-- `save()` без аргумента пишет в путь, открытый через `open(path)`; после `create_empty()`/`open_from_memory()` путь нужно передавать явно.
+- XML parts in UTF-16 encoding are not supported on open (`ErrorCode::XmlParseError`).
+- Block template markers (`{{#if ...}}`, `{{else}}`, `{{/if}}`, `{{#name}}`) must occupy an entire paragraph; paragraph loops do not run inside tables.
+- `save()` without an argument writes to the path opened via `open(path)`; after `create_empty()`/`open_from_memory()` the path must be passed explicitly.
 
-Подробнее — в разделах «Ограничения и модель потокобезопасности» (README.md) / «Limitations & Thread-Safety» (README.en.md).
+See also the «Limitations & Thread-Safety» sections in README.md / README.ru.md.

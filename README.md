@@ -1,181 +1,221 @@
-# ooxpress
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo-light.svg" alt="ooxpress" width="400">
+</picture>
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B)](https://isocpp.org/)
+[![Compilers](https://img.shields.io/badge/Compilers-MSVC%20%7C%20GCC%20%7C%20Clang%20%7C%20clang--cl-5C2D91.svg)](#installation)
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#внутреннее-устройство-и-гарантии-надежности)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#internal-architecture--reliability-guarantees)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Status: alpha](https://img.shields.io/badge/status-0.1.0--alpha-orange.svg)](#статус-проекта)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.0--alpha-orange.svg)](#project-status)
 
-**Русский** | [English](README.en.md)
+![English](https://img.shields.io/badge/README-English-2E75B5.svg)
+[![Русский](https://img.shields.io/badge/README-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-6E7681.svg)](README.ru.md)
 
-**ooxpress** — это высокопроизводительная, самодостаточная модульная C++20 библиотека для создания, чтения, интроспекции, шаблонизации (Mail Merge) и модификации документов Microsoft Word (`.docx`) напрямую на уровне спецификации **ECMA-376 (Office Open XML)**.
+</div>
 
-Библиотека не требует внешних системных зависимостей, COM-автоматизации или установленного Microsoft Office. Всё необходимое для работы с XML DOM (`pugixml`) и ZIP-контейнерами Open Packaging Conventions (`miniz`) встроено в исходное дерево проекта и полностью изолировано от публичного ABI за идиомой PIMPL.
+**ooxpress** is a high-performance, self-contained, modular C++20 library for creating, reading, introspecting, templating (Mail Merge), and modifying Microsoft Word (`.docx`) documents directly at the **ECMA-376 (Office Open XML)** specification level.
 
-## Статус проекта
+It requires zero external system dependencies, no COM automation, and no installed Microsoft Office. Everything needed for fast XML DOM manipulation (`pugixml`) and Open Packaging Conventions ZIP archiving (`miniz`) is vendored directly inside the source tree and strictly isolated behind a clean PIMPL ABI boundary.
 
-**`0.1.0-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
+## Project Status
 
-## Скачать
+**`0.1.0-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
-Готовые сборки **0.1.0-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha):
+<details>
+<summary><strong>Table of Contents</strong></summary>
 
-| Компилятор | Тип библиотеки | Архив |
-| :--- | :--- | :--- |
-| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
-| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+1. [Project Status](#project-status)
+2. [Quick Start](#quick-start)
+3. [Why ooxpress?](#why-ooxpress)
+4. [Feature Matrix](#feature-matrix)
+5. [Installation](#installation)
+6. [API Guide](#api-guide)
+   - [1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata](#1-document-lifecycle-disk-in-memory-zero-copy--metadata)
+   - [2. Template Engine (Mail Merge) & Split-Run Coalescing](#2-template-engine-mail-merge--split-run-coalescing)
+   - [3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)](#3-page-geometry-margins-borders--multi-section-management-section)
+   - [4. Headers, Footers, Page Numbering, TOC, Cover Pages & Watermarks](#4-headers-footers-page-numbering-toc-cover-pages--watermarks)
+   - [5. Typography, Custom Styles, Hyperlinks, Bookmarks & Lists](#5-typography-custom-styles-hyperlinks-bookmarks--lists)
+   - [6. Footnotes, Endnotes, Comments & Revision Sanitization](#6-footnotes-endnotes-comments--revision-sanitization)
+   - [7. Tables Pro: Grid Layout, Cell Merging & Dynamic Rows](#7-tables-pro-grid-layout-cell-merging--dynamic-rows)
+   - [8. Office Math ML (OMML) Equations](#8-office-math-ml-omml-equations)
+   - [9. Images, Vector Shapes, TextBoxes & Native Charts](#9-images-vector-shapes-textboxes--native-charts)
+7. [Performance Benchmarks](#performance-benchmarks)
+8. [Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling](#security-hardening-zip-bomb--path-traversal-protection--error-handling)
+9. [Internal Architecture & Reliability Guarantees](#internal-architecture--reliability-guarantees)
+10. [Limitations & Thread-Safety](#limitations--thread-safety)
+11. [Repository Layout](#repository-layout)
+12. [License](#license)
 
-Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG. Архивы исходников на странице релиза не содержат тестов, фаззеров, бенчмарков и рецептов vcpkg/Conan.
+</details>
 
----
+## Quick Start
 
-## Оглавление
+```cpp
+#include <ooxpress/ooxpress.hpp>
 
-1. [Ключевые преимущества](#ключевые-преимущества)
-2. [Матрица возможностей](#матрица-возможностей)
-3. [Сборка, установка и подключение к проекту](#сборка-установка-и-подключение-к-проекту)
-4. [Подробное руководство по API](#подробное-руководство-по-api)
-   - [1. Жизненный цикл документа: диск, память (Zero-Copy) и метаданные](#1-жизненный-цикл-документа-диск-память-zero-copy-и-метаданные)
-   - [2. Шаблонизатор (Mail Merge) и склейка разорванных тегов](#2-шаблонизатор-mail-merge-и-склейка-разорванных-тегов)
-   - [3. Геометрия страницы, поля, рамки и управление разделами (`Section`)](#3-геометрия-страницы-поля-рамки-и-управление-разделами-section)
-   - [4. Колонтитулы, нумерация, оглавление (TOC), титульные листы и подложки](#4-колонтитулы-нумерация-оглавление-toc-титульные-листы-и-подложки)
-   - [5. Абзацы, пользовательские стили, гиперссылки, закладки и списки](#5-абзацы-пользовательские-стили-гиперссылки-закладки-и-списки)
-   - [6. Сноски, концевые сноски, комментарии и очистка ревизий](#6-сноски-концевые-сноски-комментарии-и-очистка-ревизий)
-   - [7. Таблицы Pro: сетка, слияние ячеек и динамические строки](#7-таблицы-pro-сетка-слияние-ячеек-и-динамические-строки)
-   - [8. Математические формулы Office Math ML (OMML)](#8-математические-формулы-office-math-ml-omml)
-   - [9. Изображения, векторные фигуры, TextBox и диаграммы](#9-изображения-векторные-фигуры-textbox-и-диаграммы)
-5. [Безопасность (защита от ZIP-бомб и Path Traversal) и обработка ошибок](#безопасность-защита-от-zip-бомб-и-path-traversal-и-обработка-ошибок)
-6. [Бенчмарки производительности](#бенчмарки-производительности)
-7. [Внутреннее устройство и гарантии надежности](#внутреннее-устройство-и-гарантии-надежности)
-8. [Структура репозитория](#структура-репозитория)
+#include <cstdio>
+#include <format>
+#include <string>
 
----
+int main() {
+    ooxpress::Document doc;
+    doc.create_empty();
 
-## Ключевые преимущества
+    auto title = doc.add_paragraph("Quarterly Report");
+    title.set_heading_level(1);
+    doc.add_paragraph("Generated by ooxpress — no Office, no COM, no external dependencies.");
 
-* **Современный C++20 и чистый ABI**: активное использование `std::format`, `<concepts>`, `std::span`, `std::string_view`, прозрачного гетерогенного поиска (`TransparentStringHash`) и строгой изоляции заголовков (`XmlNodeHandle` не протекает типами `pugixml` или `miniz` в пользовательский код).
-* **Защита от Use-After-Free**: обертки `Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox` и `Equation` связаны с документом через косвенный якорь `DocumentAnchorPtr`, который переживает `std::move(Document)`, автоматически инвалидирует старые дескрипторы при переоткрытии документа и при структурных удалениях (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, `set_text` с удалением поддеревьев): обёртка удалённого узла возвращает `is_valid() == false`.
-* **Соответствие XSD-схемам ECMA-376**: для корректной обработки документа настольным Microsoft Word важен строгий порядок дочерних элементов (`xsd:sequence`) внутри `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>` и `docProps/app.xml`. `ooxpress` автоматически сортирует узлы по схеме и поддерживает обязательные инварианты контейнеров. Генерируемые документы, включая текстовые поля и векторные фигуры (они записываются как VML `w:pict`/`v:shape`), проходят валидацию по официальным XSD-схемам ECMA-376 5th edition Transitional.
-* **Встроенный движок шаблонизации (Mail Merge)**: автоматическая нормализация и склейка плейсхолдеров `{{key}}`, разорванных Word на несколько `<w:r>` и `<w:proofErr/>`, а также клонирование строк таблиц по блочным тегам `{{#items}}...{{/items}}` с перегенерацией идентификаторов `wp:docPr`, `pic:cNvPr` и закладок в каждой копии, чтобы идентификаторы оставались уникальными в пределах документа.
-* **Корректный Round-Trip для файлов Word**: `toggle`-флаги с явным `w:val="0"/"false"` включаются сеттерами, списки используют `numId` из `word/numbering.xml` открытого документа, метаданные не затираются значениями по умолчанию, внешние (`TargetMode="External"`) ресурсы не мешают сохранению.
-* **Работа в памяти и ленивый медиа-стриминг (Zero-RAM Streaming)**: поддержка открытия и сохранения `.docx` напрямую в буферы оперативной памяти (`std::span` / `std::vector<std::byte>`), а также прямая потоковая перекачка бинарных медиафайлов из исходного архива в целевой без распаковки в RAM.
+    auto tbl = doc.add_table(2, 2);
+    tbl.cell(0, 0).set_text("Quarter", {.bold = true});
+    tbl.cell(0, 1).set_text("Revenue", {.bold = true});
+    tbl.cell(1, 0).set_text("Q4");
+    tbl.cell(1, 1).set_text("$1.2M");
 
----
+    if (!doc.save("report.docx")) {
+        const std::string err = std::format("Save error: {}\n", doc.last_error());
+        std::fwrite(err.data(), 1, err.size(), stderr);
+        return 1;
+    }
+    return 0;
+}
+```
 
-## Матрица возможностей
+How to link the library is described in [Installation](#installation); the [API Guide](#api-guide) covers the rest — Mail Merge, sections, headers/footers, TOC, tables, equations, images, charts and more.
 
-| Модуль | Поддерживаемая функциональность |
+## Why ooxpress?
+
+* **Modern C++20 & Clean Public ABI**: Built with `std::format`, `<concepts>`, `std::span`, `std::string_view`, C++20 heterogeneous lookup (`TransparentStringHash`), and pointer-sized `XmlNodeHandle` wrappers—neither `pugixml` nor `miniz` ever leak into user translation units.
+* **Use-After-Free Protection**: Lightweight wrappers (`Paragraph`, `Table`, `Section`, `HeaderFooter`, `TextBox`, `Equation`) track their owning `Document` via an indirect heap anchor (`DocumentAnchorPtr`) that survives `std::move(Document)`, automatically invalidates stale handles when a document is reopened, and detects structural deletions (`remove_table`, `remove_paragraph`, `remove_row`, `clear`, subtree-removing `set_text`): a wrapper whose node was removed reports `is_valid() == false`.
+* **ECMA-376 XSD Conformance**: Desktop Microsoft Word relies on strict `xsd:sequence` ordering inside `<w:rPr>`, `<w:pPr>`, `<w:tcPr>`, `<w:trPr>`, `<w:tblPr>`, `<w:sectPr>`, `<w:settings>`, and `docProps/app.xml`. `ooxpress` automatically sorts child elements and enforces container invariants. Generated documents, including text boxes and vector shapes (emitted as VML `w:pict`/`v:shape`), validate against the official ECMA-376 5th edition Transitional XSD schemas.
+* **Resilient Mail Merge Engine**: Automatically heals placeholders (`{{client_name}}`) split across multiple `<w:r>` nodes by Word's spellchecker (`<w:proofErr/>`) and revision tracking (`w:rsidR`), and clones table rows via `{{#block}}...{{/block}}` markers, regenerating `wp:docPr`, `pic:cNvPr`, and bookmark IDs in every copy so that IDs stay unique within the document.
+* **Faithful Round-Trip for Word Files**: Setters enable toggle flags that carry an explicit `w:val="0"/"false"`, lists reuse `numId` values from the opened document's `word/numbering.xml`, metadata is never overwritten with defaults, and external (`TargetMode="External"`) resources do not break saving.
+* **In-Memory I/O & Zero-RAM Media Streaming**: Open and save `.docx` packages directly in memory buffers (`std::span` / `std::vector<std::byte>`), and stream untouched media binaries directly from source to destination archives during round-trip editing without inflating them in RAM.
+
+## Feature Matrix
+
+<details>
+<summary><strong>Supported capabilities by module</strong></summary>
+
+| Module | Supported Capabilities |
 | :--- | :--- |
-| **Ввод-вывод и пакет OPC** | Чтение и запись на диск (с атомарным переименованием `.tmp`) и в оперативную память (`open_from_memory`, `save_to_memory`); метаданные `docProps/core.xml` и `docProps/app.xml` (связи на них добавляются в `_rels/.rels` при сохранении); настраиваемые лимиты безопасности `SecurityLimits`; при ошибке записи временного файла (например, переполнение диска) целевой файл остается нетронутым. |
-| **Страница и разделы (`Section`)** | Форматы `A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive` и пользовательские размеры; ориентация `Portrait` / `Landscape` (явный атрибут `w:orient`, а при его отсутствии — по соотношению сторон `w > h`, как пишут сторонние генераторы); разрывы разделов (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); многоколоночная верстка; цвет фона страницы и рамки листа; интроспекция всех разделов документа. |
-| **Колонтитулы, TOC и подложки** | Независимые колонтитулы `Default`, `FirstPage`, `EvenPages` для каждого раздела; поля `PAGE` и `NUMPAGES`; автособираемое оглавление (`TOC \o "1-N"`, с пересчетом при `save()` и учетом `Continuous`-разрывов разделов); 5 стилей титульных страниц (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML-водяные знаки (`Diagonal`, `Horizontal`) во всех разделах документа. |
-| **Типографика, стили и списки** | Управление `word/styles.xml` (`set_default_font`, пользовательские стили абзацев и символов `add_style` в порядке XSD-схемы `CT_Style`); шрифты, кегль, HEX-цвета, `ThemeColor`, жирный, курсив, подчеркивание, зачеркивание, индексы, маркер, заливка, границы, интервалы, отступы (включая отрицательные), контроль потока (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые списки (`set_list`, `set_multilevel_list` с нумерацией `1.`, `1.1.`, `1.1.1.`, `restart_list_numbering` через `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` с опорой на `word/numbering.xml` документа); безопасный ввод текста: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` нормализуется, управляющие символы, недопустимые в XML 1.0, удаляются на входе и при сериализации пакета, а текст со встроенным `\0` отклоняется с `ErrorCode::InvalidArgument`. |
-| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#block}}...{{/block}}`) и комбинированный `render_template`; полный проход `render_document(TemplateContext)`: условные блоки `{{#if ...}}...{{else}}...{{/if}}`, циклы по абзацам вне таблиц (`{{#name}}...{{/name}}` и `{{#each name}}...{{/each}}`), подстановка изображений `{{image:key}}`, обработка и клонирование содержимого `w:sdt`; ключи `{{key}}` и fallback-виды `$key` / `%key` / `@key`; подстановка в `DrawingML`/`VML` (`a:t`, `v:textpath`); склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях. |
-| **Ссылки, сноски и рецензирование** | Внешние и внутренние гиперссылки (`w:hyperlink`), закладки (`w:bookmarkStart`/`End`), постраничные сноски (`word/footnotes.xml`), концевые сноски (`word/endnotes.xml`), комментарии (`word/comments.xml`) и санитизация ревизий (`accept_all_revisions_and_strip_comments`) в теле, колонтитулах, сносках и концевых сносках; сноска/концевая сноска/комментарий может быть поставлена в любой абзац документа — включая абзацы внутри ячеек таблиц, текстовых полей и колонтитулов. |
-| **Таблицы Pro** | Управление сеткой `<w:tblGrid>`, ширина в `dxa` и процентах (`pct`), горизонтальное (`gridSpan`), вертикальное (`vMerge`) и прямоугольное (`merge_range`) слияние ячеек с проверкой выравнивания по сетке (таблица не портится при неверном диапазоне; слияния не бросают исключений даже при переполнении диапазона, а после слияния или удаления строки осиротевших `<w:vMerge/>` не остаётся — цепочки автоматически получают новое начало); вставка и удаление строк (`insert_row` при отсутствии создаёт `<w:tblGrid>`, `remove_row` всегда оставляет минимум одну строку) с автопересчетом `vMerge` по логическим колонкам; повторяющиеся шапки (`tblHeader`), высота строк, поля и границы ячеек. |
-| **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, радикалы $n$-й степени, верхние и нижние индексы, скобки, определенные интегралы, суммы и матрицы $N \times M$; вложенные структуры произвольной глубины (дробь в радикале, степень в числителе, формула в пределах интеграла/суммы, скобки с выражениями). |
-| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); автоопределение размеров PNG/JPEG по заголовку (`detect_image_dimensions`, нулевые `width_px`/`height_px` в `ImageOptions`); плавающие изображения `wp:anchor` (`ImageOptions::floating`, режимы `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText`, привязка и смещения); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) со встроенной книгой `.xlsx` (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) и чтением данных. |
+| **I/O & OPC Package** | Atomic disk save (via `.tmp` rename) and in-memory I/O (`open_from_memory`, `save_to_memory`); package metadata (`docProps/core.xml` and `docProps/app.xml`, with relationships added to `_rels/.rels` on save); configurable `SecurityLimits`; if the temporary file cannot be fully written (e.g. disk full), the existing target file is left untouched. |
+| **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations (explicit `w:orient` attribute; when absent, inferred from the `w > h` aspect ratio as written by third-party generators); section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
+| **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`, rebuilt on `save()` with correct handling of `Continuous` section breaks); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`) applied to every section. |
+| **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list`, `set_multilevel_list` with `1.`, `1.1.`, `1.1.1.` numbering, `restart_list_numbering` via `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` driven by the document's `word/numbering.xml`); safe text input: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` normalized, control characters invalid in XML 1.0 stripped at input and during package serialization, and text with an embedded `\0` rejected with `ErrorCode::InvalidArgument`. |
+| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), `render_template`, and the full `render_document(TemplateContext)` pass: `{{#if ...}}...{{else}}...{{/if}}` conditionals, paragraph block loops outside tables (`{{#name}}...{{/name}}` and `{{#each name}}...{{/each}}`), `{{image:key}}` image placeholders, and `w:sdt` content controls (processed/cloned as a whole); `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
+| **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes; a footnote/endnote/comment anchor may be any paragraph of the document — including paragraphs inside table cells, text boxes, and headers/footers. |
+| **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table; merges never throw even on out-of-range overflow, and after merging or row removal no orphaned `<w:vMerge/>` remains — broken chains automatically get a new restart); dynamic row insertion/removal (`insert_row` creates a missing `<w:tblGrid>`, `remove_row` always keeps at least one row) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
+| **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices; arbitrarily nested structures (fractions inside radicals, powers inside numerators, expressions inside integral/summation limits, delimiters with structured content). |
+| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); PNG/JPEG header dimension auto-detection (`detect_image_dimensions`, zero `width_px`/`height_px` in `ImageOptions`); floating `wp:anchor` images (`ImageOptions::floating`, `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText` wrap modes, anchors and offsets); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with embedded `.xlsx` workbooks (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) and data extraction. |
 
----
+</details>
 
-## Сборка, установка и подключение к проекту
+## Installation
 
-### Требования
-* Компилятор с поддержкой **C++20** и `<format>`: `GCC 13+`, `Clang 14+` (с libstdc++ 13+ или libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
-* **CMake** `3.20` или новее
+### Requirements
+* **C++20** compiler with `<format>` support: `GCC 13+`, `Clang 14+` (with libstdc++ 13+ or libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
+* **CMake** `3.20` or newer
 
-Сборка версии `0.1.0-alpha` проверена на GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207 и clang-cl 19.1.5.
+The `0.1.0-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
 
-### Сборка и запуск тестов
+### Prebuilt Binaries (Windows x64)
+
+Prebuilt **0.1.0-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.0-alpha) page:
+
+| Compiler | Library type | Archive |
+| :--- | :--- | :--- |
+| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/ooxpress-0.1.0-alpha-windows-x64-mingw-gcc-shared.zip) |
+
+SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.0-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG.
+
+<details>
+<summary><strong>Build from source &amp; run the tests</strong></summary>
+
 ```bash
 git clone https://github.com/Masterhard1/ooxpress.git
 cd ooxpress
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_TESTS=ON -DOOXPRESS_BUILD_EXAMPLES=ON
 cmake --build build --parallel
 
-# Запуск модульных и интеграционных тестов
+# Run the modular unit and round-trip test suite
 ctest --test-dir build --output-on-failure
 ```
 
-### Сборка и запуск бенчмарков
-Бенчмарки (`benchmarks/benchmark_ooxpress.cpp`) собираются опцией `OOXPRESS_BUILD_BENCHMARKS` (по умолчанию включена при сборке корневого проекта) и не входят в `ctest` — это отдельная цель для ручных замеров:
+</details>
 
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON
-cmake --build build --target benchmark_ooxpress --parallel
+### Linking with CMake (`find_package` or `add_subdirectory`)
 
-# Аргумент — число прогонов на сценарий (по умолчанию 3, выводится лучший результат)
-./build/benchmark_ooxpress 5
-```
-
-Замеры имеют смысл только в Release-сборке: в Debug кэш структуры таблиц дополнительно сверяется с DOM (отладочная проверка консистентности), и время операций не показательно.
-
-### Установка и подключение через CMake (`find_package` или `add_subdirectory`)
 ```bash
 cmake --install build --prefix /usr/local
 ```
-В вашем `CMakeLists.txt`:
+In your `CMakeLists.txt`:
 ```cmake
-# Вариант 1: через установленный пакет (CMake Config / vcpkg / Conan)
+# Option 1: Installed package (CMake Config)
 find_package(ooxpress CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE ooxpress::ooxpress)
+target_link_libraries(your_target PRIVATE ooxpress::ooxpress)
 
-# Вариант 2: встраивание исходников в подкаталог проекта.
-# При подключении через add_subdirectory тесты, примеры и бенчмарки по умолчанию
-# не собираются (опции OOXPRESS_BUILD_TESTS / OOXPRESS_BUILD_EXAMPLES /
-# OOXPRESS_BUILD_BENCHMARKS по умолчанию включены только в корневом проекте)
+# Option 2: Vendored source tree.
+# When included via add_subdirectory, tests, examples and benchmarks are not built
+# by default (OOXPRESS_BUILD_TESTS / OOXPRESS_BUILD_EXAMPLES /
+# OOXPRESS_BUILD_BENCHMARKS default to ON only in the root project)
 add_subdirectory(external/ooxpress)
-target_link_libraries(my_app PRIVATE ooxpress::ooxpress)
+target_link_libraries(your_target PRIVATE ooxpress::ooxpress)
 ```
 
----
+## API Guide
 
-## Подробное руководство по API
+All snippets assume the umbrella header `#include <ooxpress/ooxpress.hpp>`.
 
-Подключите единый зонтичный заголовок:
-```cpp
-#include <ooxpress/ooxpress.hpp>
-```
+<details>
+<summary><strong>1. Document lifecycle</strong></summary>
 
-### 1. Жизненный цикл документа: диск, память (Zero-Copy) и метаданные
+### 1. Document Lifecycle: Disk, In-Memory (Zero-Copy) & Metadata
 
 ```cpp
 ooxpress::Document doc;
 doc.create_empty();
 
-// Настройка метаданных пакета (docProps/core.xml и docProps/app.xml).
-// Структура называется DocProperties: прежнее имя DocumentProperties удалено из-за конфликта
-// с одноимённым макросом winspool.h / windows.h
+// Configure package metadata (docProps/core.xml and docProps/app.xml).
+// The struct is named DocProperties: the old DocumentProperties name was removed due to
+// a conflict with the same-named winspool.h / windows.h macro
 doc.set_properties({
-    .title = "Технический отчет",
-    .subject = "Спецификация ECMA-376",
-    .author = "Инженерный отдел",
+    .title = "Architecture Report",
+    .subject = "ECMA-376 Specification",
+    .author = "Systems Engineering",
     .keywords = "C++20, OpenXML, DOCX",
     .revision = 3,
     .company = "ooxpress Engineering"
 });
 
-// Сохранение в оперативную память без обращения к диску
+// Serialize directly into a memory buffer without touching disk
 std::vector<std::byte> archive_bytes;
 doc.save_to_memory(archive_bytes);
 
-// Открытие из памяти с перемещением буфера (Zero-Copy move)
+// Open from memory using zero-copy move semantics
 ooxpress::Document doc_in_ram;
 if (doc_in_ram.open_from_memory(std::move(archive_bytes))) {
     std::string full_text = doc_in_ram.get_text();
 }
 
-// Атомарное сохранение на диск (через временный файл .tmp)
+// Save atomically to disk (writes to a temporary .tmp file first)
 doc_in_ram.save("report.docx");
 ```
 
----
+</details>
 
-### 2. Шаблонизатор (Mail Merge) и склейка разорванных тегов
+<details>
+<summary><strong>2. Template engine (Mail Merge)</strong></summary>
 
-При редактировании шаблона в настольном Word плейсхолдер вида `{{customer_name}}` часто разбивается на несколько узлов `<w:r>` из-за маркеров проверки орфографии `<w:proofErr/>` и идентификаторов сессий `w:rsidR`. `ooxpress` автоматически нормализует раны и выполняет пакетную замену за один проход:
+### 2. Template Engine (Mail Merge) & Split-Run Coalescing
+
+Desktop Word frequently fragments template tags like `{{customer_name}}` across multiple `<w:r>` nodes due to `<w:proofErr/>` markers and `w:rsidR` attributes. `ooxpress` coalesces adjacent runs and replaces placeholders in a single pass:
 
 ```cpp
 ooxpress::Document doc;
@@ -183,52 +223,55 @@ doc.open("invoice_template.docx");
 
 std::unordered_map<std::string, std::string> global_fields = {
     {"{{invoice_no}}", "DL-2026/1107"},
-    {"{{customer_name}}", "АО «ТехноПром»"},
-    {"{{shipping_address}}", "119021, г. Москва\nул. Строителей, д. 15\nофис 404"} // '\n' -> <w:br/>
+    {"{{customer_name}}", "Acme Technologies Ltd."},
+    {"{{shipping_address}}", "742 Evergreen Terrace\nSuite 404\nSpringfield"} // '\n' -> <w:br/>
 };
 
-// Строки таблицы, помеченные тегами {{#items}} ... {{/items}}, автоматически клонируются
+// Table rows wrapped in {{#items}} ... {{/items}} are automatically cloned and populated
 std::vector<ooxpress::TemplateRowData> item_rows = {
-    {{"idx", "1"}, {"title", "Лицензия Enterprise Server"}, {"qty", "2"}, {"price", "240 000 ₽"}},
-    {{"idx", "2"}, {"title", "Модуль Tables Pro"},          {"qty", "1"}, {"price", "95 000 ₽"}}
+    {{"idx", "1"}, {"title", "ooxpress Enterprise Server"}, {"qty", "2"}, {"price", "$2,400.00"}},
+    {{"idx", "2"}, {"title", "Tables Pro Reporting Module"}, {"qty", "1"}, {"price", "$950.00"}}
 };
 
 doc.render_template(global_fields, {{"items", item_rows}});
 doc.save("invoice_filled.docx");
 ```
 
-Внутри блока данные одной строки подставляются и в текст абзацев, и в надписи DrawingML/VML (`<a:t>`, `v:textpath/@string`). Ключи записи записываются в виде `{{key}}` либо `key`; для ключей вида `$key`, `%key`, `@key` дополнительно выполняется замена подстроки без фигурных скобок, причем независимо от того, сработали ли в абзаце `{{...}}`-плейсхолдеры. Клонированные строки получают уникальные `wp:docPr/@id`, `pic:cNvPr/@id` и пары `w:bookmarkStart`/`w:bookmarkEnd`; глобальная замена их не затрагивает, поэтому данные строки не могут повторно сработать как шаблон.
+Inside a block, row data is substituted both into paragraph text and into DrawingML/VML text (`<a:t>`, `v:textpath/@string`). Row keys may be written as `{{key}}` or plain `key`; keys of the form `$key`, `%key`, `@key` are additionally matched as bare substrings, independently of whether any `{{...}}` placeholder fired in the same paragraph. Cloned rows receive unique `wp:docPr/@id`, `pic:cNvPr/@id`, and `w:bookmarkStart`/`w:bookmarkEnd` pairs, and global replacements skip them, so row data can never be re-evaluated as a template.
 
-Расширенный проход `render_document(const TemplateContext&)` добавляет условные блоки, циклы по абзацам, картинки и работу с `w:sdt`:
+The extended `render_document(const TemplateContext&)` pass adds conditionals, paragraph loops, image placeholders, and `w:sdt` handling:
 
 ```cpp
 ooxpress::TemplateContext ctx;
-ctx.replacements = {{"{{customer_name}}", "АО «ТехноПром»"}};
-ctx.conditions = {{"is_vip", true}};                 // также поддерживается {{#if !flag}} и значения из replacements
+ctx.replacements = {{"{{customer_name}}", "TechnoProm LLC"}};
+ctx.conditions = {{"is_vip", true}};                 // {{#if !flag}} and replacements fallback are supported too
 
-// Блок абзацев вне таблиц: {{#rows}} ... {{/rows}} (или {{#each rows}} ... {{/each}})
+// Paragraph block loop outside tables: {{#rows}} ... {{/rows}} (or {{#each rows}} ... {{/each}})
 ctx.paragraph_blocks["rows"] = {
-    {{"title", "Сервер"}, {"qty", "2"}},
-    {{"title", "Коммутатор"}, {"qty", "1"}}
+    {{"title", "Server"}, {"qty", "2"}},
+    {{"title", "Switch"}, {"qty", "1"}}
 };
 
-// Подстановка изображения по плейсхолдеру {{image:logo}}
+// Image placeholder {{image:logo}}
 ooxpress::TemplateImage logo;
-logo.path = "logo.png";                              // или logo.data = байты; logo.extension — опционально
-logo.options.width_px = 180.0;                       // 0 — автоопределение размеров PNG/JPEG
+logo.path = "logo.png";                              // or logo.data = bytes; logo.extension is optional
+logo.options.width_px = 180.0;                       // 0 enables PNG/JPEG auto-sizing
 ctx.images["logo"] = logo;
 
 doc.render_document(ctx);
 ```
 
-Блоки `{{#if key}} ... {{else}} ... {{/if}}` и циклы работают в теле, колонтитулах, сносках и внутри `w:sdt/w:sdtContent`; если `w:sdt` входит в клонируемый блок, он клонируется целиком с новым `w:sdtPr/w:id`. Маркеры блоков и плейсхолдеры могут быть разбиты на несколько `<w:r>` — текст абзаца собирается до разбора.
+`{{#if key}} ... {{else}} ... {{/if}}` blocks and loops work in the body, headers/footers, footnotes, and inside `w:sdt/w:sdtContent`; when an `w:sdt` is part of a cloned block, it is cloned as a whole with a fresh `w:sdtPr/w:id`. Block markers and placeholders may be split across several `<w:r>` runs — the paragraph text is assembled before parsing.
 
----
+</details>
 
-### 3. Геометрия страницы, поля, рамки и управление разделами (`Section`)
+<details>
+<summary><strong>3. Page geometry &amp; sections</strong></summary>
+
+### 3. Page Geometry, Margins, Borders & Multi-Section Management (`Section`)
 
 ```cpp
-// Настройка текущего (последнего) раздела документа
+// Configure the active (last) section of the document
 doc.set_page_size(ooxpress::PageSizePreset::A4, ooxpress::PageOrientation::Portrait);
 doc.set_page_margins(ooxpress::PageMarginPreset::Normal);
 doc.set_page_color("FAFBFD");
@@ -239,11 +282,11 @@ doc.set_page_borders({
     .space_pt = 20.0
 }, ooxpress::PageBorderOffset::Page);
 
-// Добавление нового раздела с альбомной ориентацией со следующей страницы
+// Insert a section break switching the next page to Landscape
 doc.add_section_break(ooxpress::PageOrientation::Landscape, ooxpress::SectionBreakType::NextPage);
-doc.add_paragraph("Широкая таблица на альбомном листе.");
+doc.add_paragraph("Wide financial table on a Landscape page.");
 
-// Прямой доступ к любому разделу по индексу
+// Inspect or modify individual sections
 for (ooxpress::Section& sec : doc.sections()) {
     if (sec.is_landscape()) {
         sec.set_columns(2, 24.0, /*separator_line=*/true);
@@ -251,45 +294,51 @@ for (ooxpress::Section& sec : doc.sections()) {
 }
 ```
 
----
+</details>
 
-### 4. Колонтитулы, нумерация, оглавление (TOC), титульные листы и подложки
+<details>
+<summary><strong>4. Headers, footers, TOC, cover pages &amp; watermarks</strong></summary>
+
+### 4. Headers, Footers, Page Numbering, TOC, Cover Pages & Watermarks
 
 ```cpp
-// Титульная страница (поддерживаются стили: Modern, Minimalist, Corporate, Elegant, Technical)
+// Built-in cover page (supported styles: Modern, Minimalist, Corporate, Elegant, Technical)
 doc.add_cover_page({
-    .title = "Архитектурный регламент",
-    .subtitle = "Высокоскоростная генерация документов в C++20",
-    .author = "Инженерный департамент",
+    .title = "System Architecture Specification",
+    .subtitle = "High-Throughput Native Document Pipeline",
+    .author = "Core Systems Team",
     .organization = "ooxpress Engineering",
-    .date = "07.11.2026",
-    .abstract_text = "Документ сформирован автоматически без внешних зависимостей.",
+    .date = "November 2026",
+    .abstract_text = "Executive summary with an accented border.",
     .style = ooxpress::CoverPageStyle::Modern
 });
 
-// Автоматическое оглавление (включает флаг <w:updateFields w:val="true"/> в settings.xml)
-doc.add_table_of_contents("Оглавление", /*max_level=*/3);
+// Automated Table of Contents (enables <w:updateFields w:val="true"/> in word/settings.xml)
+doc.add_table_of_contents("Table of Contents", /*max_level=*/3);
 doc.add_page_break();
 
-// Колонтитулы и динамическая нумерация страниц
+// Headers & dynamic page numbering fields
 auto hdr = doc.header(ooxpress::HeaderFooterType::Default);
-hdr.add_paragraph("Технический регламент — ooxpress", {.italic = true, .color_hex = "595959"})
+hdr.add_paragraph("ooxpress Specification", {.italic = true, .color_hex = "595959"})
    .set_alignment(ooxpress::Alignment::Right);
 
 auto ftr = doc.footer(ooxpress::HeaderFooterType::Default);
-ftr.add_page_number(ooxpress::Alignment::Center, "Стр. ", " из ", "");
+ftr.add_page_number(ooxpress::Alignment::Center, "Page ", " of ", "");
 
-// Водяной знак (VML WordArt) — ставится в колонтитулы каждого раздела документа
-doc.set_watermark("УТВЕРЖДЕНО", "D9D9D9", ooxpress::WatermarkLayout::Diagonal);
+// Diagonal VML WordArt watermark — placed into the headers of every section
+doc.set_watermark("CONFIDENTIAL", "D9D9D9", ooxpress::WatermarkLayout::Diagonal);
 ```
 
----
+</details>
 
-### 5. Абзацы, пользовательские стили, гиперссылки, закладки и списки
+<details>
+<summary><strong>5. Typography, styles, links &amp; lists</strong></summary>
+
+### 5. Typography, Custom Styles, Hyperlinks, Bookmarks & Lists
 
 ```cpp
-// Глобальный шрифт по умолчанию (<w:docDefaults>) и регистрация собственного стиля в word/styles.xml
-doc.set_default_font("Times New Roman", 14.0, "000000");
+// Configure global default font (<w:docDefaults>) and register a custom style in word/styles.xml
+doc.set_default_font("Calibri", 11.0, "1A1A1A");
 doc.add_style({
     .style_id = "CalloutQuote",
     .name = "Callout Quote",
@@ -297,66 +346,72 @@ doc.add_style({
     .alignment = ooxpress::Alignment::Justify,
     .space_before_pt = 6.0,
     .space_after_pt = 6.0,
-    .text_style = {.italic = true, .font_size_pt = 12.0, .color_hex = "1F4E79"}
+    .text_style = {.italic = true, .font_size_pt = 11.5, .color_hex = "1F4E79"}
 });
 
-// Повторный add_style с тем же style_id полностью заменяет содержимое стиля.
-// Для is_character_style = true наследование от "Normal" не записывается (ECMA-376 §17.7.4.3)
+// Calling add_style again with the same style_id fully replaces the style content.
+// For is_character_style = true, inheritance from "Normal" is not written (ECMA-376 §17.7.4.3)
 
-// Заголовок с закладкой (Bookmark); имя обрезается до 40 байт по границе UTF-8-символа
-auto h1 = doc.add_paragraph("1. Общие положения");
+// Heading with an internal Bookmark; names are trimmed to 40 bytes on a UTF-8 character boundary
+auto h1 = doc.add_paragraph("1. General Provisions");
 h1.set_heading_level(1);
 h1.set_keep_with_next(true);
 doc.add_bookmark(h1, "sec_general");
 
-// Позиционная вставка абзацев (до и после целевого узла). Целевой абзац должен быть
-// прямым потомком body; иначе возвращается невалидный Paragraph и InvalidArgument
-auto p_intro = doc.insert_paragraph_after(h1, "Вводный блок с пользовательским стилем.");
+// Positional paragraph insertion (before/after a target paragraph). The target must be a direct
+// child of body; otherwise an invalid Paragraph is returned with ErrorCode::InvalidArgument
+auto p_intro = doc.insert_paragraph_after(h1, "Introductory callout paragraph.");
 p_intro.set_style_id("CalloutQuote");
 
-// Внешние и внутренние гиперссылки
-auto p_nav = doc.add_paragraph("Навигация: ");
-doc.add_internal_hyperlink(p_nav, "К разделу 1", "sec_general");
+// Internal and external hyperlinks
+auto p_nav = doc.add_paragraph("Links: ");
+doc.add_internal_hyperlink(p_nav, "Jump to Section 1", "sec_general");
 p_nav.add_run(" | ");
-doc.add_hyperlink(p_nav, "Спецификация ECMA-376", "https://ecma-international.org");
+doc.add_hyperlink(p_nav, "ECMA-376 Standard", "https://ecma-international.org");
 
-// Многоуровневые списки
-auto li = doc.add_paragraph("Элемент списка");
+// Multilevel lists
+auto li = doc.add_paragraph("Numbered list item");
 li.set_list(ooxpress::ListType::Numbered, /*level=*/0);
-// set_list() работает и на открытых файлах Word: нужный numId берется из существующего
-// word/numbering.xml (или определение списка добавляется), list_type() читает numFmt этого numId
+// set_list() also works on files authored in Word: the numId comes from the existing
+// word/numbering.xml (or a matching list definition is added); list_type() reads that numId's numFmt
 
-// Иерархическая нумерация 1., 1.1., 1.1.1. ...
-auto m1 = doc.add_paragraph("Раздел");
-auto m2 = doc.add_paragraph("Подраздел");
-auto m3 = doc.add_paragraph("Пункт");
+// Hierarchical 1., 1.1., 1.1.1. ... numbering
+auto m1 = doc.add_paragraph("Section");
+auto m2 = doc.add_paragraph("Subsection");
+auto m3 = doc.add_paragraph("Item");
 m1.set_multilevel_list(/*level=*/0);
 m2.set_multilevel_list(/*level=*/1);
 m3.set_multilevel_list(/*level=*/2);
-// li.list_num_id() возвращает numId списка; restart_list_numbering() создаёт новый
-// w:num с w:lvlOverride/w:startOverride и переназначает его целевому абзацу и
-// следующим подряд абзацам того же списка
+// li.list_num_id() returns the list numId; restart_list_numbering() creates a new w:num
+// with w:lvlOverride/w:startOverride and reassigns it to the target paragraph and the
+// following contiguous paragraphs of the same list
 doc.restart_list_numbering(li);
 ```
 
----
+</details>
 
-### 6. Сноски, концевые сноски, комментарии и очистка ревизий
+<details>
+<summary><strong>6. Footnotes, endnotes, comments &amp; revisions</strong></summary>
+
+### 6. Footnotes, Endnotes, Comments & Revision Sanitization
 
 ```cpp
-auto p = doc.add_paragraph("Основной текст с пояснениями.");
-p.add_footnote("Текст постраничной сноски внизу листа.");
-p.add_endnote("Текст концевой сноски в конце документа.");
-p.add_comment("Замечание рецензента", "Архитектор", "АР");
+auto p = doc.add_paragraph("Core specification statement.");
+p.add_footnote("Bottom-of-page footnote reference.");
+p.add_endnote("End-of-document endnote reference.");
+p.add_comment("Verified against schema.", "Reviewer", "RV");
 
-// Принятие всех правок (<w:ins>, удаление <w:del>) и полное удаление комментариев перед публикацией.
-// Обрабатываются тело документа, колонтитулы, сноски и концевые сноски
+// Accept all tracked insertions (<w:ins>), strip deletions (<w:del>), and remove all comments.
+// Covers the document body, headers/footers, footnotes, and endnotes
 doc.accept_all_revisions_and_strip_comments();
 ```
 
----
+</details>
 
-### 7. Таблицы Pro: сетка, слияние ячеек и динамические строки
+<details>
+<summary><strong>7. Tables Pro</strong></summary>
+
+### 7. Tables Pro: Grid Layout, Cell Merging & Dynamic Rows
 
 ```cpp
 auto tbl = doc.add_table(4, 4);
@@ -369,26 +424,29 @@ hdr_row.set_header(true);
 hdr_row.set_cant_split(true);
 hdr_row.set_height(26.0, ooxpress::RowHeightRule::AtLeast);
 
-tbl.cell(0, 0).set_text("Подразделение", {.bold = true, .color_hex = "FFFFFF"});
-tbl.cell(0, 1).set_text("Полугодие I и II", {.bold = true, .color_hex = "FFFFFF"});
-tbl.cell(0, 3).set_text("Итог", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 0).set_text("Department", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 1).set_text("Semi-Annual (H1 & H2)", {.bold = true, .color_hex = "FFFFFF"});
+tbl.cell(0, 3).set_text("Total", {.bold = true, .color_hex = "FFFFFF"});
 tbl.merge_cells_horizontal(/*row=*/0, /*start_col=*/1, /*span=*/2);
 
-// Прямоугольное объединение 2x2 (строки 1..2, колонки 1..2)
-tbl.cell(1, 1).set_text("Единый кластер высокой доступности");
+// Merge a 2x2 rectangular region (rows 1..2, columns 1..2)
+tbl.cell(1, 1).set_text("High-Availability Cluster");
 tbl.cell(1, 1).set_background_color("FFF8E1");
 tbl.cell(1, 1).set_vertical_alignment(ooxpress::CellVerticalAlign::Center);
 tbl.merge_range(1, 1, 2, 2);
 
-// Динамическая вставка строки внутрь таблицы с автоматическим продлением вертикальных слияний <w:vMerge>
+// Dynamically insert a row while automatically extending active vertical merges (<w:vMerge>)
 tbl.insert_row(2);
 ```
 
-При вертикальном и прямоугольном слиянии проверяется выравнивание диапазона по сетке: объединяемые ячейки во всех строках должны начинаться с одной логической колонки и иметь одинаковый `gridSpan`. Для невыровненного диапазона (`false` + `ErrorCode::InvalidTableCoordinates`) таблица остается без изменений. `set_column_widths()` с вектором короче числа колонок изменяет только указанные ширины, не удаляя остальные `<w:gridCol>`. Слияния и `remove_row()` следят за целостностью вертикальных слияний: осиротевших `<w:vMerge/>` не остаётся — ячейка, потерявшая начало цепочки, получает собственный `Restart`, а цепочки с действующим мостом не разрываются.
+Vertical and rectangular merges validate grid alignment first: in every row the merged cells must start at the same logical column and share the same `gridSpan`. A misaligned range returns `false` with `ErrorCode::InvalidTableCoordinates` and leaves the table unchanged. `set_column_widths()` with a vector shorter than the column count only updates the listed widths and keeps the remaining `<w:gridCol>` elements. Merges and `remove_row()` keep vertical merges consistent: no orphaned `<w:vMerge/>` remains — a cell that loses its chain start gets its own `Restart`, while chains with a valid bridge stay intact.
 
----
+</details>
 
-### 8. Математические формулы Office Math ML (OMML)
+<details>
+<summary><strong>8. Math equations (OMML)</strong></summary>
+
+### 8. Office Math ML (OMML) Equations
 
 ```cpp
 auto eq = doc.add_equation(ooxpress::Alignment::Center);
@@ -399,7 +457,7 @@ eq.add_text("R(N) = ")
   .add_superscript("", "-λt")
   .add_text(" dt");
 
-// Вложенные формулы: слоты numerator/denominator, degree/base, base/script и т.д.
+// Nested formulas: slot handles (numerator/denominator, degree/base, base/script, ...)
 auto nested = doc.add_equation();
 auto frac = nested.add_fraction();
 auto power = frac.numerator.add_superscript();
@@ -414,22 +472,25 @@ sum.upper.add_text("N");
 sum.body.add_fraction("1", "k");
 ```
 
----
+</details>
 
-### 9. Изображения, векторные фигуры, TextBox и диаграммы
+<details>
+<summary><strong>9. Images, shapes, text boxes &amp; charts</strong></summary>
+
+### 9. Images, Vector Shapes, TextBoxes & Native Charts
 
 ```cpp
-// 1. Вставка изображения с диска или из памяти.
-// Нулевые width_px/height_px включают автоопределение размеров PNG/JPEG по заголовку,
-// ненулевая одна сторона масштабирует вторую пропорционально
+// 1. Insert an image from disk or memory.
+// Zero width_px/height_px enables PNG/JPEG header auto-sizing; one non-zero side
+// scales the other proportionally
 doc.add_image("logo.png", /*width_px=*/180.0, /*height_px=*/60.0);
-std::vector<std::uint8_t> png_bytes; // байты PNG/JPEG-файла (загрузите из файла или памяти)
+std::vector<std::uint8_t> png_bytes; // PNG/JPEG bytes loaded from a file or memory
 ooxpress::ImageDimensions dims = ooxpress::detect_image_dimensions(png_bytes);
 
-// Плавающее изображение wp:anchor (режим обтекания, привязка, смещения, z-order)
+// Floating wp:anchor image (wrap mode, anchor base, offsets, z-order)
 ooxpress::ImageOptions floating;
 floating.width_px = 160.0;
-floating.height_px = 0.0;               // авто по пропорциям
+floating.height_px = 0.0;               // proportional auto height
 floating.floating = true;
 floating.floating_options.wrap = ooxpress::ImageWrapMode::Square;
 floating.floating_options.horizontal_anchor = ooxpress::ImageHorizontalAnchor::Page;
@@ -438,7 +499,7 @@ floating.floating_options.offset_x_pt = 12.0;
 floating.floating_options.offset_y_pt = 24.0;
 doc.add_image("logo.png", floating);
 
-// 2. Текстовое поле (TextBox) с вложенной таблицей
+// 2. Standalone TextBox with a nested table
 auto tb = doc.add_text_box({
     .width_pt = 360.0,
     .height_pt = 95.0,
@@ -446,159 +507,192 @@ auto tb = doc.add_text_box({
     .border_color_hex = "2E75B5",
     .rounded_corners = true
 });
-tb.add_paragraph("Паспорт узла", {.bold = true});
+tb.add_paragraph("Node Summary", {.bold = true});
 auto inner_tbl = tb.add_table(2, 2);
-inner_tbl.cell(0, 0).set_text("Код");
+inner_tbl.cell(0, 0).set_text("Revision");
 inner_tbl.cell(0, 1).set_text("DL-2026");
 
-// 3. Нативная диаграмма DrawingML (Bar, Line, Pie)
+// 3. Native DrawingML Chart (Bar, Line, Pie)
 ooxpress::ChartData chart;
-chart.title = "Пропускная способность (тыс. оп/сек)";
+chart.title = "Quarterly Throughput (kOps/s)";
 chart.type = ooxpress::ChartType::Bar;
 chart.categories = {"Q1", "Q2", "Q3", "Q4"};
-chart.series.push_back({.name = "План", .values = {120.0, 140.0, 165.0, 190.0}});
-chart.series.push_back({.name = "Факт", .values = {128.0, 152.0, 178.0, 210.0}});
-// Диаграмма сохраняется со встроенной книгой word/embeddings/*.xlsx,
-// связью c:externalData и кэшированными c:strRef/c:numRef на лист Sheet1
+chart.series.push_back({.name = "Planned", .values = {120.0, 140.0, 165.0, 190.0}});
+chart.series.push_back({.name = "Actual",  .values = {128.0, 152.0, 178.0, 210.0}});
+// The chart is saved with an embedded workbook word/embeddings/*.xlsx,
+// a c:externalData link, and cached c:strRef/c:numRef formulas pointing at Sheet1
 doc.add_chart(chart);
 ```
 
----
+</details>
 
-## Бенчмарки производительности
+## Performance Benchmarks
 
-Результаты цели `benchmark_ooxpress` (лучший из 5 прогонов каждого сценария) на одной машине; все сборки — Release, статическая библиотека, Ninja:
+<details>
+<summary><strong>Methodology, results (GCC / Clang / MSVC / clang-cl) and how to reproduce</strong></summary>
 
-| Железо | ОС | Компиляторы | Конфигурация |
+Results of the `benchmark_ooxpress` target (best of 5 runs per scenario) on a single machine; all builds are Release, static library, Ninja:
+
+| Hardware | OS | Compilers | Configuration |
 | :--- | :--- | :--- | :--- |
-| Intel Core i7-11700KF @ 3.60 ГГц (8 ядер / 16 потоков), 64 ГБ ОЗУ | Windows 11 Pro (сборка 26300) | GCC 16.2.0 (MSYS2 UCRT64, `-O3`), Clang 23.1.7 (MSYS2 UCRT64, `-O3`), MSVC 14.44.35207 (`/O2 /Ob2 /Oi /Ot`), clang-cl 19.1.5 | Release, статическая библиотека, Ninja |
+| Intel Core i7-11700KF @ 3.60 GHz (8 cores / 16 threads), 64 GB RAM | Windows 11 Pro (build 26300) | GCC 16.2.0 (MSYS2 UCRT64, `-O3`), Clang 23.1.7 (MSYS2 UCRT64, `-O3`), MSVC 14.44.35207 (`/O2 /Ob2 /Oi /Ot`), clang-cl 19.1.5 | Release, static library, Ninja |
 
-| Сценарий | GCC 16.2.0 | Clang 23.1.7 | MSVC 14.44 | clang-cl 19.1.5 |
+| Scenario | GCC 16.2.0 | Clang 23.1.7 | MSVC 14.44 | clang-cl 19.1.5 |
 | :--- | ---: | ---: | ---: | ---: |
-| Заполнение таблицы 4000×40 по строкам (`cell(r,c).set_text`, 160 000 ячеек) | 284 мс | 292 мс | 235 мс | 223 мс |
-| Заполнение таблицы 4000×40 по столбцам | 364 мс | 368 мс | 254 мс | 259 мс |
-| Полное удаление таблицы по одной строке `remove_row(0)` ×8000 | 10.8 мс | 10.8 мс | 13.9 мс | 16.7 мс |
-| То же `remove_row(last)` ×8000 | 14.8 мс | 15.7 мс | 17.1 мс | 17.0 мс |
-| Добавление строк `add_row()` ×8000 | 11.3 мс | 11.3 мс | 8.7 мс | 9.0 мс |
-| Вставка строк в начало `insert_row(0)` ×8000 | 8.2 мс | 8.4 мс | 8.2 мс | 8.0 мс |
-| Вставка строк в середину `insert_row(середина)` ×8000 | 66.9 мс | 49.7 мс | 62.7 мс | 69.5 мс |
-| Случайная смесь вставок/удалений по индексу, 4000 операций | 18.4 мс | 18.3 мс | 11.3 мс | 11.5 мс |
-| 100 000 случайных `cell()` по таблице 800×63 | 48.1 мс | 48.1 мс | 22.8 мс | 21.4 мс |
-| Вложенные таблицы: внешняя 300×5 + 2×2 в каждой ячейке | 12.3 мс | 12.4 мс | 8.4 мс | 8.4 мс |
-| Документ: 500 абзацев + таблица 300×8 + `save_to_memory` | 8.7 мс | 8.6 мс | 7.1 мс | 6.9 мс |
-| Повторное открытие сохранённого архива (`open_from_memory`) | 1.2 мс | 1.4 мс | 1.4 мс | 1.5 мс |
-| Табличный Mail Merge на 400 строк данных + сохранение | 7.3 мс | 7.5 мс | 7.0 мс | 7.0 мс |
+| Filling a 4000×40 table row-by-row (`cell(r,c).set_text`, 160 000 cells) | 284 ms | 292 ms | 235 ms | 223 ms |
+| Filling the same table column-by-column | 364 ms | 368 ms | 254 ms | 259 ms |
+| Draining a table one row at a time, `remove_row(0)` ×8000 | 10.8 ms | 10.8 ms | 13.9 ms | 16.7 ms |
+| Same with `remove_row(last)` ×8000 | 14.8 ms | 15.7 ms | 17.1 ms | 17.0 ms |
+| Appending rows, `add_row()` ×8000 | 11.3 ms | 11.3 ms | 8.7 ms | 9.0 ms |
+| Inserting rows at the front, `insert_row(0)` ×8000 | 8.2 ms | 8.4 ms | 8.2 ms | 8.0 ms |
+| Inserting rows in the middle, `insert_row(count/2)` ×8000 | 66.9 ms | 49.7 ms | 62.7 ms | 69.5 ms |
+| Random mix of indexed inserts/removes, 4000 operations | 18.4 ms | 18.3 ms | 11.3 ms | 11.5 ms |
+| 100 000 random `cell()` lookups on an 800×63 table | 48.1 ms | 48.1 ms | 22.8 ms | 21.4 ms |
+| Nested tables: outer 300×5 + 2×2 table in every cell | 12.3 ms | 12.4 ms | 8.4 ms | 8.4 ms |
+| Document: 500 paragraphs + 300×8 table + `save_to_memory` | 8.7 ms | 8.6 ms | 7.1 ms | 6.9 ms |
+| Reopening the saved archive (`open_from_memory`) | 1.2 ms | 1.4 ms | 1.4 ms | 1.5 ms |
+| Table Mail Merge over 400 data rows + save | 7.3 ms | 7.5 ms | 7.0 ms | 7.0 ms |
 
-GCC и Clang (UCRT64, libstdc++) дают близкие результаты; MSVC и clang-cl быстрее на заполнении таблиц и доступе `cell()` — до ~2 раз на случайном доступе к ячейкам.
+GCC and Clang (UCRT64, libstdc++) produce similar results; MSVC and clang-cl are faster at table filling and `cell()` access — up to about 2× on random cell lookups.
 
-Сценарии подобраны под гарантии сложности: серийные `insert_row` / `remove_row` / `add_row` выполняются за амортизированное O(1) на операцию (кэш списка строк), заполнение ячеек `cell(r, c)` — за O(1) на ячейку (индекс ячеек строки с префиксными суммами `w:gridSpan`), и время растёт линейно по числу строк/ячеек. Мелкие таблицы (меньше 8 строк) обходятся без кэша и блокировок — накладных расходов на них нет. Повторить замеры: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON && cmake --build build --target benchmark_ooxpress && ./build/benchmark_ooxpress 5`.
+The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them.
 
----
+#### Building and Running the Benchmarks
 
-## Безопасность (защита от ZIP-бомб и Path Traversal) и обработка ошибок
+Benchmarks (`benchmarks/benchmark_ooxpress.cpp`) are built with the `OOXPRESS_BUILD_BENCHMARKS` option (enabled by default for root-project builds) and are not part of `ctest` — a standalone target for manual performance measurements:
 
-При открытии внешних документов из недоверенных источников `ooxpress` контролирует потоковую распаковку в реальном времени (не доверяя заголовкам `uncompressed_size` внутри ZIP) и блокирует обход каталогов (`../`, абсолютные системные пути в `.rels`):
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOOXPRESS_BUILD_BENCHMARKS=ON
+cmake --build build --target benchmark_ooxpress --parallel
+
+# The argument is the number of runs per scenario (default 3, the best result is reported)
+./build/benchmark_ooxpress 5
+```
+
+Measurements only make sense in a Release build: in Debug the table structure cache additionally verifies itself against the DOM (a debug consistency check), so operation timings are not representative.
+
+</details>
+
+## Security Hardening (ZIP-Bomb & Path Traversal Protection) & Error Handling
+
+<details>
+<summary><strong>SecurityLimits example and ErrorCode reference</strong></summary>
+
+When opening untrusted `.docx` files, `ooxpress` monitors streaming decompression in real time (defending against spoofed ZIP header sizes) and rejects malicious OPC relationship targets (`../`, drive letters, or null bytes):
 
 ```cpp
 ooxpress::Document doc;
 doc.set_security_limits({
-    .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Макс. 32 МБ на одну XML-часть
-    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Суммарная квота RAM: 128 МБ (включая медиа-части)
-    .max_compression_ratio = 500.0,                     // Порог степени сжатия (эвристика раннего отказа;
-                                                        // по умолчанию 1050 — выше физического потолка
-                                                        // DEFLATE ~1032:1; жёсткие границы памяти — байтовые лимиты)
-    .max_archive_entries   = 5000                       // Макс. число файлов в контейнере
+    .max_single_part_bytes = 32ULL * 1024ULL * 1024ULL, // Max 32 MB per XML part
+    .max_total_xml_bytes   = 128ULL * 1024ULL * 1024ULL,// Max 128 MB total in RAM (incl. media parts)
+    .max_compression_ratio = 500.0,                     // Compression ratio guard (early-exit heuristic;
+                                                        // default 1050 — above the DEFLATE ceiling ~1032:1;
+                                                        // hard memory bounds are the byte limits)
+    .max_archive_entries   = 5000                       // Max entries in ZIP container
 });
 
 if (!doc.open("untrusted.docx")) {
     const ooxpress::ErrorInfo info = doc.last_error_info();
-    std::cerr << "Код ошибки: " << static_cast<int>(info.code)
-              << " | Описание: " << info.message << "\n";
+    std::cerr << "Error Code: " << static_cast<int>(info.code)
+              << " | Message: " << info.message << "\n";
 }
 ```
 
-Основные коды `ErrorCode`, возвращаемые через `last_error_code()` / `last_error_info()`:
+Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()`:
 
-| Код | Ситуация |
+| Code | Situation |
 | :--- | :--- |
-| `FileNotFound` | Файл не существует по указанному пути |
-| `FileAccessDenied` | Доступ запрещен, в том числе когда файл занят другой программой (открыт в Word) |
-| `InvalidZipArchive` | Файл не является ZIP-контейнером или поврежден |
-| `InvalidArgument` | Некорректные параметры: `insert_paragraph_before/after` для абзаца не из `body`, таблица 0×0, текст со встроенным `\0` (см. `TextRun::set_text`) |
-| `InvalidTableCoordinates` | Выход за границы сетки таблицы или невыровненный диапазон слияния |
-| `SecurityViolation`, `DecompressionLimitExceeded` | Path Traversal в `.rels`, превышение лимитов `SecurityLimits`, ZIP-бомба |
-| `ZipFinalizationFailed`, `TempFileRenameFailed` | Не удалось дописать или атомарно переместить сохраняемый архив; существующий целевой файл при этом не изменяется |
+| `FileNotFound` | The file does not exist at the given path |
+| `FileAccessDenied` | Access is denied, including a file locked by another program (open in Word) |
+| `InvalidZipArchive` | The file is not a ZIP container or is corrupted |
+| `InvalidArgument` | Invalid parameters: `insert_paragraph_before/after` for a paragraph outside `body`, a 0×0 table, text with an embedded `\0` (see `TextRun::set_text`) |
+| `InvalidTableCoordinates` | Out-of-grid table coordinates or a misaligned merge range |
+| `SecurityViolation`, `DecompressionLimitExceeded` | Path traversal in `.rels`, `SecurityLimits` exceeded, ZIP bomb |
+| `ZipFinalizationFailed`, `TempFileRenameFailed` | The archive could not be finalized or moved atomically; the existing target file stays unchanged |
 
----
+</details>
 
-## Внутреннее устройство и гарантии надежности
+## Internal Architecture & Reliability Guarantees
 
-1. **Полная изоляция ABI (PIMPL + `XmlNodeHandle`)**  
-   Публичные заголовки в `include/ooxpress/` не включают `pugixml.hpp` или `miniz.h`. Все легковесные обертки хранят непрозрачный указатель `detail::XmlNodeHandle` (размером `sizeof(void*)`).
-2. **Ротация якорей жизни (`DocumentAnchorPtr`)**  
-   Каждый экземпляр `Document` управляет косвенным якорем в куче. При перемещении `Document` адрес якоря остается валидным, а при вызове `open()`, `open_from_memory()` или `create_empty()` старый якорь безопасно обнуляется, предотвращая обращение к освобожденным узлам DOM (`is_valid() == false`).
-3. **Строгая XSD-сортировка и сборка мусора OPC**  
-   При сохранении `Document` синхронизированно очищает неиспользуемые связи и сиротские медиафайлы (`purge_unused_resources`), гарантирует непустоту `<w:hdr>` / `<w:ftr>` и `<w:txbxContent>`, а также упорядочивает теги в соответствии со схемами ECMA-376. Осиротевшие сноски и комментарии удаляются до проверки медиафайлов, поэтому принадлежавшие им картинки и связи тоже покидают архив.
-4. **Атомарное сохранение без потери данных**  
-   `save()` пишет во временный файл и заменяет цель только после успешной финализации ZIP и сброса буферов на диск (`fflush`/`fclose`). При любой ошибке записи усеченный архив не переименовывается поверх целевого файла, а временный файл удаляется.
-5. **Кэш структуры таблиц (список строк и индекс ячеек)**  
-   Серийные `insert_row` / `remove_row` / `add_row` и доступ по координатам `cell(r, c)` опираются на кэш структуры таблиц, хранящийся в реализации документа (PIMPL): два LRU-слота (внешняя и вложенная таблица не вытесняют друг друга) под `std::shared_mutex` — const-чтение ничего не записывает, мутации DOM и кэша выполняются под одной блокировкой. Кэш сбрасывается при любых мутациях DOM вне табличных методов (Mail Merge, `clear`, удаление таблиц/абзацев, принятие ревизий, перезагрузка документа), а мутации строк через обёртки, не связанные с документом, отслеживаются глобальным счётчиком. Таблицы меньше 8 строк в кэш не попадают и разрешаются прямым обходом DOM.
+<details>
+<summary><strong>ABI isolation, anchor rotation, XSD sorting, atomic save, table cache</strong></summary>
 
----
+1. **Strict ABI Isolation (PIMPL + `XmlNodeHandle`)**  
+   Public headers under `include/ooxpress/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`.
+2. **Active Anchor Rotation (`DocumentAnchorPtr`)**  
+   Each `Document` manages an indirect heap anchor. Moving a `Document` updates the anchor target seamlessly, while calling `open()`, `open_from_memory()`, or `create_empty()` retires and nulls the previous anchor so stale wrapper handles immediately report `is_valid() == false`.
+3. **Deterministic XSD Sorting & OPC Garbage Collection**  
+   During `save()`, `Document` thread-safely purges unreferenced relationships and orphaned media entries (`purge_unused_resources`), ensures non-empty `<w:hdr>` / `<w:ftr>` and `<w:txbxContent>` containers, and sorts all property bags to match ECMA-376 schemas. Orphaned footnotes and comments are removed before the media pass, so the images and relationships that belonged to them leave the package as well.
+4. **Atomic Save Without Data Loss**  
+   `save()` writes to a temporary file and replaces the target only after the ZIP is finalized and OS buffers are flushed (`fflush`/`fclose`). On any write error the truncated archive is never renamed over the target, and the temporary file is deleted.
+5. **Table Structure Cache (Row List & Cell Index)**  
+   Sequential `insert_row` / `remove_row` / `add_row` and coordinate-based `cell(r, c)` access rely on a table structure cache kept inside the document implementation (PIMPL): two LRU slots (an outer table and its nested table do not evict each other) guarded by a `std::shared_mutex` — const reads never write to the cache, and DOM mutations plus cache updates run under a single lock. The cache is dropped on any DOM mutation outside the table methods (Mail Merge, `clear`, table/paragraph removal, revision sanitization, reopening), while row mutations through wrappers that are not bound to a document are tracked by a global counter. Tables with fewer than 8 rows never enter the cache and are resolved by direct DOM traversal.
 
-## Ограничения и модель потокобезопасности
+</details>
 
-### Ограничения
+## Limitations & Thread-Safety
 
-* **Текстовые поля и векторные фигуры.** `add_text_box()` и `add_shape()` записывают фигуры как VML (`w:pict`: `v:shape`, `v:rect`, `v:roundrect`, `v:oval`, `v:line`), входящий в ECMA-376 Transitional и проходящий XSD-валидацию. При чтении поддерживаются также документы, созданные ранее с разметкой `wps:wsp` (Word 2010).
-* **XML-части в кодировке UTF-16** при открытии не поддерживаются: pugixml разбирает UTF-8, и документ отклоняется с `ErrorCode::XmlParseError` и сообщением о неподдерживаемой кодировке UTF-16. На практике Word сохраняет XML-части в UTF-8.
-* **Блочный шаблонизатор** (`{{#if ...}}` / `{{else}}` / `{{/if}}`, `{{#name}}` / `{{/name}}`, `{{#each name}}` / `{{/each}}`) работает на уровне абзацев: маркер должен занимать весь текст абзаца (он может быть разбит на несколько `<w:r>`). Условные конструкции внутри одного абзаца (`A {{#if x}}...{{/if}} B`) не поддерживаются. Циклы по абзацам (`{{#name}}`) не выполняются внутри таблиц — для строк таблиц используется `{{#block}}...{{/block}}`.
-* **Подстановка изображений `{{image:key}}`:** если данные изображения не заданы или не читаются либо размеры не определяются, плейсхолдер остаётся в тексте без изменений.
-* **`save()` без аргумента** пишет в путь, открытый через `open(path)`. После `create_empty()` и `open_from_memory()` путь по умолчанию не задан (нужно передать путь явно). Вызов `save(new_path)` не меняет путь по умолчанию: если документ был открыт из `A`, то последующий `save()` перезапишет `A`, а не `new_path`.
-* **Висячие ссылки на отношения** (`r:id`/`r:embed` без соответствующих записей в `.rels`) из входного файла сохраняются как есть: библиотека не переписывает ссылки в существующем содержимом и не удаляет их автоматически.
-* **Ошибки** сообщаются через возвращаемые значения, `ErrorCode` и `last_error_info()`; библиотека не бросает исключений для ошибок ввода-вывода и валидации (возможны только стандартные исключения выделения памяти, например `std::bad_alloc`).
+<details>
+<summary><strong>Known limitations and the thread-safety model</strong></summary>
 
-### Модель потокобезопасности
+### Limitations
 
-* Отдельные экземпляры `Document` полностью независимы и могут использоваться в разных потоках без общей синхронизации.
-* Один экземпляр `Document` **не является потокобезопасным для одновременного изменения**: мутации (абзацы, таблицы, стили, сохранение) должны выполняться под внешней блокировкой.
-* `last_error()`, `last_error_code()` и `last_error_info()` потокобезопасны.
-* Внутренний кэш структуры таблиц синхронизирован (`std::shared_mutex`). Одновременное чтение без мутаций на практике не меняет DOM, однако API не даёт формальной гарантии потокобезопасности для произвольной комбинации методов одного экземпляра — для конкурентного использования рекомендуются отдельные `Document` или внешняя синхронизация.
+* **Text boxes and vector shapes.** `add_text_box()` and `add_shape()` emit shapes as VML (`w:pict`: `v:shape`, `v:rect`, `v:roundrect`, `v:oval`, `v:line`), which is part of ECMA-376 Transitional and passes XSD validation. Reading documents created earlier with `wps:wsp` markup (Word 2010) is also supported.
+* **UTF-16 XML parts** are not supported on open: pugixml parses UTF-8, so such a document is rejected with `ErrorCode::XmlParseError` and a message that UTF-16 is not supported. In practice Word stores XML parts as UTF-8.
+* **Block template engine** (`{{#if ...}}` / `{{else}}` / `{{/if}}`, `{{#name}}` / `{{/name}}`, `{{#each name}}` / `{{/each}}`): markers are paragraph-level — the whole paragraph text must be the marker (it may still be split across several `<w:r>` runs). Inline conditionals inside a single paragraph (`A {{#if x}}...{{/if}} B`) are not supported. Paragraph loops (`{{#name}}`) do not run inside tables; use `{{#block}}...{{/block}}` row tags there.
+* **Image placeholders `{{image:key}}`:** if the image data is missing/unreadable or its dimensions cannot be determined, the placeholder is left in the text unchanged.
+* **`save()` without an argument** writes to the path previously opened with `open(path)`. After `create_empty()` or `open_from_memory()` there is no default path (pass it explicitly). Calling `save(new_path)` does not change the default path: if the document was opened from `A`, a subsequent `save()` overwrites `A`, not `new_path`.
+* **Dangling relationship references** (`r:id`/`r:embed` without matching `.rels` entries) from an input file are preserved as-is: the library does not rewrite or automatically remove existing references.
+* **Errors** are reported through return values, `ErrorCode`, and `last_error_info()`; the library does not throw for I/O or validation errors (only standard allocation failures such as `std::bad_alloc` are possible).
 
----
+### Thread Safety
 
-## Структура репозитория
+* Separate `Document` instances are fully independent and may be used from different threads without shared synchronization.
+* A single `Document` instance is **not thread-safe for concurrent mutation**: mutations (paragraphs, tables, styles, saving) must be serialized externally.
+* `last_error()`, `last_error_code()`, and `last_error_info()` are thread-safe.
+* The internal table structure cache is synchronized (`std::shared_mutex`). Concurrent read-only access without mutations does not modify the DOM in practice, but the API makes no formal thread-safety guarantee for arbitrary combinations of methods on one instance — prefer separate `Document` objects or external locking for concurrent use.
+
+</details>
+
+## Repository Layout
+
+<details>
+<summary><strong>Directory tree</strong></summary>
 
 ```text
 ooxpress/
-├── benchmarks/                 # Бенчмарки производительности (benchmark_ooxpress, вне ctest)
-├── cmake/                      # Шаблоны CMake Package Config и pkg-config (.pc.in)
-├── examples/                   # Примеры использования (отчеты, таблицы/графики, Mail Merge)
-├── include/ooxpress/           # Публичные модульные заголовки C++20 API
-│   ├── ooxpress.hpp            # Единый зонтичный заголовок (Umbrella Header)
-│   ├── export.hpp              # Макросы экспорта DLL/SO и непрозрачный XmlNodeHandle
-│   ├── types.hpp               # Перечисления, структуры параметров, лимиты и коды ошибок
-│   ├── text_run.hpp            # Форматирование текстовых прогонов (<w:r>)
-│   ├── objects.hpp             # Контейнеры TextBox и математические формулы Equation (OMML)
-│   ├── paragraph.hpp           # Управление абзацами, списками, закладками и шаблонизацией
-│   ├── table.hpp               # Движок «Таблицы Pro» (TableCell, TableRow, Table)
-│   ├── header_footer.hpp       # Колонтитулы и поля нумерации страниц
-│   └── document.hpp            # Классы Document и Section
-├── packaging/vcpkg/            # Порт для пакетного менеджера vcpkg
-├── scripts/                    # fetch_xsd.py (загрузка XSD ECMA-376) и validate_docx.py (XSD/PDF-валидация)
-├── src/                        # Модули реализации (*.cpp); Document разбит по доменам:
-│   │                           # document.cpp (ядро Document/Section), document_load.cpp,
+├── benchmarks/                 # Performance benchmarks (benchmark_ooxpress, not part of ctest)
+├── cmake/                      # CMake Package Config and pkg-config (.pc.in) templates
+├── docs/                       # Logo assets (logo-light.svg, logo-dark.svg)
+├── examples/                   # Usage examples (basic report, tables & charts, Mail Merge)
+├── include/ooxpress/           # Modular C++20 Public API Headers
+│   ├── ooxpress.hpp            # Umbrella Header
+│   ├── export.hpp              # DLL/SO visibility macros and opaque XmlNodeHandle
+│   ├── types.hpp               # Enums, structs, SecurityLimits, and ErrorCode
+│   ├── text_run.hpp            # Text chunk styling (<w:r>)
+│   ├── objects.hpp             # TextBoxes and OMML Equations
+│   ├── paragraph.hpp           # Paragraph formatting, lists, bookmarks, and Mail Merge
+│   ├── table.hpp               # Tables Pro engine (TableCell, TableRow, Table)
+│   ├── header_footer.hpp       # Headers, footers, and page numbering fields
+│   └── document.hpp            # Central Document and Section facades
+├── scripts/                    # fetch_xsd.py (ECMA-376 XSD downloader) and validate_docx.py (XSD/PDF validator)
+├── src/                        # Implementation translation units (*.cpp); Document split by domain:
+│   │                           # document.cpp (Document/Section core), document_load.cpp,
 │   │                           # document_resources.cpp, document_toc.cpp, document_styling.cpp,
 │   │                           # document_notes.cpp, document_template.cpp, document_content.cpp,
 │   │                           # document_charts.cpp, document_save.cpp
-│   └── detail/                 # Приватное ядро: XSD-сортировщики, потоковые RAII-ZIP обертки
-│                               # и document_impl.hpp (PIMPL Document::Impl, только для document_*.cpp)
-├── tests/                      # Модульные и регрессионные тесты (test_regressions_1..6.cpp,
-│                               # test_windows_header.cpp и др.) и фаззинг-цели (tests/fuzz/)
-├── vendor/                     # Встроенные зависимости: pugixml и miniz
-├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
-├── CHANGELOG.md                # История изменений (0.1.0-alpha)
-├── conanfile.py                # Рецепт для пакетного менеджера Conan 2
-├── LICENSE                     # Текст лицензии MIT
-└── vcpkg.json                  # Манифест пакета vcpkg
+│   └── detail/                 # Private core: XSD sorters, streaming RAII ZIP guards, and
+│                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
+├── tests/                      # Unit tests, regression suites (test_regressions_1..6.cpp,
+│                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
+├── vendor/                     # Vendored dependencies: pugixml & miniz
+├── CMakeLists.txt              # Build, test, and install configuration
+├── CHANGELOG.md                # Change history (0.1.0-alpha)
+└── LICENSE                     # MIT License text
 ```
+
+</details>
+
+## License
+
+Released under the [MIT License](LICENSE).
