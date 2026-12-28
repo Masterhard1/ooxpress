@@ -6,7 +6,6 @@
 </picture>
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B)](https://isocpp.org/)
-[![Compilers](https://img.shields.io/badge/Compilers-MSVC%20%7C%20GCC%20%7C%20Clang%20%7C%20clang--cl-5C2D91.svg)](#установка)
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#внутреннее-устройство-и-гарантии-надежности)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
