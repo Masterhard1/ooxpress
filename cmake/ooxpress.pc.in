@@ -6,7 +6,8 @@ includedir=@OOXPRESS_PC_INCLUDEDIR@
 
 Name: @PROJECT_NAME@
 Description: @PROJECT_DESCRIPTION@
-Version: @PROJECT_VERSION@
+Version: @OOXPRESS_VERSION_STRING@
 URL: https://github.com/Masterhard1/ooxpress
 Libs: -L${libdir} -looxpress
+Libs.private: @OOXPRESS_PC_LIBS_PRIVATE@
 Cflags: -I${includedir} @OOXPRESS_PC_CFLAGS@

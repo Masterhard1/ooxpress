@@ -39,6 +39,8 @@ public:
     }
     explicit operator bool() const noexcept { return is_valid(); }
 
+    // Concatenated text of all paragraphs of the cell. A '\n' is appended after every paragraph
+    // (including the last one), so an empty cell returns "\n" and a one-paragraph cell "A" returns "A\n"
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
     // Replaces the cell contents with a new paragraph containing the text (write rules — see TextRun::set_text).
@@ -121,10 +123,9 @@ public:
     explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
-    // Appends a cell to THIS row only. If the logical column count of the row grows, the parent
-    // table's <w:tblGrid> is extended, but the other rows are NOT padded with empty cells: the
-    // grid may become ragged (row widths differ, Word still opens such a table). Callers that need
-    // a uniform grid must add cells to all rows explicitly (L-4)
+    // Appends a cell to this row and keeps the table grid consistent: the parent table's
+    // <w:tblGrid> is extended and all other rows are padded with empty cells up to the new logical
+    // column count (taking w:gridSpan into account), so every row has the same logical width
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
 
     // Repeat the row as a table header on every new page (<w:tblHeader/>)

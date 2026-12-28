@@ -48,6 +48,7 @@ constexpr std::string_view kWmlNamespace =
 
 [[nodiscard]] const char* canonical_prefix_for_namespace(std::string_view uri) noexcept {
     if (uri == kWmlNamespace) return "w";
+    if (uri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships") return "r";
     if (uri == "http://schemas.openxmlformats.org/officeDocument/2006/math") return "m";
     if (uri == "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing") return "wp";
     if (uri == "http://schemas.openxmlformats.org/drawingml/2006/main") return "a";
@@ -55,17 +56,26 @@ constexpr std::string_view kWmlNamespace =
     if (uri == "http://schemas.openxmlformats.org/drawingml/2006/chart") return "c";
     if (uri == "urn:schemas-microsoft-com:vml") return "v";
     if (uri == "urn:schemas-microsoft-com:office:office") return "o";
+    if (uri == "urn:schemas-microsoft-com:office:word") return "w10";
     if (uri == "http://schemas.microsoft.com/office/word/2010/wordprocessingShape") return "wps";
+    if (uri == "http://schemas.openxmlformats.org/markup-compatibility/2006") return "mc";
     return nullptr;
 }
 
-// A valid DOCX may declare the WordprocessingML namespace as the DEFAULT namespace
-// (<document xmlns="...wml..."><body><p>... instead of <w:document>...). The whole library
-// matches literal "w:*" qnames, so such a document opened "empty" (M-3). Normalization rewrites
-// unprefixed elements of known OOXML namespaces to canonical prefixes at load time; for
-// WordprocessingML elements unprefixed attributes (w:val etc.) are prefixed as well. The DOM
-// (and therefore the save round-trip) then uses the same prefixed qnames as all other documents.
-void normalize_default_namespaces(pugi::xml_document& doc) {
+struct NamespaceScope {
+    std::string default_ns;
+    StringMap<std::string> prefixes;
+};
+
+// A valid DOCX may declare OOXML namespaces as the default namespace (<document xmlns="...wml...">
+// instead of <w:document>) or under arbitrary prefixes (ns0:document, wml:body, ...). The whole library
+// matches literal canonical qnames ("w:*", "r:*", "m:*", ...), so such documents opened "empty" or lost
+// parts of their content. Normalization resolves every element/attribute qname through the in-scope
+// namespace declarations at load time and rewrites known OOXML namespaces to canonical prefixes.
+// Unprefixed attributes of WordprocessingML elements are treated as w:* (w:val etc.). The canonical
+// xmlns declarations needed after renaming are added to the root element. The DOM (and the save
+// round-trip) then uses the same prefixed qnames as all other documents.
+void normalize_namespaces(pugi::xml_document& doc) {
     pugi::xml_node root;
     for (pugi::xml_node n = doc.first_child(); n; n = n.next_sibling()) {
         if (n.type() == pugi::node_element) {
@@ -75,50 +85,104 @@ void normalize_default_namespaces(pugi::xml_document& doc) {
     }
     if (!root) return;
 
+    std::unordered_map<std::string, std::string> used_prefixes; // canonical prefix -> namespace URI
+
+    auto has_declarations = [](pugi::xml_node node) {
+        for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
+            const std::string_view an = a.name();
+            if (an == "xmlns" || an.starts_with("xmlns:")) return true;
+        }
+        return false;
+    };
+    auto make_scope = [](pugi::xml_node node,
+                         const std::shared_ptr<const NamespaceScope>& parent) -> std::shared_ptr<const NamespaceScope> {
+        auto scope = std::make_shared<NamespaceScope>(parent ? *parent : NamespaceScope{});
+        for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
+            const std::string_view an = a.name();
+            if (an == "xmlns") {
+                scope->default_ns = a.as_string();
+            } else if (an.starts_with("xmlns:")) {
+                scope->prefixes[std::string(an.substr(6))] = a.as_string();
+            }
+        }
+        return scope;
+    };
+
     struct PendingNode {
         pugi::xml_node node;
-        std::string default_ns;
+        std::shared_ptr<const NamespaceScope> scope; // inherited scope before this node's declarations
     };
+    const auto root_scope = std::make_shared<NamespaceScope>();
     std::vector<PendingNode> stack;
-    std::string root_ns;
-    if (pugi::xml_attribute xmlns = root.attribute("xmlns")) root_ns = xmlns.as_string();
-    stack.push_back(PendingNode{root, std::move(root_ns)});
+    stack.push_back(PendingNode{root, root_scope});
 
     while (!stack.empty()) {
         PendingNode item = std::move(stack.back());
         stack.pop_back();
         pugi::xml_node node = item.node;
-        std::string default_ns = std::move(item.default_ns);
-        if (pugi::xml_attribute own = node.attribute("xmlns")) default_ns = own.as_string();
+        // The scope object is shared by all descendants until another xmlns declaration appears:
+        // ordinary documents with declarations only on the root allocate nothing per element
+        std::shared_ptr<const NamespaceScope> scope = has_declarations(node)
+            ? make_scope(node, item.scope)
+            : std::move(item.scope);
 
-        const std::string_view name = node.name();
-        const bool unprefixed_element = name.find(':') == std::string_view::npos;
-        if (unprefixed_element && !default_ns.empty()) {
-            if (const char* prefix = canonical_prefix_for_namespace(default_ns)) {
-                const std::string new_name = std::format("{}:{}", prefix, name);
+        const std::string_view qname = node.name();
+        const std::size_t colon = qname.find(':');
+        const std::string_view orig_prefix = colon == std::string_view::npos ? std::string_view{} : qname.substr(0, colon);
+        const std::string_view local = colon == std::string_view::npos ? qname : qname.substr(colon + 1);
+        std::string_view elem_ns;
+        if (orig_prefix.empty()) {
+            elem_ns = scope->default_ns;
+        } else if (auto it = scope->prefixes.find(orig_prefix); it != scope->prefixes.end()) {
+            elem_ns = it->second;
+        }
+        if (const char* canonical = elem_ns.empty() ? nullptr : canonical_prefix_for_namespace(elem_ns)) {
+            if (orig_prefix != canonical) {
+                const std::string new_name = std::format("{}:{}", canonical, local);
                 node.set_name(new_name.c_str());
+                used_prefixes.emplace(canonical, std::string(elem_ns));
             }
         }
-        if (unprefixed_element && default_ns == kWmlNamespace) {
-            for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
-                const std::string_view aname = a.name();
-                if (aname.empty() || aname == "xmlns" || aname.starts_with("xmlns:") ||
-                    aname.starts_with("xml:") || aname.find(':') != std::string_view::npos) {
-                    continue;
+
+        for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
+            const std::string_view an = a.name();
+            if (an.empty() || an == "xmlns" || an.starts_with("xmlns:") || an.starts_with("xml:")) continue;
+            const std::size_t acolon = an.find(':');
+            if (acolon == std::string_view::npos) {
+                if (elem_ns == kWmlNamespace) {
+                    const std::string new_attr = std::format("w:{}", an);
+                    a.set_name(new_attr.c_str());
+                    used_prefixes.emplace("w", std::string(kWmlNamespace));
                 }
-                const std::string new_attr = std::format("w:{}", aname);
-                a.set_name(new_attr.c_str());
+                continue;
+            }
+            const std::string_view aprefix = an.substr(0, acolon);
+            const std::string_view alocal = an.substr(acolon + 1);
+            auto it = scope->prefixes.find(aprefix);
+            if (it == scope->prefixes.end()) continue;
+            if (const char* canonical = canonical_prefix_for_namespace(it->second)) {
+                if (aprefix != canonical) {
+                    const std::string new_attr = std::format("{}:{}", canonical, alocal);
+                    a.set_name(new_attr.c_str());
+                    used_prefixes.emplace(canonical, it->second);
+                }
             }
         }
 
         for (pugi::xml_node c = node.first_child(); c; c = c.next_sibling()) {
             if (c.type() == pugi::node_element) {
-                stack.push_back(PendingNode{c, default_ns});
+                stack.push_back(PendingNode{c, scope});
             }
         }
     }
-}
 
+    for (const auto& [prefix, uri] : used_prefixes) {
+        const std::string attr_name = std::format("xmlns:{}", prefix);
+        if (!root.attribute(attr_name.c_str())) {
+            root.append_attribute(attr_name.c_str()) = uri.c_str();
+        }
+    }
+}
 } // namespace
 
 void Document::Impl::ensure_namespaces() {
@@ -150,6 +214,9 @@ void Document::Impl::set_error(ErrorCode code, std::string_view msg, std::string
 void Document::Impl::reset_state() {
     rotate_anchor();
     set_error(ErrorCode::Success, "");
+    // A failed open()/open_from_memory() must not leave a previously bound save path behind:
+    // save() without an explicit path would silently overwrite a file that was not opened
+    m_source_path.clear();
     m_doc.reset();
     m_body = pugi::xml_node{};
     invalidate_dom_caches();
@@ -173,6 +240,7 @@ void Document::Impl::reset_state() {
     m_has_settings_doc = false;
     m_styles_doc.reset();
     m_has_styles_doc = false;
+    invalidate_style_heading_cache();
     m_footnotes_doc.reset();
     m_has_footnotes_doc = false;
     m_endnotes_doc.reset();
@@ -187,6 +255,7 @@ void Document::Impl::reset_state() {
     m_update_fields_on_open = false;
     m_numbering_doc.reset();
     m_has_numbering_doc = false;
+    invalidate_numbering_cache();
     m_next_docpr_id = 100;
     m_next_bookmark_id = 1;
     m_next_footnote_id = 1;
@@ -245,7 +314,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             set_error(ErrorCode::XmlParseError, res.description(), source_label);
             return false;
         }
-        normalize_default_namespaces(target_doc);
+        normalize_namespaces(target_doc);
         return true;
     };
 
@@ -622,7 +691,6 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
 bool Document::open(const std::filesystem::path& file_path) {
     if (!m_impl) return false;
     m_impl->reset_state();
-    m_impl->m_source_path = file_path;
     m_impl->m_source_memory_archive.clear();
 
     const std::string path_u8 = path_to_utf8(file_path);
@@ -667,7 +735,13 @@ bool Document::open(const std::filesystem::path& file_path) {
         return false;
     }
 
-    return m_impl->load_from_zip_reader(reader, path_u8);
+    // Bind the save path only after the archive is loaded successfully: a failed open() must not
+    // leave the target file bound, otherwise a subsequent save() without a path overwrites it
+    if (!m_impl->load_from_zip_reader(reader, path_u8)) {
+        return false;
+    }
+    m_impl->m_source_path = file_path;
+    return true;
 }
 
 bool Document::open_from_memory(std::span<const std::byte> buffer) {

@@ -102,7 +102,8 @@ public:
     [[nodiscard]] std::string symbol_char() const;
     void set_symbol(std::string_view font_name, std::string_view char_hex);
 
-    // Check and read an image/shape inside this <w:r> run
+    // Check and read an image inside this <w:r> run: DrawingML pictures (r:embed and linked r:link)
+    // and legacy VML images (v:imagedata)
     [[nodiscard]] bool has_image() const noexcept;
     [[nodiscard]] ImageInfo image_info() const;
 

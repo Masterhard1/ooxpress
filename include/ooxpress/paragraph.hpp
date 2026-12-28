@@ -44,7 +44,9 @@ public:
     [[nodiscard]] std::string text() const;
     [[nodiscard]] std::string get_text() const { return text(); }
 
-    // Returns the list of all formatted fragments inside the paragraph
+    // Returns all formatted fragments inside the paragraph: direct <w:r> runs and runs inside inline
+    // containers (w:hyperlink, w:ins, w:sdt, w:fldSimple, w:smartTag, w:customXml). Runs of nested
+    // paragraphs (text boxes, shapes) are not part of this paragraph and are not returned
     [[nodiscard]] std::vector<TextRun> runs() const;
 
     // Appends a new text fragment to the end of the paragraph. Text with an embedded '\0' is not written:
@@ -53,7 +55,9 @@ public:
     // see TextRun::set_text)
     TextRun add_run(std::string_view text = "", const TextStyle& style = {});
 
-    // Removes the specified fragment from the paragraph
+    // Removes the specified fragment from the paragraph (a direct run or a run inside an inline
+    // container such as w:hyperlink/w:ins/w:sdt). A run of another paragraph/document or a stale
+    // wrapper is rejected without touching the document
     bool remove_run(const TextRun& run);
 
     // Clears the paragraph contents completely and writes new text (write rules — see add_run)
@@ -80,9 +84,15 @@ public:
     [[nodiscard]] Alignment get_alignment() const noexcept { return alignment(); }
     void set_alignment(Alignment align);
 
-    // Heading level (0 = normal text, 1..6 = Heading 1..6)
+    // Heading level (0 = normal text, 1..9 = Heading 1..9). Resolved from the direct paragraph
+    // w:outlineLvl, then from the paragraph style through word/styles.xml: built-in styleId
+    // "HeadingN", style name "heading N" (case-insensitive, including localized/integer Word
+    // styleIds such as "1"), style w:outlineLvl and the w:basedOn chain
     [[nodiscard]] int heading_level() const noexcept;
     [[nodiscard]] int get_heading_level() const noexcept { return heading_level(); }
+    // Sets heading level 1..6 (level <= 0 removes the heading style and outline level). Reuses the
+    // existing styleId of the requested level from word/styles.xml (e.g. "1" in a Word document),
+    // or creates/updates the canonical "HeadingN" style when the stylesheet has no style of that level
     void set_heading_level(int level);
 
     // Named paragraph style from word/styles.xml (<w:pStyle w:val="..."/>)

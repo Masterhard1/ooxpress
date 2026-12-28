@@ -954,13 +954,17 @@ int main() {
 
         ooxpress::Document doc;
         TEST_CHECK(doc.open_from_memory(archive));
-        // Body rel_id="rId1" must resolve to word/document.xml's chart, not the header chart
+        // Document::charts() traverses all parts: the body chart and the header chart are returned,
+        // each resolved against its own part (body rel_id="rId1" must not pick the header chart)
         const std::vector<ooxpress::ChartInfo> charts = doc.charts();
-        TEST_CHECK(charts.size() == 1);
-        if (!charts.empty()) {
+        TEST_CHECK(charts.size() == 2);
+        if (charts.size() == 2) {
             TEST_CHECK(charts[0].relationship_id == "rId1");
             TEST_CHECK(charts[0].title == "BodyChart");
             TEST_CHECK(charts[0].archive_path == "word/charts/chartBody.xml");
+            TEST_CHECK(charts[1].relationship_id == "rId1");
+            TEST_CHECK(charts[1].title == "HeaderChart");
+            TEST_CHECK(charts[1].archive_path == "word/charts/chartHeader.xml");
         }
         TEST_CHECK(doc.extract_chart_data("rId1").title == "BodyChart");
         // Archive path lookup remains unambiguous
@@ -1137,14 +1141,15 @@ int main() {
     }
 
     // =========================================================================
-    // L-4: TableRow::add_cell() extends the grid, other rows are not padded
+    // TableRow::add_cell() extends the grid and pads the other rows to keep it consistent
     // =========================================================================
     {
         ooxpress::Document doc;
         ooxpress::Table tbl = doc.add_table(2, 2);
         TEST_CHECK(tbl.rows()[0].add_cell("extra").is_valid());
         TEST_CHECK(tbl.rows()[0].cells().size() == 3);
-        TEST_CHECK(tbl.rows()[1].cells().size() == 2);
+        TEST_CHECK(tbl.rows()[1].cells().size() == 3);
+        TEST_CHECK(tbl.cell(1, 2).text() == "\n");
         TEST_CHECK(tbl.column_count() == 3);
         pugi::xml_document raw = parse_xml(extract_part(save_to_u8(doc), "word/document.xml"));
         std::size_t grid_cols = 0;

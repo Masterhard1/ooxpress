@@ -54,7 +54,142 @@ void Document::Impl::ensure_styles_initialized() {
     if (m_has_styles_doc && find_child_by_local_name(m_styles_doc, "styles")) return;
     m_styles_doc.load_string(kDefaultStylesXml);
     m_has_styles_doc = true;
+    invalidate_style_heading_cache();
 }
+
+namespace {
+
+// Built-in heading style ids written by Word: "Heading1".."Heading9"
+[[nodiscard]] int heading_level_from_style_id(std::string_view id) noexcept {
+    if (id.size() == 8 && id.starts_with("Heading") && id[7] >= '1' && id[7] <= '9') {
+        return id[7] - '0';
+    }
+    return 0;
+}
+
+// Localized/integer style ids of Word documents keep the built-in English name "heading N"
+[[nodiscard]] int heading_level_from_style_name(std::string_view name) noexcept {
+    if (name.size() != 9 || !ascii_iequals(name.substr(0, 8), "heading ")) return 0;
+    const char digit = name[8];
+    return (digit >= '1' && digit <= '9') ? digit - '0' : 0;
+}
+
+[[nodiscard]] int heading_level_from_outline_lvl(int val) noexcept {
+    return (val >= 0 && val <= 8) ? val + 1 : 0;
+}
+
+[[nodiscard]] bool styles_contain_style_id(pugi::xml_node styles, std::string_view style_id) noexcept {
+    for (pugi::xml_node s : styles.children("w:style")) {
+        if (s.attribute("w:styleId").as_string() == style_id) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+int Document::Impl::resolve_style_heading_level_impl(std::string_view style_id) const noexcept {
+    if (style_id.empty()) return 0;
+    if (const int builtin = heading_level_from_style_id(style_id); builtin > 0) return builtin;
+    if (!m_has_styles_doc) return 0;
+    try {
+        if (m_style_heading_cache_ready) {
+            if (auto it = m_style_heading_cache.find(style_id); it != m_style_heading_cache.end()) {
+                return it->second;
+            }
+        }
+        int level = 0;
+        if (pugi::xml_node styles = find_child_by_local_name(m_styles_doc, "styles")) {
+            // Walk the w:basedOn chain: name "heading N" wins, then outlineLvl, then the base style
+            std::string cur(style_id);
+            for (int depth = 0; depth < 10 && !cur.empty(); ++depth) {
+                pugi::xml_node st;
+                for (pugi::xml_node s : styles.children("w:style")) {
+                    if (s.attribute("w:styleId").as_string() == cur) {
+                        st = s;
+                        break;
+                    }
+                }
+                if (!st) break;
+                const int from_name = heading_level_from_style_name(
+                    st.child("w:name").attribute("w:val").as_string());
+                if (from_name > 0) {
+                    level = from_name;
+                    break;
+                }
+                if (pugi::xml_node ol = st.child("w:pPr").child("w:outlineLvl")) {
+                    const int raw = ol.attribute("w:val").as_int(9);
+                    if (raw >= 0 && raw <= 9) {
+                        level = heading_level_from_outline_lvl(raw); // 9 = body text
+                        break;
+                    }
+                }
+                const std::string_view based_on = st.child("w:basedOn").attribute("w:val").as_string();
+                if (based_on.empty() || based_on == cur) break;
+                cur.assign(based_on);
+            }
+        }
+        m_style_heading_cache_ready = true;
+        m_style_heading_cache.insert_or_assign(std::string(style_id), level);
+        return level;
+    } catch (...) {
+        return 0;
+    }
+}
+
+std::string Document::Impl::ensure_heading_style_id_impl(int level) {
+    level = std::clamp(level, 1, 9);
+    std::string preferred = std::format("Heading{}", level);
+    if (!m_has_styles_doc) return preferred; // the default styles.xml written on save contains Heading1..6
+    pugi::xml_node styles = find_child_by_local_name(m_styles_doc, "styles");
+    if (!styles) return preferred;
+    try {
+        if (styles_contain_style_id(styles, preferred)) return preferred;
+        // A Word document stores built-in headings under integer/localized styleIds ("1".."6")
+        // with the name "heading N": reuse the style that already defines this heading level
+        for (pugi::xml_node s : styles.children("w:style")) {
+            if (s.attribute("w:type").as_string() == std::string_view("character")) continue;
+            const std::string_view sid = s.attribute("w:styleId").as_string();
+            if (!sid.empty() && resolve_style_heading_level_impl(sid) == level) {
+                return std::string(sid);
+            }
+        }
+        // No style of this level exists: create the canonical HeadingN style so the pStyle reference
+        // written by set_heading_level() resolves in word/styles.xml
+        pugi::xml_node st = styles.append_child("w:style");
+        ensure_attr(st, "w:type") = "paragraph";
+        ensure_attr(st, "w:styleId") = preferred.c_str();
+        const std::string display_name = std::format("heading {}", level);
+        ensure_attr(st.append_child("w:name"), "w:val") = display_name.c_str();
+        if (styles_contain_style_id(styles, "Normal")) {
+            ensure_attr(st.append_child("w:basedOn"), "w:val") = "Normal";
+        }
+        st.append_child("w:qFormat");
+        pugi::xml_node pPr = st.append_child("w:pPr");
+        ensure_attr(pPr.append_child("w:outlineLvl"), "w:val").set_value(level - 1);
+        sort_pPr(pPr);
+        invalidate_style_heading_cache();
+        return preferred;
+    } catch (...) {
+        return preferred;
+    }
+}
+
+namespace detail {
+
+int resolve_style_heading_level(Document* doc, std::string_view style_id) noexcept {
+    if (style_id.empty()) return 0;
+    if (const int builtin = heading_level_from_style_id(style_id); builtin > 0) return builtin;
+    if (!doc || !doc->m_impl) return 0;
+    return doc->m_impl->resolve_style_heading_level_impl(style_id);
+}
+
+std::string ensure_heading_style_id(Document* doc, int level) {
+    level = std::clamp(level, 1, 9);
+    if (!doc || !doc->m_impl) return std::format("Heading{}", level);
+    return doc->m_impl->ensure_heading_style_id_impl(level);
+}
+
+} // namespace detail
 
 namespace {
 
@@ -113,6 +248,7 @@ void Document::Impl::ensure_numbering_doc_initialized() {
     ensure_attr(num_decimal, "w:numId") = "2";
     ensure_attr(num_decimal.append_child("w:abstractNumId"), "w:val") = "1";
     m_has_numbering_doc = true;
+    invalidate_numbering_cache();
 }
 
 int Document::Impl::ensure_builtin_list_numid(bool numbered) {
@@ -120,6 +256,74 @@ int Document::Impl::ensure_builtin_list_numid(bool numbered) {
     // with numId 1 = bullet and numId 2 = decimal — use them.
     if (!m_has_numbering_doc) return numbered ? 2 : 1;
     return ensure_list_definition_ex(numbered, false);
+}
+
+namespace {
+
+// Level 0 format of an abstractNum definition: "bullet" for bulleted, otherwise numbered
+[[nodiscard]] bool abstract_num_is_numbered(pugi::xml_node abstract_num) {
+    for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
+        if (lvl.attribute("w:ilvl").as_int(0) != 0) continue;
+        return !(lvl.child("w:numFmt").attribute("w:val").as_string() == std::string_view("bullet"));
+    }
+    return false;
+}
+
+[[nodiscard]] bool abstract_num_is_multilevel(pugi::xml_node abstract_num) {
+    const std::string expected0 = hierarchical_lvl_text(0);
+    const std::string expected1 = hierarchical_lvl_text(1);
+    const std::string expected2 = hierarchical_lvl_text(2);
+    bool ok0 = false, ok1 = false, ok2 = false;
+    for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
+        const int ilvl = lvl.attribute("w:ilvl").as_int(0);
+        const std::string_view txt = lvl.child("w:lvlText").attribute("w:val").as_string();
+        if (ilvl == 0 && txt == expected0) ok0 = true;
+        if (ilvl == 1 && txt == expected1) ok1 = true;
+        if (ilvl == 2 && txt == expected2) ok2 = true;
+    }
+    return ok0 && ok1 && ok2;
+}
+
+} // namespace
+
+void Document::Impl::build_numbering_cache() const noexcept {
+    invalidate_numbering_cache();
+    try {
+        if (pugi::xml_node numbering_root = find_child_by_local_name(m_numbering_doc, "numbering")) {
+            std::unordered_map<std::string, pugi::xml_node> abstract_by_id;
+            for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
+                abstract_by_id.emplace(std::string(abstract_num.attribute("w:abstractNumId").as_string()), abstract_num);
+            }
+            for (pugi::xml_node num : numbering_root.children("w:num")) {
+                const int num_id = num.attribute("w:numId").as_int(0);
+                if (num_id <= 0) continue;
+                const std::string abstract_id(num.child("w:abstractNumId").attribute("w:val").as_string());
+                const auto it = abstract_by_id.find(abstract_id);
+                if (it == abstract_by_id.end()) continue;
+                NumberingInfo info;
+                info.numbered = abstract_num_is_numbered(it->second);
+                info.multilevel = abstract_num_is_multilevel(it->second);
+                if (m_numbering_cache.emplace(num_id, info).second) {
+                    if (!info.numbered && m_first_bullet_num_id == 0) m_first_bullet_num_id = num_id;
+                    if (info.numbered && m_first_numbered_num_id == 0) m_first_numbered_num_id = num_id;
+                    if (info.numbered && info.multilevel && m_first_multilevel_num_id == 0) {
+                        m_first_multilevel_num_id = num_id;
+                    }
+                }
+            }
+        }
+    } catch (...) {
+        // Partial cache is still usable: missing entries fall back to creation of a new definition
+    }
+    m_numbering_cache_ready = true;
+}
+
+bool Document::Impl::lookup_numbering_info(int num_id, NumberingInfo& out) const noexcept {
+    if (!m_numbering_cache_ready) build_numbering_cache();
+    const auto it = m_numbering_cache.find(num_id);
+    if (it == m_numbering_cache.end()) return false;
+    out = it->second;
+    return true;
 }
 
 int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
@@ -135,43 +339,15 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     }
     ensure_attr(numbering_root, "xmlns:w") = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-    // Level 0 format of an abstractNum definition: "bullet" for bulleted, otherwise numbered
-    auto abstract_num_is_numbered = [&](pugi::xml_node abstract_num) -> bool {
-        for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
-            if (lvl.attribute("w:ilvl").as_int(0) != 0) continue;
-            return !(lvl.child("w:numFmt").attribute("w:val").as_string() == std::string_view("bullet"));
-        }
-        return false;
-    };
-    auto abstract_num_is_multilevel = [&](pugi::xml_node abstract_num) -> bool {
-        const std::string expected0 = hierarchical_lvl_text(0);
-        const std::string expected1 = hierarchical_lvl_text(1);
-        const std::string expected2 = hierarchical_lvl_text(2);
-        bool ok0 = false, ok1 = false, ok2 = false;
-        for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
-            const int ilvl = lvl.attribute("w:ilvl").as_int(0);
-            const std::string_view txt = lvl.child("w:lvlText").attribute("w:val").as_string();
-            if (ilvl == 0 && txt == expected0) ok0 = true;
-            if (ilvl == 1 && txt == expected1) ok1 = true;
-            if (ilvl == 2 && txt == expected2) ok2 = true;
-        }
-        return ok0 && ok1 && ok2;
-    };
-
-    // 1) Look for an already existing numId pointing to a definition of the required type
-    for (pugi::xml_node num : numbering_root.children("w:num")) {
-        const int num_id = num.attribute("w:numId").as_int(0);
-        if (num_id <= 0) continue;
-        const std::string_view abstract_id = num.child("w:abstractNumId").attribute("w:val").as_string();
-        for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
-            if (abstract_num.attribute("w:abstractNumId").as_string() != abstract_id) continue;
-            const bool type_matches = abstract_num_is_numbered(abstract_num) == numbered;
-            const bool multilevel_matches = !multilevel || abstract_num_is_multilevel(abstract_num);
-            if (type_matches && multilevel_matches) {
-                return num_id;
-            }
-            break;
-        }
+    // 1) Look for an already existing numId pointing to a definition of the required type.
+    // The numId -> {numbered, multilevel} mapping is cached: repeated set_list() calls no longer
+    // walk num x abstractNum x lvl on every call
+    if (!m_numbering_cache_ready) build_numbering_cache();
+    const int existing_num_id = multilevel
+        ? (numbered ? m_first_multilevel_num_id : 0)
+        : (numbered ? m_first_numbered_num_id : m_first_bullet_num_id);
+    if (existing_num_id > 0) {
+        return existing_num_id;
     }
 
     // 2) Not found — add a new definition in the style of the default numbering.xml of ooxpress
@@ -211,6 +387,7 @@ int Document::Impl::ensure_list_definition_ex(bool numbered, bool multilevel) {
     }
     ensure_attr(num, "w:numId").set_value(new_num_id);
     ensure_attr(num.append_child("w:abstractNumId"), "w:val").set_value(new_abstract_id);
+    invalidate_numbering_cache();
     return new_num_id;
 }
 
@@ -274,6 +451,7 @@ bool Document::restart_list_numbering(Paragraph target_paragraph) {
     ensure_attr(lvl_override.append_child("w:startOverride"), "w:val") = "1";
 
     ensure_attr(num_id_node, "w:val").set_value(new_num_id);
+    m_impl->invalidate_numbering_cache();
     for (pugi::xml_node sib = p_node.next_sibling(); sib; sib = sib.next_sibling()) {
         if (std::strcmp(sib.name(), "w:p") != 0) break;
         pugi::xml_node sib_num_pr = sib.child("w:pPr").child("w:numPr");
@@ -394,6 +572,7 @@ void Document::add_style(const StyleDefinition& style_def) {
         st_node.append_copy(generated_rPr);
     }
     st_node.remove_child(dummy_r);
+    m_impl->invalidate_style_heading_cache();
 }
 
 bool Document::has_style(std::string_view style_id) const {
@@ -462,6 +641,10 @@ void Document::clear_watermark() {
                 pugi::xml_node r = pict ? pict.parent() : pugi::xml_node();
                 pugi::xml_node p = r ? r.parent() : pugi::xml_node();
                 if (pict && std::strcmp(pict.name(), "w:pict") == 0) {
+                    // The watermark shape may carry a text box with a table held by the table cache
+                    if (subtree_contains_table(shape)) {
+                        invalidate_table_structure_cache(m_impl->m_self);
+                    }
                     // Tombstone every removed node BEFORE removal: wrappers on the shape/TextBox,
                     // run and paragraph become invalid (H-1)
                     anchor_retire_subtree(anchor_block, shape);

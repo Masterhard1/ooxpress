@@ -1153,8 +1153,8 @@ int main() {
         TEST_CHECK(unbound.merge_cells_horizontal(20, 0, 2));
         TEST_CHECK(ubt.cell(20, 1).raw_handle() == ubt.cell(20, 0).raw_handle());
         TEST_CHECK(ubt.cell(20, 1).text() == "u21\n");
-        TEST_CHECK(!ubt.cell(20, 2));
-        TEST_CHECK(ub.last_error_code() == ErrorCode::InvalidTableCoordinates);
+        // add_cell() padded every row to the new column count: the merged row has an empty cell at column 2
+        TEST_CHECK(ubt.cell(20, 2).text() == "\n");
         for (std::size_t i = 13; i < 39; ++i) {
             if (i != 20) TEST_CHECK(ubt.cell(i, 0).text() == std::format("u{}\n", i + 1));
         }
@@ -1235,9 +1235,10 @@ int main() {
         TEST_CHECK(gt.column_count() == 5);
         TEST_CHECK(gt.cell(5, 4).text() == "extra\n");
         TEST_CHECK(gt.cell(5, 3).text() == "R5C3\n");
-        TEST_CHECK(!gt.cell(6, 4));
-        TEST_CHECK(g.last_error_code() == ErrorCode::InvalidTableCoordinates);
+        // add_cell() keeps the grid consistent: other rows are padded with empty cells
+        TEST_CHECK(gt.cell(6, 4).text() == "\n");
         TEST_CHECK(static_cast<bool>(gt.cell(11, 3)));
+        TEST_CHECK(gt.cell(11, 4).text() == "\n");
         TEST_CHECK(gt.column_widths().size() == 5);
 
         // 4) Out of bounds: invalid cell and ErrorCode::InvalidTableCoordinates

@@ -9,7 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <mutex>
-#include <shared_mutex>
+#include "detail/shared_mutex.hpp"
 #include <vector>
 
 namespace ooxpress {
@@ -516,28 +516,48 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     // Check BEFORE creating <w:tc> and extending <w:tblGrid>: otherwise the method would return
     // a valid empty cell when the text is rejected
     if (report_embedded_nul(text, m_doc_anchor)) return TableCell{};
+
+    auto append_cell_node = [&](pugi::xml_node tr) -> pugi::xml_node {
+        pugi::xml_node tc = tr.append_child("w:tc");
+        pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
+        pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
+        ensure_attr(tcW, "w:w") = "1440";
+        ensure_attr(tcW, "w:type") = "dxa";
+        tc.append_child("w:p");
+        return tc;
+    };
+
     pugi::xml_node node = to_node(m_handle);
-    pugi::xml_node tc = node.append_child("w:tc");
-    pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
-    pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
-    ensure_attr(tcW, "w:w") = "1440";
-    ensure_attr(tcW, "w:type") = "dxa";
-    pugi::xml_node p = tc.append_child("w:p");
-    Paragraph para(to_handle(p), m_doc_anchor);
+    pugi::xml_node tc = append_cell_node(node);
+    Paragraph para(to_handle(tc.child("w:p")), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
 
-    // Synchronize the parent table's <w:tblGrid> if the logical number of columns in the row grew
+    // Keep the table grid consistent: extend <w:tblGrid> and pad the other rows of the parent
+    // table with empty cells up to the new logical column count (taking w:gridSpan into
+    // account). Without padding the rows had different widths and strict OOXML grid checks failed
     if (pugi::xml_node tbl = node.parent(); tbl && std::strcmp(tbl.name(), "w:tbl") == 0) {
-        const size_t row_cols = count_row_logical_cols(node);
         pugi::xml_node grid = ensure_tblGrid(tbl);
-        auto grid_cols_range = grid.children("w:gridCol");
-        size_t grid_cols = static_cast<size_t>(std::distance(grid_cols_range.begin(), grid_cols_range.end()));
-        while (grid_cols < row_cols) {
+        auto grid_range = grid.children("w:gridCol");
+        size_t target_cols = static_cast<size_t>(std::distance(grid_range.begin(), grid_range.end()));
+        for (pugi::xml_node tr : tbl.children("w:tr")) {
+            target_cols = std::max(target_cols, count_row_logical_cols(tr));
+        }
+        for (pugi::xml_node tr : tbl.children("w:tr")) {
+            size_t row_cols = count_row_logical_cols(tr);
+            while (row_cols < target_cols) {
+                append_cell_node(tr);
+                ++row_cols;
+            }
+        }
+        auto remaining_grid = grid.children("w:gridCol");
+        size_t grid_cols = static_cast<size_t>(std::distance(remaining_grid.begin(), remaining_grid.end()));
+        while (grid_cols < target_cols) {
             ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(1440);
             ++grid_cols;
         }
     }
-    // A cell appeared in the row: cache cell indices are rebuilt lazily
+    // A cell appeared in the row (and possibly padding cells in the others): cache cell indices
+    // are rebuilt lazily
     note_table_cells_changed(m_doc_anchor);
 
     return TableCell(to_handle(tc), m_doc_anchor);
@@ -625,12 +645,12 @@ TableRow Table::insert_row(size_t index) {
     // via the DOM (O(n) per call). The cache lock is held until the end of the DOM mutation and cache update:
     // a reader (Table::cell) must not see a cache that diverges from the DOM
     TableStructureCache* cache = table_cache_of(m_doc_anchor);
-    std::unique_lock<std::shared_mutex> cache_lock;
+    std::unique_lock<SharedMutex> cache_lock;
     CachedTable* cached = nullptr;
     pugi::xml_node new_tr;
 
     if (table_cache_needed(cache, node, index)) {
-        cache_lock = std::unique_lock<std::shared_mutex>(cache->mutex);
+        cache_lock = std::unique_lock<SharedMutex>(cache->mutex);
         cached = cache->ensure(node);
     }
     if (cached) {
@@ -736,7 +756,7 @@ bool Table::remove_row(size_t index) {
     TableStructureCache* cache = table_cache_of(m_doc_anchor);
     if (table_cache_needed(cache, node, index)) {
         // DOM and cache change under one unique lock (see insert_row)
-        std::unique_lock<std::shared_mutex> cache_lock(cache->mutex);
+        std::unique_lock<SharedMutex> cache_lock(cache->mutex);
         if (CachedTable* cached = cache->ensure(node)) {
             if (index >= cached->rows.size()) {
                 if (Document* doc = document()) {
@@ -1104,101 +1124,113 @@ void Table::clear_borders() {
     }
 }
 
+namespace {
+
+// Merges cells of a single row tr covering columns [start_col, start_col + span).
+// Works directly on the row node so merge_range() does not rescan the table from the start
+// for every row (O(R^2) on large ranges). Returns false and reports InvalidTableCoordinates
+// when the column range is invalid for the row
+bool merge_cells_horizontal_in_row(pugi::xml_node tr, size_t start_col, size_t span,
+                                   const DocumentAnchor& anchor) {
+    const size_t target_end_col = start_col + span;
+    size_t logical_col = 0;
+    pugi::xml_node target_tc;
+    size_t initial_offset = 0;
+    size_t covered_end_col = start_col;
+    double accumulated_width_pt = 0.0;
+
+    struct RemovedCellInfo {
+        pugi::xml_node tc;
+        size_t col_start = 0;
+        size_t col_span = 1;
+        bool in_vmerge = false; // the cell was part of a vertical merge (Restart or Continue)
+    };
+    std::vector<RemovedCellInfo> to_remove;
+
+    for (pugi::xml_node tc : tr.children("w:tc")) {
+        TableCell cell_wrap(to_handle(tc), anchor);
+        const size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
+        const size_t cell_end_col = logical_col + cell_span;
+
+        if (!target_tc && start_col >= logical_col && start_col < cell_end_col) {
+            target_tc = tc;
+            initial_offset = start_col - logical_col;
+            covered_end_col = cell_end_col;
+            if (cell_wrap.width_type() == TableWidthType::Exact) {
+                accumulated_width_pt += cell_wrap.width();
+            }
+        } else if (target_tc && logical_col < target_end_col) {
+            covered_end_col = cell_end_col;
+            if (cell_wrap.width_type() == TableWidthType::Exact) {
+                accumulated_width_pt += cell_wrap.width();
+            }
+            to_remove.push_back(RemovedCellInfo{
+                .tc = tc,
+                .col_start = logical_col,
+                .col_span = cell_span,
+                .in_vmerge = (cell_wrap.vertical_merge() != VerticalMergeType::None)
+            });
+        }
+        logical_col = cell_end_col;
+    }
+
+    if (target_tc && covered_end_col >= target_end_col) {
+        const size_t final_grid_span = initial_offset + (covered_end_col - start_col);
+        if (!to_remove.empty() || final_grid_span >= span) {
+            TableCell target_cell(to_handle(target_tc), anchor);
+            const bool target_has_vmerge = (target_cell.vertical_merge() != VerticalMergeType::None);
+
+            // If the cell being removed was part of a vertical merge, the <w:vMerge/> chain below it
+            // is left without a start: an orphaned Continue is ignored by Word or requires restoration.
+            // The first cell of the rows below in the same columns is switched from Continue to Restart.
+            // This is needed both when a Restart is removed and when a Continue is removed (the start of such a merge
+            // is higher up, and after a horizontal merge it ends one row above).
+            if (pugi::xml_node next_tr = tr.next_sibling("w:tr")) {
+                for (const auto& rem : to_remove) {
+                    if (rem.in_vmerge && !target_has_vmerge) {
+                        for (size_t c = rem.col_start; c < rem.col_start + rem.col_span; ++c) {
+                            TableCell below_cell = find_cell_at_logical_col(next_tr, c, anchor);
+                            if (below_cell && below_cell.vertical_merge() == VerticalMergeType::Continue) {
+                                below_cell.set_vertical_merge(VerticalMergeType::Restart);
+                            }
+                        }
+                    }
+                }
+            }
+
+            target_cell.set_grid_span(static_cast<int>(final_grid_span));
+            if (!to_remove.empty() && accumulated_width_pt > 0.0) {
+                target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
+            }
+            for (const auto& rem : to_remove) {
+                // Tombstone BEFORE remove_child: absorbed cells and their paragraphs/runs
+                // become invalid
+                anchor_retire_subtree(anchor.raw_block(), rem.tc);
+                tr.remove_child(rem.tc);
+            }
+            // The row cell composition changed: the cache cell index is rebuilt lazily
+            note_table_cells_changed(anchor);
+            return true;
+        }
+    }
+    if (Document* doc = anchor.owner()) {
+        doc->report_error(ErrorCode::InvalidTableCoordinates,
+                          "horizontal merge failed: invalid column range");
+    }
+    return false;
+}
+
+} // namespace
+
 bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
     if (!is_valid() || span <= 1 || span > std::numeric_limits<size_t>::max() - start_col) {
         return false;
     }
     pugi::xml_node node = to_node(m_handle);
-    const size_t target_end_col = start_col + span;
     size_t cur_r = 0;
-
     for (pugi::xml_node tr : node.children("w:tr")) {
         if (cur_r == row) {
-            size_t logical_col = 0;
-            pugi::xml_node target_tc;
-            size_t initial_offset = 0;
-            size_t covered_end_col = start_col;
-            double accumulated_width_pt = 0.0;
-
-            struct RemovedCellInfo {
-                pugi::xml_node tc;
-                size_t col_start = 0;
-                size_t col_span = 1;
-                bool in_vmerge = false; // the cell was part of a vertical merge (Restart or Continue)
-            };
-            std::vector<RemovedCellInfo> to_remove;
-
-            for (pugi::xml_node tc : tr.children("w:tc")) {
-                TableCell cell_wrap(to_handle(tc), m_doc_anchor);
-                const size_t cell_span = static_cast<size_t>(cell_wrap.grid_span());
-                const size_t cell_end_col = logical_col + cell_span;
-
-                if (!target_tc && start_col >= logical_col && start_col < cell_end_col) {
-                    target_tc = tc;
-                    initial_offset = start_col - logical_col;
-                    covered_end_col = cell_end_col;
-                    if (cell_wrap.width_type() == TableWidthType::Exact) {
-                        accumulated_width_pt += cell_wrap.width();
-                    }
-                } else if (target_tc && logical_col < target_end_col) {
-                    covered_end_col = cell_end_col;
-                    if (cell_wrap.width_type() == TableWidthType::Exact) {
-                        accumulated_width_pt += cell_wrap.width();
-                    }
-                    to_remove.push_back(RemovedCellInfo{
-                        .tc = tc,
-                        .col_start = logical_col,
-                        .col_span = cell_span,
-                        .in_vmerge = (cell_wrap.vertical_merge() != VerticalMergeType::None)
-                    });
-                }
-                logical_col = cell_end_col;
-            }
-
-            if (target_tc && covered_end_col >= target_end_col) {
-                const size_t final_grid_span = initial_offset + (covered_end_col - start_col);
-                if (!to_remove.empty() || final_grid_span >= span) {
-                    TableCell target_cell(to_handle(target_tc), m_doc_anchor);
-                    const bool target_has_vmerge = (target_cell.vertical_merge() != VerticalMergeType::None);
-
-                    // If the cell being removed was part of a vertical merge, the <w:vMerge/> chain below it
-                    // is left without a start: an orphaned Continue is ignored by Word or requires restoration.
-                    // The first cell of the rows below in the same columns is switched from Continue to Restart.
-                    // This is needed both when a Restart is removed and when a Continue is removed (the start of such a merge
-                    // is higher up, and after a horizontal merge it ends one row above).
-                    if (pugi::xml_node next_tr = tr.next_sibling("w:tr")) {
-                        for (const auto& rem : to_remove) {
-                            if (rem.in_vmerge && !target_has_vmerge) {
-                                for (size_t c = rem.col_start; c < rem.col_start + rem.col_span; ++c) {
-                                    TableCell below_cell = find_cell_at_logical_col(next_tr, c, m_doc_anchor);
-                                    if (below_cell && below_cell.vertical_merge() == VerticalMergeType::Continue) {
-                                        below_cell.set_vertical_merge(VerticalMergeType::Restart);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    target_cell.set_grid_span(static_cast<int>(final_grid_span));
-                    if (!to_remove.empty() && accumulated_width_pt > 0.0) {
-                        target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
-                    }
-                    for (const auto& rem : to_remove) {
-                        // Tombstone BEFORE remove_child: absorbed cells and their paragraphs/runs
-                        // become invalid (H-1)
-                        anchor_retire_subtree(m_doc_anchor.raw_block(), rem.tc);
-                        tr.remove_child(rem.tc);
-                    }
-                    // The row cell composition changed: the cache cell index is rebuilt lazily
-                    note_table_cells_changed(m_doc_anchor);
-                    return true;
-                }
-            }
-            if (Document* doc = document()) {
-                doc->report_error(ErrorCode::InvalidTableCoordinates,
-                                  "horizontal merge failed: invalid column range");
-            }
-            return false;
+            return merge_cells_horizontal_in_row(tr, start_col, span, m_doc_anchor);
         }
         ++cur_r;
     }
@@ -1338,9 +1370,11 @@ bool Table::merge_range(size_t top_row, size_t left_col, size_t bottom_row, size
     const size_t h_span = right_col - left_col + 1;
     const size_t v_count = bottom_row - top_row + 1;
 
-    for (size_t r = top_row; r <= bottom_row; ++r) {
-        if (h_span > 1) {
-            if (!merge_cells_horizontal(r, left_col, h_span)) {
+    if (h_span > 1) {
+        // tr_nodes was collected once above: merge each row directly without rescanning the table
+        // from the first row on every step
+        for (size_t r = top_row; r <= bottom_row; ++r) {
+            if (!merge_cells_horizontal_in_row(tr_nodes[r], left_col, h_span, m_doc_anchor)) {
                 return false;
             }
         }

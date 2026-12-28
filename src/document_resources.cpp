@@ -475,6 +475,52 @@ std::string Document::Impl::detect_owner_part(pugi::xml_node target_node) const 
     return std::string(kMainDocPart);
 }
 
+namespace {
+
+// Converts an archive target expressed relative to the "word" directory (the library convention
+// for new resources: "media/image1.png", "charts/chart1.xml") into a Target relative to the
+// directory of the owner part: word/headers/header1.xml -> "../media/image1.png".
+// OPC resolves Target against the directory of the part that owns the relationship
+[[nodiscard]] std::string make_target_relative_to_owner(std::string_view target,
+                                                        std::string_view owner_part) {
+    std::string resolved;
+    if (!resolve_safe_opc_target(target, "word", resolved)) return std::string(target);
+    const std::size_t owner_slash = owner_part.rfind('/');
+    const std::string_view owner_dir = owner_slash == std::string_view::npos
+        ? std::string_view("word")
+        : owner_part.substr(0, owner_slash);
+
+    auto split = [](std::string_view path) {
+        std::vector<std::string_view> segs;
+        while (!path.empty()) {
+            const std::size_t slash = path.find('/');
+            if (slash == std::string_view::npos) {
+                segs.push_back(path);
+                break;
+            }
+            segs.push_back(path.substr(0, slash));
+            path.remove_prefix(slash + 1);
+        }
+        return segs;
+    };
+    const auto owner_segs = split(owner_dir);
+    const auto target_segs = split(resolved);
+    std::size_t common = 0;
+    while (common < owner_segs.size() && common < target_segs.size() &&
+           owner_segs[common] == target_segs[common]) {
+        ++common;
+    }
+    std::string out;
+    for (std::size_t i = common; i < owner_segs.size(); ++i) out += "../";
+    for (std::size_t i = common; i < target_segs.size(); ++i) {
+        if (i > common) out.push_back('/');
+        out.append(target_segs[i]);
+    }
+    return out.empty() ? std::string(".") : out;
+}
+
+} // namespace
+
 bool Document::Impl::register_relationship_for_node(pugi::xml_node target_node,
                                                     std::string_view rel_id,
                                                     std::string_view type,
@@ -482,15 +528,20 @@ bool Document::Impl::register_relationship_for_node(pugi::xml_node target_node,
                                                     std::string_view target_mode,
                                                     std::string& out_owner_part) {
     out_owner_part = detect_owner_part(target_node);
-    m_known_rels[make_scoped_rel_key(out_owner_part, rel_id)] = std::string(target);
+    // Relationship Target is relative to the directory of the owning part: a header/footer part
+    // in a subdirectory (word/headers/header1.xml) needs "../media/..." instead of "media/..."
+    const std::string stored_target = (target_mode != "External" && !target.empty())
+        ? make_target_relative_to_owner(target, out_owner_part)
+        : std::string(target);
+    m_known_rels[make_scoped_rel_key(out_owner_part, rel_id)] = stored_target;
     if (out_owner_part == kMainDocPart || !m_known_rels.contains(rel_id)) {
-        m_known_rels[std::string(rel_id)] = std::string(target);
+        m_known_rels[std::string(rel_id)] = stored_target;
     }
 
     PartRelationship pr{
         .rel_id = std::string(rel_id),
         .type = std::string(type),
-        .target = std::string(target),
+        .target = stored_target,
         .target_mode = std::string(target_mode)
     };
 
@@ -522,17 +573,21 @@ Header Document::Impl::get_or_create_header_for_sect(pugi::xml_node sect, Header
         ? "first"
         : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
 
+    pugi::xml_node existing_ref;
     for (pugi::xml_node ref : sect.children("w:headerReference")) {
-        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
-            std::string_view r_id = ref.attribute("r:id").as_string();
-            for (auto& entry : m_header_footers) {
-                if (entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
-                    pugi::xml_node hdr = ensure_root_element(*entry.xml_doc, "w:hdr", "hdr");
-                    ensure_part_root_namespaces(hdr);
-                    return Header(to_handle(hdr), m_self->self_anchor());
-                }
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) != 0) continue;
+        existing_ref = ref;
+        std::string_view r_id = ref.attribute("r:id").as_string();
+        for (auto& entry : m_header_footers) {
+            if (entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                pugi::xml_node hdr = ensure_root_element(*entry.xml_doc, "w:hdr", "hdr");
+                ensure_part_root_namespaces(hdr);
+                return Header(to_handle(hdr), m_self->self_anchor());
             }
         }
+        // The reference of this type exists but its part/relationship is missing (dangling):
+        // reuse the reference below instead of appending a duplicate of the same type
+        break;
     }
 
     const std::size_t uid = m_self->next_docpr_id();
@@ -559,9 +614,13 @@ Header Document::Impl::get_or_create_header_for_sect(pugi::xml_node sect, Header
         hdr_fs_path.parent_path().empty() ? std::string("word") : path_to_utf8(hdr_fs_path.parent_path()),
         path_to_utf8(hdr_fs_path.filename()))));
 
-    pugi::xml_node ref = sect.append_child("w:headerReference");
-    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
-    ensure_attr(ref, "w:type") = type_str;
+    if (existing_ref) {
+        ensure_attr(existing_ref, "r:id") = entry.rel_id.c_str();
+    } else {
+        pugi::xml_node ref = sect.append_child("w:headerReference");
+        ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+        ensure_attr(ref, "w:type") = type_str;
+    }
     sort_sect_pr(sect);
 
     m_header_footers.push_back(std::move(entry));
@@ -573,17 +632,20 @@ Footer Document::Impl::get_or_create_footer_for_sect(pugi::xml_node sect, Header
         ? "first"
         : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
 
+    pugi::xml_node existing_ref;
     for (pugi::xml_node ref : sect.children("w:footerReference")) {
-        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
-            std::string_view r_id = ref.attribute("r:id").as_string();
-            for (auto& entry : m_header_footers) {
-                if (!entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
-                    pugi::xml_node ftr = ensure_root_element(*entry.xml_doc, "w:ftr", "ftr");
-                    ensure_part_root_namespaces(ftr);
-                    return Footer(to_handle(ftr), m_self->self_anchor());
-                }
+        if (std::strcmp(ref.attribute("w:type").as_string(), type_str) != 0) continue;
+        existing_ref = ref;
+        std::string_view r_id = ref.attribute("r:id").as_string();
+        for (auto& entry : m_header_footers) {
+            if (!entry.is_header && entry.rel_id == r_id && entry.xml_doc) {
+                pugi::xml_node ftr = ensure_root_element(*entry.xml_doc, "w:ftr", "ftr");
+                ensure_part_root_namespaces(ftr);
+                return Footer(to_handle(ftr), m_self->self_anchor());
             }
         }
+        // Same as for headerReference: reuse a dangling reference of this type
+        break;
     }
 
     const std::size_t uid = m_self->next_docpr_id();
@@ -610,9 +672,13 @@ Footer Document::Impl::get_or_create_footer_for_sect(pugi::xml_node sect, Header
         ftr_fs_path.parent_path().empty() ? std::string("word") : path_to_utf8(ftr_fs_path.parent_path()),
         path_to_utf8(ftr_fs_path.filename()))));
 
-    pugi::xml_node ref = sect.append_child("w:footerReference");
-    ensure_attr(ref, "r:id") = entry.rel_id.c_str();
-    ensure_attr(ref, "w:type") = type_str;
+    if (existing_ref) {
+        ensure_attr(existing_ref, "r:id") = entry.rel_id.c_str();
+    } else {
+        pugi::xml_node ref = sect.append_child("w:footerReference");
+        ensure_attr(ref, "r:id") = entry.rel_id.c_str();
+        ensure_attr(ref, "w:type") = type_str;
+    }
     sort_sect_pr(sect);
 
     m_header_footers.push_back(std::move(entry));

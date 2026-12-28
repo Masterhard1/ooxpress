@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Use-After-Free after tombstone registry overflow**: when more than 262 144 nodes were retired in a long-lived document, the registry was cleared completely and wrappers created earlier reported `is_valid() == true` for freed nodes. Clearing now records a floor epoch: wrappers created before the clear are conservatively invalidated (a false invalidation is safe, losing a tombstone is not), and wrappers created afterwards work normally.
+- **Table of contents of Word documents destroyed on save**: `Paragraph::heading_level()` recognized only `styleId="HeadingN"`, while Word saves built-in headings under integer/localized styleIds (`"1".."6"`) with the name `heading N` and `w:outlineLvl`; the TOC was replaced by a placeholder on the first save. Heading detection now resolves styles through `word/styles.xml` (name `heading N`, style `w:outlineLvl`, `w:basedOn` chain, cached per document) and the direct paragraph `w:outlineLvl`. `set_heading_level()` reuses the existing styleId of the level (e.g. `"1"`) or creates the canonical `HeadingN` style in `styles.xml` instead of writing a dangling reference.
+- **`save()` overwrote the source file after a failed `open()`**: a failed `open()` left the path bound in the document, so a subsequent `save()` without a path replaced that file (or created a new empty document there). The path is now bound only after a successful load.
+- **Template table search mutated unrelated tables**: `merge_table_rows()` / `render_document()` merged runs in every cell of every table and header/footer while only searching for a block marker, invalidating `TextRun` wrappers even when nothing matched. Row text is now extracted without mutating the DOM.
+- **Documents with arbitrary WordprocessingML prefixes opened empty**: namespace normalization handled only the default namespace; elements/attributes under prefixes such as `ns0:` or `wml:` are now rewritten to the canonical prefixes on load (with the required `xmlns` declarations added to the root).
+- **Broken image/chart links from header/footer parts in subdirectories**: new relationships of a part such as `word/headers/header1.xml` received `Target="media/..."` instead of `../media/...`; the target is now computed relative to the owning part directory, so the image survives a round trip and repeated saving.
+- **Ragged table grid after `TableRow::add_cell()`**: adding a cell now pads the other rows with empty cells up to the new logical column count (taking `w:gridSpan` into account) and extends `w:tblGrid`, keeping the table grid consistent.
+- **Quadratic template block matching**: unclosed or deeply nested `{{#if}}`/loop markers caused an O(B²) rescan of all following siblings. Markers and their matching close/else nodes are precomputed in a single linear pass with explicit stacks.
+- `Paragraph::runs()` / `remove_run()` now include runs inside inline containers (`w:hyperlink`, `w:ins`, `w:sdt`, `w:fldSimple`, ...).
+- `TextRun::has_image()` / `image_info()` now recognize linked images (`a:blip/@r:link`) and legacy VML images (`v:imagedata`); `Document::charts()` and `Document::hyperlinks()` now traverse headers, footers, footnotes, endnotes and comments as well, resolving each relationship against its own part.
+- Table structure cache is invalidated when template image replacement or `clear_watermark()` removes a subtree that could contain a cached table.
+- `replace_all()` now reports `ErrorCode::InvalidArgument` for an embedded NUL in a replacement value also when the text lives in DrawingML/VML (`a:t`, `v:textpath`), matching paragraph replacement semantics.
+- `Document::merge_range()` no longer rescans the table from the first row for every row of the range.
+- `word/numbering.xml` lookups made by `set_list()`, `list_type()` and `list_numid_is_numbered()` use a per-document cache that is invalidated when the numbering part changes.
+- `add_chart()` rejects non-positive, NaN and infinite sizes with `ErrorCode::InvalidArgument`; the paragraph-returning overload leaves no empty paragraph behind on rejection.
+- `header()` / `footer()` reuse an existing dangling `w:headerReference` / `w:footerReference` of the same type instead of appending a duplicate reference.
+- Packaging and documentation: the vcpkg portfile points at the `v${VERSION}` tag with the matching SHA512; CMake/Conan/pkg-config report `0.1.2-alpha` consistently; `ooxpress.pc` gained `Libs.private` for pthreads on Unix; the README logos are installed with the documentation; `README.en.md` became a pointer to the maintained `README.md`; vendored miniz warnings are suppressed; sanitizer builds instrument the vendored objects too.
+
+### Changed
+
+- Internal reader-writer locks use a portable wrapper: native `SRWLOCK` on Windows (instead of `std::shared_mutex`, whose MinGW/winpthreads implementation cost ~76 ns per uncontended shared lock against ~7 ns) and `pthread_rwlock` on POSIX. `is_valid()` has a lock-free fast path when no structural removal happened since the wrapper was created. On the benchmark machine 100 000 random `cell()` lookups dropped from ~51 ms to ~20 ms under GCC.
+- The table structure cache threshold for small tables was lowered from 8 to 4 rows.
+- `TableCell::text()` documentation now states explicitly that a `'\n'` is appended after every paragraph.
+
+### Added
+
+- `tests/test_regressions_8.cpp`: regression tests for the fixes above.
+- Architecture and algorithm reference: `docs/ARCHITECTURE.md` (English) and `docs/ARCHITECTURE.ru.md` (Russian), linked from the READMEs and installed with the documentation.
+
 ## [0.1.2-alpha] — 2026-12-28
 
 ### Fixed

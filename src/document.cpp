@@ -455,21 +455,8 @@ int Document::ensure_list_definition(ListType type) {
 bool Document::list_numid_is_numbered(int num_id) const {
     if (!m_impl || num_id <= 0) return false;
     if (m_impl->m_has_numbering_doc) {
-        if (pugi::xml_node numbering_root = find_child_by_local_name(m_impl->m_numbering_doc, "numbering")) {
-            for (pugi::xml_node num : numbering_root.children("w:num")) {
-                if (num.attribute("w:numId").as_int(0) != num_id) continue;
-                const std::string_view abstract_id = num.child("w:abstractNumId").attribute("w:val").as_string();
-                for (pugi::xml_node abstract_num : numbering_root.children("w:abstractNum")) {
-                    if (abstract_num.attribute("w:abstractNumId").as_string() != abstract_id) continue;
-                    for (pugi::xml_node lvl : abstract_num.children("w:lvl")) {
-                        if (lvl.attribute("w:ilvl").as_int(0) != 0) continue;
-                        return !(lvl.child("w:numFmt").attribute("w:val").as_string() == std::string_view("bullet"));
-                    }
-                    break;
-                }
-                break;
-            }
-        }
+        Impl::NumberingInfo info;
+        if (m_impl->lookup_numbering_info(num_id, info)) return info.numbered;
     }
     // Without numbering.xml, the default numbering.xml of ooxpress uses numId 1 = bullet, 2 = decimal
     return num_id == 2;

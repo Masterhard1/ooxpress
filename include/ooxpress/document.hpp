@@ -70,6 +70,15 @@ namespace detail {
 class TableStructureCache;
 TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
+
+// Resolves the heading level (1..9, 0 = not a heading) of a paragraph style from word/styles.xml:
+// built-in styleId ("HeadingN"), style name ("heading N", case-insensitive), w:outlineLvl and
+// the w:basedOn chain. Used by Paragraph::heading_level()
+int resolve_style_heading_level(Document* doc, std::string_view style_id) noexcept;
+// Returns an existing styleId of the requested heading level in word/styles.xml (e.g. the
+// localized/integer Word styleId "1" whose name is "heading 1"), creating the canonical
+// "HeadingN" style when no style of the level exists yet
+std::string ensure_heading_style_id(Document* doc, int level);
 } // namespace detail
 
 OOXPRESS_SUPPRESS_C4251_PUSH
@@ -146,6 +155,8 @@ class OOXPRESS_API Document {
     // and cache invalidation on DOM mutations outside these methods
     friend detail::TableStructureCache* detail::table_structure_cache(Document*) noexcept;
     friend void detail::invalidate_table_structure_cache(Document*) noexcept;
+    friend int detail::resolve_style_heading_level(Document*, std::string_view) noexcept;
+    friend std::string detail::ensure_heading_style_id(Document*, int);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
@@ -439,6 +450,7 @@ public:
 
     int add_bookmark(Paragraph target_paragraph, std::string_view bookmark_name);
     [[nodiscard]] std::vector<BookmarkInfo> bookmarks() const;
+    // Hyperlinks of the body and all secondary parts (headers, footers, footnotes, endnotes, comments)
     [[nodiscard]] std::vector<HyperlinkInfo> hyperlinks() const;
 
     // Table support (1 <= cols <= 63, 1 <= rows <= 100 000, rows * cols <= 1 000 000 are allowed
@@ -487,9 +499,11 @@ public:
     // Quickly add a symbol into a new paragraph
     Paragraph add_symbol(Symbol sym, const TextStyle& style = {}, Alignment align = Alignment::Left);
 
-    // Charts and graphs support
+    // Charts and graphs support. Width and height must be positive finite numbers; otherwise
+    // add_chart() returns false / an invalid Paragraph and sets ErrorCode::InvalidArgument
     bool add_chart(Paragraph target_paragraph, const ChartData& chart);
     Paragraph add_chart(const ChartData& chart, Alignment align = Alignment::Center);
+    // Charts of the body and all secondary parts (headers, footers, footnotes, endnotes, comments)
     [[nodiscard]] std::vector<ChartInfo> charts() const;
     [[nodiscard]] ChartData extract_chart_data(std::string_view rel_id_or_archive_path) const;
 };

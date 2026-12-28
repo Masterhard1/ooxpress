@@ -139,6 +139,13 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
         m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
         return false;
     }
+    // Negative / NaN / infinite sizes used to produce a zero-size invisible chart silently
+    if (!std::isfinite(chart.width_px) || !std::isfinite(chart.height_px) ||
+        chart.width_px <= 0.0 || chart.height_px <= 0.0) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "chart width and height must be positive finite numbers");
+        return false;
+    }
     const std::size_t uid = next_docpr_id();
     Impl::EmbeddedChart c;
     c.rel_id = std::format("rIdChart{}", uid);
@@ -361,7 +368,10 @@ Paragraph Document::add_chart(const ChartData& chart, Alignment align) {
     if (!m_impl) return Paragraph{};
     Paragraph p = add_paragraph();
     p.set_alignment(align);
-    add_chart(p, chart);
+    if (!add_chart(p, chart)) {
+        remove_paragraph(p);
+        return Paragraph{};
+    }
     return p;
 }
 
@@ -369,21 +379,50 @@ std::vector<ChartInfo> Document::charts() const {
     std::vector<ChartInfo> all;
     if (!m_impl || !m_impl->m_body) return all;
 
-    for (pugi::xml_node p_node : collect_descendant_paragraphs(m_impl->m_body)) {
-        auto cs = Paragraph(to_handle(p_node), self_anchor()).charts();
-        for (auto& info : cs) {
-            // Body paragraphs reference charts of word/document.xml: look up by (owner_part, rel_id)
-            // so that a header/footnote chart with the same rel_id is not returned instead (M-8)
-            const Impl::EmbeddedChart* emb =
-                m_impl->find_chart_for_part(kMainDocPart, info.relationship_id);
-            if (!emb) emb = m_impl->find_chart(info.relationship_id);
-            if (emb) {
-                info.archive_path = emb->archive_path;
-                info.title = emb->parsed.title;
-                info.type = emb->parsed.type;
+    auto collect_from_root = [&](pugi::xml_node root, std::string_view owner_part) {
+        if (!root) return;
+        for (pugi::xml_node p_node : collect_descendant_paragraphs(root)) {
+            auto cs = Paragraph(to_handle(p_node), self_anchor()).charts();
+            for (auto& info : cs) {
+                // Look up by (owner_part, rel_id) first: rel_id is unique only within a part
+                const Impl::EmbeddedChart* emb =
+                    m_impl->find_chart_for_part(owner_part, info.relationship_id);
+                if (!emb) emb = m_impl->find_chart_for_part(kMainDocPart, info.relationship_id);
+                if (!emb) emb = m_impl->find_chart(info.relationship_id);
+                if (emb) {
+                    info.archive_path = emb->archive_path;
+                    info.title = emb->parsed.title;
+                    info.type = emb->parsed.type;
+                }
+                all.push_back(std::move(info));
             }
-            all.push_back(std::move(info));
         }
+    };
+
+    collect_from_root(m_impl->m_body, kMainDocPart);
+    // Charts referenced from secondary parts (headers, footers, notes, comments) are part of
+    // the document too: traverse every part (same xml_doc shared by several relationships once)
+    StringSet seen_parts;
+    for (const auto& entry : m_impl->m_header_footers) {
+        if (!entry.xml_doc) continue;
+        if (!seen_parts.insert(entry.archive_path).second) continue;
+        pugi::xml_node root;
+        for (pugi::xml_node n = entry.xml_doc->first_child(); n; n = n.next_sibling()) {
+            if (n.type() == pugi::node_element) {
+                root = n;
+                break;
+            }
+        }
+        collect_from_root(root, entry.archive_path);
+    }
+    if (m_impl->m_has_footnotes_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes"), "word/footnotes.xml");
+    }
+    if (m_impl->m_has_endnotes_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes"), "word/endnotes.xml");
+    }
+    if (m_impl->m_has_comments_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_comments_doc, "comments"), "word/comments.xml");
     }
     return all;
 }

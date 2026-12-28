@@ -24,6 +24,8 @@ It requires zero external system dependencies, no COM automation, and no install
 
 **`0.1.2-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
+A complete description of the internal architecture, data structures, and algorithms is maintained in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 <sub><em>This is early alpha software. The developer assumes no liability for bugs, data loss, or any damage caused by using it — use at your own risk.</em></sub>
 
 <details>
@@ -554,9 +556,9 @@ Results of the `benchmark_ooxpress` target (best of 5 runs per scenario) on a si
 | Reopening the saved archive (`open_from_memory`) | 1.2 ms | 1.4 ms | 1.4 ms | 1.5 ms |
 | Table Mail Merge over 400 data rows + save | 7.3 ms | 7.5 ms | 7.0 ms | 7.0 ms |
 
-GCC and Clang (UCRT64, libstdc++) produce similar results; MSVC and clang-cl are faster at table filling and `cell()` access — up to about 2× on random cell lookups.
+GCC and Clang (UCRT64, libstdc++) produce similar results. Earlier builds were up to about 2× slower than MSVC on table filling and random `cell()` access — not because of the algorithms, but because of the synchronization primitive: `std::shared_mutex` in MinGW/libstdc++ is built on top of winpthreads, where an uncontended shared lock/unlock costs ~76 ns against ~7 ns for the native `SRWLOCK`, and one `cell(r, c)` took a shared lock three times (`is_valid()` through the retired-node registry, the table cache, and the returned cell wrapper). The library now uses a portable internal reader-writer lock (native `SRWLOCK` on Windows, `pthread_rwlock` on POSIX) and a lock-free fast path in `is_valid()` when no structural removal has happened since the wrapper was created. On the same machine 100 000 random `cell()` lookups dropped from ~51 ms to ~20 ms under GCC, matching the MSVC build.
 
-The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 8 rows) bypass the cache and its locks entirely — there is no overhead for them.
+The scenarios mirror the complexity guarantees: sequential `insert_row` / `remove_row` / `add_row` run in amortized O(1) per operation (row-list cache), and filling cells via `cell(r, c)` costs O(1) per cell (per-row cell index with `w:gridSpan` prefix sums), so the time grows linearly with the number of rows/cells. Small tables (fewer than 4 rows) bypass the cache and its locks entirely — there is no overhead for them.
 
 #### Building and Running the Benchmarks
 
@@ -627,7 +629,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 4. **Atomic Save Without Data Loss**  
    `save()` writes to a temporary file and replaces the target only after the ZIP is finalized and OS buffers are flushed (`fflush`/`fclose`). On any write error the truncated archive is never renamed over the target, and the temporary file is deleted.
 5. **Table Structure Cache (Row List & Cell Index)**  
-   Sequential `insert_row` / `remove_row` / `add_row` and coordinate-based `cell(r, c)` access rely on a table structure cache kept inside the document implementation (PIMPL): two LRU slots (an outer table and its nested table do not evict each other) guarded by a `std::shared_mutex` — const reads never write to the cache, and DOM mutations plus cache updates run under a single lock. The cache is dropped on any DOM mutation outside the table methods (Mail Merge, `clear`, table/paragraph removal, revision sanitization, reopening), while row mutations through wrappers that are not bound to a document are tracked by a global counter. Tables with fewer than 8 rows never enter the cache and are resolved by direct DOM traversal.
+   Sequential `insert_row` / `remove_row` / `add_row` and coordinate-based `cell(r, c)` access rely on a table structure cache kept inside the document implementation (PIMPL): two LRU slots (an outer table and its nested table do not evict each other) guarded by a portable internal reader-writer lock (native `SRWLOCK` on Windows, `pthread_rwlock` on POSIX) — const reads never write to the cache, and DOM mutations plus cache updates run under a single lock. The cache is dropped on any DOM mutation outside the table methods (Mail Merge, `clear`, table/paragraph removal, revision sanitization, reopening), while row mutations through wrappers that are not bound to a document are tracked by a global counter. Tables with fewer than 4 rows never enter the cache and are resolved by direct DOM traversal.
 
 </details>
 
@@ -651,7 +653,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 * Separate `Document` instances are fully independent and may be used from different threads without shared synchronization.
 * A single `Document` instance is **not thread-safe for concurrent mutation**: mutations (paragraphs, tables, styles, saving) must be serialized externally.
 * `last_error()`, `last_error_code()`, and `last_error_info()` are thread-safe.
-* The internal table structure cache is synchronized (`std::shared_mutex`). Concurrent read-only access without mutations does not modify the DOM in practice, but the API makes no formal thread-safety guarantee for arbitrary combinations of methods on one instance — prefer separate `Document` objects or external locking for concurrent use.
+* The internal table structure cache is synchronized by a portable reader-writer lock (native `SRWLOCK` on Windows, `pthread_rwlock` on POSIX). Concurrent read-only access without mutations does not modify the DOM in practice, but the API makes no formal thread-safety guarantee for arbitrary combinations of methods on one instance — prefer separate `Document` objects or external locking for concurrent use.
 
 </details>
 
@@ -684,7 +686,7 @@ ooxpress/
 │   │                           # document_charts.cpp, document_save.cpp
 │   └── detail/                 # Private core: XSD sorters, streaming RAII ZIP guards, and
 │                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
-├── tests/                      # Unit tests, regression suites (test_regressions_1..6.cpp,
+├── tests/                      # Unit tests, regression suites (test_regressions_1..8.cpp,
 │                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz
 ├── CMakeLists.txt              # Build, test, and install configuration

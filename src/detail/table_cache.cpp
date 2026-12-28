@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <utility>
 
 namespace ooxpress::detail {
@@ -147,7 +148,7 @@ CachedTable* TableStructureCache::ensure(pugi::xml_node table) noexcept {
 bool TableStructureCache::try_row_count(pugi::xml_node table, std::size_t& out_count) const noexcept {
     // try_to_lock: the method is called from the noexcept getter Table::row_count(); if a writer holds
     // the lock — just count rows via the DOM
-    std::shared_lock<std::shared_mutex> lock(mutex, std::try_to_lock);
+    std::shared_lock<SharedMutex> lock(mutex, std::try_to_lock);
     if (!lock.owns_lock()) return false;
     const CachedTable* cached = find(table);
     if (!cached) return false;
@@ -161,7 +162,7 @@ CacheCellLookup TableStructureCache::lookup_cell(pugi::xml_node table,
                                                  pugi::xml_node& out_tc) {
     // 1) A ready row index is read under a shared lock — without writing to the cache
     {
-        std::shared_lock<std::shared_mutex> lock(mutex);
+        std::shared_lock<SharedMutex> lock(mutex);
         const CachedTable* cached = find(table);
         if (cached) {
             if (row >= cached->rows.size()) return CacheCellLookup::RowOutOfRange;
@@ -175,7 +176,7 @@ CacheCellLookup TableStructureCache::lookup_cell(pugi::xml_node table,
         }
     }
     // 2) No table cache or current row index — build under a unique lock
-    std::unique_lock<std::shared_mutex> lock(mutex);
+    std::unique_lock<SharedMutex> lock(mutex);
     return lookup_cell_locked(table, row, col, out_tc);
 }
 

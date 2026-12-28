@@ -457,8 +457,27 @@ std::vector<TextRun> Paragraph::runs() const {
     std::vector<TextRun> res;
     if (!is_valid()) return res;
     pugi::xml_node node = to_node(m_handle);
-    for (pugi::xml_node r : node.children("w:r")) {
-        res.emplace_back(to_handle(r), m_doc_anchor);
+    // Direct runs and runs inside inline containers (w:hyperlink, w:ins, w:sdt, w:fldSimple,
+    // w:smartTag, w:customXml). Nested paragraphs (text boxes, shapes) are not part of this paragraph
+    std::vector<pugi::xml_node> stack;
+    for (pugi::xml_node c = node.last_child(); c; c = c.previous_sibling()) {
+        if (c.type() == pugi::node_element) stack.push_back(c);
+    }
+    while (!stack.empty()) {
+        pugi::xml_node cur = stack.back();
+        stack.pop_back();
+        const std::string_view name = cur.name();
+        if (name == "w:r") {
+            res.emplace_back(to_handle(cur), m_doc_anchor);
+            continue;
+        }
+        if (name == "w:p" || name == "w:pPr" || name == "w:rPr" ||
+            name == "w:drawing" || name == "w:pict") {
+            continue;
+        }
+        for (pugi::xml_node c = cur.last_child(); c; c = c.previous_sibling()) {
+            if (c.type() == pugi::node_element) stack.push_back(c);
+        }
     }
     return res;
 }
@@ -480,17 +499,28 @@ bool Paragraph::remove_run(const TextRun& run) {
     if (!is_valid() || !run.is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node victim = to_node(run.raw_handle());
-    // The run must be a direct child of THIS paragraph. Any other node (a run from another
-    // paragraph/document, an already removed node) is rejected WITHOUT touching its subtree:
-    // otherwise remove_child() fails but the foreign run was already tombstoned (H-1)
-    if (!victim || victim.parent() != node) return false;
+    if (!victim || std::strcmp(victim.name(), "w:r") != 0) return false;
+    // The run must belong to THIS paragraph: directly or through an inline container
+    // (w:hyperlink, w:ins, w:sdt, w:fldSimple). A run of another paragraph/document is rejected
+    // WITHOUT touching its subtree: otherwise remove_child() fails but the foreign run was
+    // already tombstoned
+    bool owned = false;
+    for (pugi::xml_node anc = victim.parent(); anc; anc = anc.parent()) {
+        if (anc == node) {
+            owned = true;
+            break;
+        }
+        if (std::strcmp(anc.name(), "w:p") == 0) break;
+    }
+    if (!owned) return false;
+    pugi::xml_node parent = victim.parent();
     // Tombstone and cache reset BEFORE remove_child: pugixml frees the subtree immediately on removal.
     // The run could contain a TextBox with a table of >= 8 rows (cached)
     if (subtree_contains_table(victim)) {
         invalidate_table_structure_cache(document());
     }
     anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
-    return node.remove_child(victim);
+    return parent.remove_child(victim);
 }
 
 void Paragraph::set_text(std::string_view text, const TextStyle& style) {
@@ -731,13 +761,18 @@ void Paragraph::set_alignment(Alignment align) {
 
 int Paragraph::heading_level() const noexcept {
     if (!is_valid()) return 0;
-    pugi::xml_node style = to_node(m_handle).child("w:pPr").child("w:pStyle");
-    if (!style) return 0;
-    std::string_view val = style.attribute("w:val").as_string();
-    if (val.starts_with("Heading") && val.size() == 8 && val[7] >= '1' && val[7] <= '9') {
-        return val[7] - '0';
+    pugi::xml_node pPr = to_node(m_handle).child("w:pPr");
+    // Direct paragraph outline level overrides the style (0..8 = Heading 1..9, 9 = body text)
+    if (pugi::xml_node outline = pPr.child("w:outlineLvl")) {
+        const int val = outline.attribute("w:val").as_int(-1);
+        if (val >= 0 && val <= 8) return val + 1;
+        if (val == 9) return 0;
     }
-    return 0;
+    pugi::xml_node style = pPr.child("w:pStyle");
+    if (!style) return 0;
+    // Resolve the style through word/styles.xml: Word saves built-in headings under styleId
+    // "1".."6" with the name "heading 1".."heading 6" and w:outlineLvl, not as "HeadingN"
+    return detail::resolve_style_heading_level(document(), style.attribute("w:val").as_string());
 }
 
 void Paragraph::set_heading_level(int level) {
@@ -748,7 +783,10 @@ void Paragraph::set_heading_level(int level) {
         pPr.remove_child("w:outlineLvl");
     } else {
         const int clamped = std::clamp(level, 1, 6);
-        const std::string heading_id = std::format("Heading{}", clamped);
+        // Reuse the existing styleId of this heading level (e.g. "1" in a Word document) or create
+        // the canonical "HeadingN" style, so the pStyle reference is never dangling
+        std::string heading_id = detail::ensure_heading_style_id(document(), clamped);
+        if (heading_id.empty()) heading_id = std::format("Heading{}", clamped);
         ensure_attr(ensure_child(pPr, "w:pStyle"), "w:val") = heading_id.c_str();
         ensure_attr(ensure_child(pPr, "w:outlineLvl"), "w:val").set_value(clamped - 1);
     }

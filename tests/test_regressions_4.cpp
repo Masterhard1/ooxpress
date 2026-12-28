@@ -58,7 +58,7 @@ std::string minimal_root_rels() {
         kRelNs);
 }
 
-std::string content_types_xml(std::string_view extra = {}) {
+[[maybe_unused]] std::string content_types_xml(std::string_view extra = {}) {
     return std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -399,7 +399,7 @@ void run_nested_table_set_text_no_uaf() {
     for (std::size_t r = 0; r < 8; ++r) {
         inner.cell(r, 0).set_text(std::format("inner-row-{}", r));
     }
-    // Warm up the table structure cache (threshold 8 rows)
+    // Warm up the table structure cache (threshold 4 rows)
     TEST_CHECK(inner.cell(7, 0).text().find("inner-row-7") != std::string::npos);
     TEST_CHECK(inner.cell(3, 0).text().find("inner-row-3") != std::string::npos);
 

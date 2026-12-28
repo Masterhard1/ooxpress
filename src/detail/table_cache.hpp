@@ -34,6 +34,7 @@
 //    not exist in the cache by construction.
 
 #include "pugixml.hpp"
+#include "shared_mutex.hpp"
 
 #include <algorithm>
 #include <array>
@@ -41,7 +42,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <shared_mutex>
 #include <vector>
 
 namespace ooxpress {
@@ -57,7 +57,7 @@ class DocumentAnchor;
 
 // Row lookups with an index below this threshold on a table not in the cache are cheaper
 // by direct DOM traversal than building the cache; tables up to the threshold do not enter the cache
-inline constexpr std::size_t kUncachedRowIndexLimit = 8;
+inline constexpr std::size_t kUncachedRowIndexLimit = 4;
 
 // gridSpan of a cell from the raw <w:tc> node (1 if w:gridSpan is missing or corrupted) — same
 // logic as TableCell::grid_span(), but without creating a wrapper (each wrapper atomically
@@ -100,7 +100,7 @@ enum class CacheCellLookup {
 
 class TableStructureCache {
 public:
-    mutable std::shared_mutex mutex;
+    mutable SharedMutex mutex;
 
     // Clears the cache completely. Mandatory after any removal / move / reload of DOM nodes
     // outside Table::insert_row/remove_row (otherwise the cache points to a destroyed node). Requires a unique lock

@@ -132,38 +132,71 @@ std::vector<BookmarkInfo> Document::bookmarks() const {
 std::vector<HyperlinkInfo> Document::hyperlinks() const {
     std::vector<HyperlinkInfo> all;
     if (!m_impl || !m_impl->m_body) return all;
-    for (pugi::xml_node p_node : collect_descendant_paragraphs(m_impl->m_body)) {
-        bool in_toc_sdt = false;
-        for (pugi::xml_node anc = p_node.parent(); anc && anc != m_impl->m_body; anc = anc.parent()) {
-            if (std::strcmp(anc.name(), "w:sdt") == 0) {
-                pugi::xml_node gallery = anc.child("w:sdtPr").child("w:docPartObj").child("w:docPartGallery");
-                if (gallery && std::strcmp(gallery.attribute("w:val").as_string(), "Table of Contents") == 0) {
-                    in_toc_sdt = true;
-                    break;
-                }
-            }
-        }
-        if (in_toc_sdt) continue;
 
-        auto hls = Paragraph(to_handle(p_node), self_anchor()).hyperlinks();
-        for (auto& info : hls) {
-            if (!info.relationship_id.empty()) {
-                const std::string scoped_key = make_scoped_rel_key(kMainDocPart, info.relationship_id);
-                if (auto it = m_impl->m_known_rels.find(scoped_key); it != m_impl->m_known_rels.end()) {
-                    info.url = it->second;
-                } else if (auto it2 = m_impl->m_known_rels.find(info.relationship_id); it2 != m_impl->m_known_rels.end()) {
-                    info.url = it2->second;
-                } else {
-                    for (const auto& emb : m_impl->m_hyperlinks) {
-                        if (emb.owner_part == kMainDocPart && emb.rel_id == info.relationship_id) {
-                            info.url = emb.url;
-                            break;
-                        }
+    auto collect_from_root = [&](pugi::xml_node root, std::string_view owner_part) {
+        if (!root) return;
+        for (pugi::xml_node p_node : collect_descendant_paragraphs(root)) {
+            bool in_toc_sdt = false;
+            for (pugi::xml_node anc = p_node.parent(); anc && anc != root; anc = anc.parent()) {
+                if (std::strcmp(anc.name(), "w:sdt") == 0) {
+                    pugi::xml_node gallery = anc.child("w:sdtPr").child("w:docPartObj").child("w:docPartGallery");
+                    if (gallery && std::strcmp(gallery.attribute("w:val").as_string(), "Table of Contents") == 0) {
+                        in_toc_sdt = true;
+                        break;
                     }
                 }
             }
-            all.push_back(std::move(info));
+            if (in_toc_sdt) continue;
+
+            auto hls = Paragraph(to_handle(p_node), self_anchor()).hyperlinks();
+            for (auto& info : hls) {
+                if (!info.relationship_id.empty()) {
+                    const std::string scoped_key = make_scoped_rel_key(owner_part, info.relationship_id);
+                    if (auto it = m_impl->m_known_rels.find(scoped_key); it != m_impl->m_known_rels.end()) {
+                        info.url = it->second;
+                    } else {
+                        bool found = false;
+                        for (const auto& emb : m_impl->m_hyperlinks) {
+                            if (emb.owner_part == owner_part && emb.rel_id == info.relationship_id) {
+                                info.url = emb.url;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found && owner_part == kMainDocPart) {
+                            if (auto it2 = m_impl->m_known_rels.find(info.relationship_id); it2 != m_impl->m_known_rels.end()) {
+                                info.url = it2->second;
+                            }
+                        }
+                    }
+                }
+                all.push_back(std::move(info));
+            }
         }
+    };
+
+    collect_from_root(m_impl->m_body, kMainDocPart);
+    StringSet seen_parts;
+    for (const auto& entry : m_impl->m_header_footers) {
+        if (!entry.xml_doc) continue;
+        if (!seen_parts.insert(entry.archive_path).second) continue;
+        pugi::xml_node root;
+        for (pugi::xml_node n = entry.xml_doc->first_child(); n; n = n.next_sibling()) {
+            if (n.type() == pugi::node_element) {
+                root = n;
+                break;
+            }
+        }
+        collect_from_root(root, entry.archive_path);
+    }
+    if (m_impl->m_has_footnotes_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes"), "word/footnotes.xml");
+    }
+    if (m_impl->m_has_endnotes_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes"), "word/endnotes.xml");
+    }
+    if (m_impl->m_has_comments_doc) {
+        collect_from_root(find_child_by_local_name(m_impl->m_comments_doc, "comments"), "word/comments.xml");
     }
     return all;
 }

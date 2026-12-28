@@ -14,6 +14,10 @@ project(ooxpress
 
 
 
+# Prerelease suffix kept separately: project(VERSION) only accepts a numeric version.
+# Used by ooxpress.pc (Version) and kept in sync with vcpkg.json / conanfile.py / README
+set(OOXPRESS_VERSION_STRING "${PROJECT_VERSION}-alpha")
+
 include(GNUInstallDirs)
 
 include(CMakePackageConfigHelpers)
@@ -177,7 +181,9 @@ if(MSVC)
 
 else()
 
-    target_compile_options(ooxpress_vendor PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    # Vendored code is not built with strict project warnings: miniz.h exposes static helpers
+    # unused in this translation unit and has range checks that trigger -Wunused-function / -Wtype-limits
+    target_compile_options(ooxpress_vendor PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-type-limits)
 
 endif()
 
@@ -405,6 +411,9 @@ if(OOXPRESS_ENABLE_SANITIZERS AND NOT MSVC)
 
     target_link_options(ooxpress PUBLIC -fsanitize=address,undefined)
 
+    # Instrument the vendored objects too: otherwise pugixml/miniz memory errors are not checked
+    target_compile_options(ooxpress_vendor PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+
 endif()
 
 
@@ -442,9 +451,23 @@ install(FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/README.md
         ${CMAKE_CURRENT_SOURCE_DIR}/README.ru.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/README.en.md
         ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md
 
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ooxpress
+
+)
+
+# Logos referenced by README.md (docs/logo-*.svg) and the architecture reference
+# (docs/ARCHITECTURE*.md) must be installed next to the documentation
+install(FILES
+
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/logo-light.svg
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/logo-dark.svg
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/ARCHITECTURE.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/ARCHITECTURE.ru.md
+
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ooxpress/docs
 
 )
 
@@ -515,6 +538,13 @@ else()
     set(OOXPRESS_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
 endif()
 
+# Static consumers need the thread library flags (Threads::Threads is linked PRIVATE)
+if(UNIX)
+    set(OOXPRESS_PC_LIBS_PRIVATE "-pthread")
+else()
+    set(OOXPRESS_PC_LIBS_PRIVATE "")
+endif()
+
 configure_file(
 
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ooxpress.pc.in"
@@ -577,7 +607,7 @@ if(OOXPRESS_BUILD_TESTS)
 
         else()
 
-            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -Wno-unused-function)
 
         endif()
 
@@ -629,6 +659,8 @@ if(OOXPRESS_BUILD_TESTS)
 
             test_regressions_7
 
+            test_regressions_8
+
     )
 
 
@@ -665,7 +697,7 @@ if(OOXPRESS_BUILD_TESTS)
 
         else()
 
-            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers -Wno-unused-function)
 
         endif()
 

@@ -1,4 +1,5 @@
 #include "xml_utils.hpp"
+#include "shared_mutex.hpp"
 #include "ooxpress/document.hpp"
 #include "ooxpress/paragraph.hpp"
 #include "ooxpress/table.hpp"
@@ -36,8 +37,12 @@ struct AnchorBlock {
     // on freed pugixml nodes). Pointers in the registry may be reused by the pugixml allocator:
     // a re-insertion with a new epoch overwrites the tombstone, and an entry with an epoch SMALLER
     // than the captured one does not invalidate a wrapper created after the reuse
-    mutable std::shared_mutex retired_mutex;
+    mutable SharedMutex retired_mutex;
     std::unordered_map<const void*, std::uint64_t> retired_nodes;
+    // When the registry overflows it is cleared and this floor is raised to the removal epoch.
+    // Wrappers created before the clear (captured epoch < floor) are treated as retired: a false
+    // invalidation is safe, unlike losing a tombstone and reading a freed node
+    std::uint64_t retired_floor_epoch = 0;
 
     explicit AnchorBlock(Document* initial_owner) noexcept : owner(initial_owner) {}
 };
@@ -86,12 +91,18 @@ void anchor_bump_dom_epoch(AnchorBlock* block) noexcept {
 }
 
 // Upper bound of the tombstone registry: under long-lived churn (hundreds of thousands of create/remove)
-// the whole registry is cleared — protection against unbounded memory growth at the cost of losing old tombstones
+// the registry is cleared to bound memory growth. A floor epoch is recorded together with the clear:
+// every wrapper created before the clear is then considered retired (conservative invalidation),
+// so no live wrapper can silently point to a freed node after the map is emptied
 constexpr std::size_t kMaxRetiredNodes = 262144;
 
 bool anchor_node_retired_since(const AnchorBlock* block, const void* node_ptr, std::uint64_t since_epoch) noexcept {
     if (!block || !node_ptr) return false;
-    std::shared_lock<std::shared_mutex> lock(block->retired_mutex);
+    // Fast path: no subtree removal happened since the wrapper was created. A removal always
+    // increments dom_epoch, so a node of such a wrapper cannot have been retired
+    if (block->dom_epoch.load(std::memory_order_acquire) <= since_epoch) return false;
+    std::shared_lock<SharedMutex> lock(block->retired_mutex);
+    if (since_epoch < block->retired_floor_epoch) return true;
     const auto it = block->retired_nodes.find(node_ptr);
     return it != block->retired_nodes.end() && it->second > since_epoch;
 }
@@ -125,9 +136,12 @@ void anchor_retire_subtree(AnchorBlock* block, pugi::xml_node subtree) noexcept 
             }
         }
 
-        std::unique_lock<std::shared_mutex> lock(block->retired_mutex);
+        std::unique_lock<SharedMutex> lock(block->retired_mutex);
         if (block->retired_nodes.size() + retired.size() > kMaxRetiredNodes) {
             block->retired_nodes.clear();
+            if (removal_epoch > block->retired_floor_epoch) {
+                block->retired_floor_epoch = removal_epoch;
+            }
         }
         for (const auto& [ptr, epoch] : retired) {
             block->retired_nodes[ptr] = epoch;

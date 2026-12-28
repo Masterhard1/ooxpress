@@ -30,7 +30,8 @@ namespace {
 // "value {{k1}} contains {{k2}}" is impossible regardless of the pair order
 [[nodiscard]] std::size_t replace_all_pairs_in_string(
     std::string& str,
-    std::span<const std::pair<std::string_view, std::string_view>> pairs) {
+    std::span<const std::pair<std::string_view, std::string_view>> pairs,
+    bool* out_invalid_replacement = nullptr) {
     if (str.empty() || pairs.empty()) return 0;
 
     struct MatchEntry {
@@ -44,7 +45,10 @@ namespace {
         if (ph.empty()) continue;
         // A replacement with an embedded NUL is not performed (the placeholder stays in place) — the same
         // semantics as in Paragraph::replace_all
-        if (repl.find('\0') != std::string_view::npos) continue;
+        if (repl.find('\0') != std::string_view::npos) {
+            if (out_invalid_replacement) *out_invalid_replacement = true;
+            continue;
+        }
         std::size_t search_pos = 0;
         while ((search_pos = str.find(ph, search_pos)) != std::string::npos) {
             matches.push_back(MatchEntry{.pos = search_pos, .length = ph.size(), .pair_index = pi});
@@ -91,16 +95,18 @@ namespace {
 [[nodiscard]] std::size_t replace_in_drawing_and_vml(
     pugi::xml_node root,
     std::span<const std::pair<std::string_view, std::string_view>> pairs,
-    const std::unordered_set<const void*>* skip_rows = nullptr) {
+    const std::unordered_set<const void*>* skip_rows = nullptr,
+    Document* owner_doc = nullptr) {
     if (!root || pairs.empty()) return 0;
     std::size_t count = 0;
+    bool invalid_replacement = false;
 
     for_each_descendant(root, [&](pugi::xml_node cur) {
         if (skip_rows && is_inside_cloned_row(cur, *skip_rows)) return;
         std::string_view name = cur.name();
         if (name == "a:t") {
             std::string val = cur.child_value();
-            const std::size_t c = replace_all_pairs_in_string(val, pairs);
+            const std::size_t c = replace_all_pairs_in_string(val, pairs, &invalid_replacement);
             if (c > 0) {
                 count += c;
                 cur.text().set(val.c_str());
@@ -108,7 +114,7 @@ namespace {
         } else if (name == "v:textpath") {
             if (pugi::xml_attribute attr = cur.attribute("string")) {
                 std::string val = attr.as_string();
-                const std::size_t c = replace_all_pairs_in_string(val, pairs);
+                const std::size_t c = replace_all_pairs_in_string(val, pairs, &invalid_replacement);
                 if (c > 0) {
                     count += c;
                     attr.set_value(val.c_str());
@@ -117,15 +123,21 @@ namespace {
         }
     });
 
+    if (invalid_replacement && owner_doc) {
+        owner_doc->report_error(ErrorCode::InvalidArgument,
+                                "replacement value contains embedded NUL character (\\0)");
+    }
     return count;
 }
 
-[[nodiscard]] std::string coalesce_and_extract_row_text(pugi::xml_node tr, const detail::DocumentAnchor& anchor) {
+// Extracts the visible row text for block-marker detection WITHOUT mutating the DOM:
+// Paragraph::text() already concatenates text across run boundaries, so coalescing runs here
+// changed the document (and invalidated TextRun wrappers) even for tables without a template block
+[[nodiscard]] std::string extract_row_text(pugi::xml_node tr, const detail::DocumentAnchor& anchor) {
     std::string result;
     for (pugi::xml_node tc : tr.children("w:tc")) {
         for (pugi::xml_node p : tc.children("w:p")) {
             Paragraph para(to_handle(p), anchor);
-            para.coalesce_runs();
             result += para.text();
             result += '\n';
         }
@@ -255,7 +267,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
         // Row data is substituted into DrawingML/VML text (labels, WordArt) as well,
         // which is not paragraph content.
         if (!substitution_pairs.empty()) {
-            count += replace_in_drawing_and_vml(tr, substitution_pairs);
+            count += replace_in_drawing_and_vml(tr, substitution_pairs, nullptr, anchor.owner());
         }
 
         for (pugi::xml_node tc : tr.children("w:tc")) {
@@ -291,7 +303,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     if (std::strcmp(node.name(), "w:tbl") == 0) {
         pugi::xml_node tbl = node;
         for (pugi::xml_node tr = tbl.child("w:tr"); tr;) {
-            const std::string row_text = coalesce_and_extract_row_text(tr, anchor);
+            const std::string row_text = extract_row_text(tr, anchor);
             const std::size_t open_pos = row_text.find(open_tag);
             if (open_pos == std::string::npos) {
                 tr = tr.next_sibling("w:tr");
@@ -303,7 +315,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
                 end_tr = tr;
             } else {
                 for (pugi::xml_node scan = tr.next_sibling("w:tr"); scan; scan = scan.next_sibling("w:tr")) {
-                    const std::string scan_text = coalesce_and_extract_row_text(scan, anchor);
+                    const std::string scan_text = extract_row_text(scan, anchor);
                     if (scan_text.find(close_tag) != std::string::npos) {
                         end_tr = scan;
                         break;
@@ -598,7 +610,77 @@ void substitute_cloned_template_node(pugi::xml_node clone,
     for (pugi::xml_node p_node : collect_descendant_paragraphs(clone)) {
         apply_to_paragraph(p_node);
     }
-    ops += replace_in_drawing_and_vml(clone, substitution_pairs);
+    ops += replace_in_drawing_and_vml(clone, substitution_pairs, nullptr, anchor.owner());
+}
+
+struct CachedBlockMarker {
+    BlockMarker marker;
+    pugi::xml_node close_node; // matching close of OpenIf / OpenLoop (empty = unmatched)
+    pugi::xml_node else_node;  // Else branch of OpenIf
+};
+
+using BlockMarkerCache = std::unordered_map<const void*, CachedBlockMarker>;
+
+// Parses block markers and matches open/close pairs for every sibling from `start` until the
+// first sibling that is already cached (the original nodes), in ONE linear pass with explicit
+// stacks (if nesting and per-name loop stacks). A scan started at a dynamically inserted loop clone
+// caches the whole contiguous clone region and stops at the next original sibling, so no original
+// sibling is parsed again. This removes the O(B^2) rescan of all following siblings for every
+// unmatched/nested block or loop iteration.
+void build_block_marker_cache(pugi::xml_node start,
+                              const DocumentAnchor& anchor,
+                              const TemplateBlockState& st,
+                              BlockMarkerCache& cache) {
+    struct IfFrame {
+        pugi::xml_node open;
+        pugi::xml_node else_node;
+    };
+    std::vector<pugi::xml_node> if_opens;
+    std::vector<pugi::xml_node> if_elses;
+    std::unordered_map<std::string, std::vector<pugi::xml_node>> loop_stacks;
+
+    for (pugi::xml_node n = start; n; n = n.next_sibling()) {
+        const void* key = n.internal_object();
+        if (cache.contains(key)) break; // reached already cached original siblings
+        CachedBlockMarker entry;
+        entry.marker = parse_block_marker(n, anchor, st);
+        const BlockMarkerKind kind = entry.marker.kind;
+        const std::string name = entry.marker.name;
+        auto [it, inserted] = cache.emplace(key, std::move(entry));
+        (void)inserted;
+        if (kind == BlockMarkerKind::OpenIf) {
+            if_opens.push_back(n);
+            if_elses.emplace_back();
+        } else if (kind == BlockMarkerKind::Else) {
+            if (!if_opens.empty() && !if_elses.back()) {
+                if_elses.back() = n;
+            }
+        } else if (kind == BlockMarkerKind::CloseIf) {
+            if (!if_opens.empty()) {
+                const pugi::xml_node open = if_opens.back();
+                const pugi::xml_node else_node = if_elses.back();
+                if_opens.pop_back();
+                if_elses.pop_back();
+                auto open_it = cache.find(open.internal_object());
+                if (open_it != cache.end()) {
+                    open_it->second.close_node = n;
+                    open_it->second.else_node = else_node;
+                }
+            }
+        } else if (kind == BlockMarkerKind::OpenLoop) {
+            loop_stacks[name].push_back(n);
+        } else if (kind == BlockMarkerKind::CloseLoop) {
+            auto stack_it = loop_stacks.find(name);
+            if (stack_it != loop_stacks.end() && !stack_it->second.empty()) {
+                const pugi::xml_node open = stack_it->second.back();
+                stack_it->second.pop_back();
+                auto open_it = cache.find(open.internal_object());
+                if (open_it != cache.end()) {
+                    open_it->second.close_node = n;
+                }
+            }
+        }
+    }
 }
 
 void process_block_container(pugi::xml_node container,
@@ -610,31 +692,30 @@ void process_block_container(pugi::xml_node container,
     if (!container || depth >= kMaxDomDepth) return;
 
     // 1. Resolve constructs at the direct children level in ONE forward pass.
+    // All markers and their matching close/else nodes are precomputed in a single linear scan
+    // (build_block_marker_cache), so neither nested nor unclosed blocks cause a quadratic rescan.
     // After a construct is resolved the cursor continues from the first node of the kept branch
-    // (or the first clone of a loop), never from container.first_child(): a full restart after every
-    // block made the render O(B^2) on N independent blocks (M-1)
+    // (or the first clone of a loop), never from container.first_child()
     pugi::xml_node child = container.first_child();
+    BlockMarkerCache marker_cache;
+    build_block_marker_cache(child, anchor, st, marker_cache);
     while (child) {
-        const BlockMarker marker = parse_block_marker(child, anchor, st);
-
-        if (marker.kind == BlockMarkerKind::OpenIf) {
-            int nesting = 0;
-            pugi::xml_node close_node;
-            pugi::xml_node else_node;
-            for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
-                const BlockMarker sm = parse_block_marker(scan, anchor, st);
-                if (sm.kind == BlockMarkerKind::OpenIf) {
-                    ++nesting;
-                } else if (sm.kind == BlockMarkerKind::CloseIf) {
-                    if (nesting == 0) {
-                        close_node = scan;
-                        break;
-                    }
-                    --nesting;
-                } else if (sm.kind == BlockMarkerKind::Else && nesting == 0 && !else_node) {
-                    else_node = scan;
-                }
+        auto marker_it = marker_cache.find(child.internal_object());
+        if (marker_it == marker_cache.end()) {
+            // A dynamically inserted node (loop clone): scan from it to the end once and cache all markers
+            build_block_marker_cache(child, anchor, st, marker_cache);
+            marker_it = marker_cache.find(child.internal_object());
+            if (marker_it == marker_cache.end()) {
+                child = child.next_sibling();
+                continue;
             }
+        }
+        const BlockMarkerKind kind = marker_it->second.marker.kind;
+
+        if (kind == BlockMarkerKind::OpenIf) {
+            const std::string expr = marker_it->second.marker.expr;
+            const pugi::xml_node close_node = marker_it->second.close_node;
+            const pugi::xml_node else_node = marker_it->second.else_node;
             if (!close_node) {
                 child = child.next_sibling();
                 continue;
@@ -646,12 +727,18 @@ void process_block_container(pugi::xml_node container,
             if (else_node) {
                 false_nodes = collect_sibling_nodes(else_node, close_node);
             }
-            const bool condition = evaluate_template_condition(marker.expr, st);
+            const bool condition = evaluate_template_condition(expr, st);
             const auto& to_remove = condition ? false_nodes : true_nodes;
             const auto& kept_nodes = condition ? true_nodes : false_nodes;
-            for (pugi::xml_node n : to_remove) remove_template_node(n, anchor);
+            for (pugi::xml_node n : to_remove) {
+                marker_cache.erase(n.internal_object());
+                remove_template_node(n, anchor);
+            }
+            marker_cache.erase(else_node.internal_object());
             remove_template_node(else_node, anchor);
+            marker_cache.erase(close_node.internal_object());
             remove_template_node(close_node, anchor);
+            marker_cache.erase(child.internal_object());
             remove_template_node(child, anchor);
             if (st.ops) ++(*st.ops);
             // The kept branch stays in place: continue the pass from its first node (or after the block)
@@ -659,29 +746,17 @@ void process_block_container(pugi::xml_node container,
             continue;
         }
 
-        if (marker.kind == BlockMarkerKind::OpenLoop && allow_loops && !in_table &&
-            st.paragraph_blocks && st.paragraph_blocks->contains(marker.name)) {
-            int nesting = 0;
-            pugi::xml_node close_node;
-            for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
-                const BlockMarker sm = parse_block_marker(scan, anchor, st);
-                if (sm.kind == BlockMarkerKind::OpenLoop && sm.name == marker.name) {
-                    ++nesting;
-                } else if (sm.kind == BlockMarkerKind::CloseLoop && sm.name == marker.name) {
-                    if (nesting == 0) {
-                        close_node = scan;
-                        break;
-                    }
-                    --nesting;
-                }
-            }
+        if (kind == BlockMarkerKind::OpenLoop && allow_loops && !in_table &&
+            st.paragraph_blocks && st.paragraph_blocks->contains(marker_it->second.marker.name)) {
+            const std::string loop_name = marker_it->second.marker.name;
+            const pugi::xml_node close_node = marker_it->second.close_node;
             if (!close_node) {
                 child = child.next_sibling();
                 continue;
             }
             pugi::xml_node after_block = close_node.next_sibling();
             const auto body_nodes = collect_sibling_nodes(child, close_node);
-            const auto& rows = st.paragraph_blocks->at(marker.name);
+            const auto& rows = st.paragraph_blocks->at(loop_name);
             pugi::xml_node first_clone;
             for (const auto& row : rows) {
                 for (pugi::xml_node tmpl_node : body_nodes) {
@@ -698,8 +773,13 @@ void process_block_container(pugi::xml_node container,
                     if (st.ops) *st.ops += row_ops;
                 }
             }
-            for (pugi::xml_node body_node : body_nodes) remove_template_node(body_node, anchor);
+            for (pugi::xml_node body_node : body_nodes) {
+                marker_cache.erase(body_node.internal_object());
+                remove_template_node(body_node, anchor);
+            }
+            marker_cache.erase(close_node.internal_object());
             remove_template_node(close_node, anchor);
+            marker_cache.erase(child.internal_object());
             remove_template_node(child, anchor);
             child = first_clone ? first_clone : after_block;
             continue;
@@ -806,6 +886,10 @@ void process_template_images(Document* doc,
                         c = next;
                         continue;
                     }
+                    // A text box inside the removed content may contain a cached table
+                    if (subtree_contains_table(c)) {
+                        invalidate_table_structure_cache(doc);
+                    }
                     // Tombstone the removed children BEFORE remove_child (H-1)
                     anchor_retire_subtree(anchor_block, c);
                     p_node.remove_child(c);
@@ -858,7 +942,7 @@ std::size_t Document::replace_all(const std::unordered_map<std::string, std::str
         for (pugi::xml_node p_node : collect_descendant_paragraphs(root)) {
             total_replaced += Paragraph(to_handle(p_node), self_anchor()).replace_all(pairs);
         }
-        total_replaced += replace_in_drawing_and_vml(root, pairs);
+        total_replaced += replace_in_drawing_and_vml(root, pairs, nullptr, this);
     };
 
     process_root(m_impl->m_body);
@@ -1026,7 +1110,7 @@ std::size_t Document::render_document(const TemplateContext& context) {
                 }
                 // Cloned blocks are already filled with row data — global replacement
                 // in their DrawingML/VML is not performed (Second-Order Template Injection protection).
-                total_ops += replace_in_drawing_and_vml(root, pairs, &cloned_nodes);
+                total_ops += replace_in_drawing_and_vml(root, pairs, &cloned_nodes, anchor.owner());
             });
         }
     }

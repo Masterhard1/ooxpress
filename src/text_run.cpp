@@ -558,7 +558,9 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
 
 bool TextRun::has_image() const noexcept {
     if (!is_valid()) return false;
-    return static_cast<bool>(find_descendant(to_node(m_handle), "a:blip"));
+    pugi::xml_node node = to_node(m_handle);
+    return static_cast<bool>(find_descendant(node, "a:blip")) ||
+           static_cast<bool>(find_descendant(node, "v:imagedata"));
 }
 
 ImageInfo TextRun::image_info() const {
@@ -566,27 +568,85 @@ ImageInfo TextRun::image_info() const {
     if (!is_valid()) return info;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node blip = find_descendant(node, "a:blip");
-    if (!blip) return info;
-    info.relationship_id = blip.attribute("r:embed").as_string();
-    if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
-        info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
-        info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
+    if (blip) {
+        info.relationship_id = blip.attribute("r:embed").as_string();
+        // Linked images reference the relationship through r:link instead of r:embed
+        if (info.relationship_id.empty()) {
+            info.relationship_id = blip.attribute("r:link").as_string();
+        }
+        if (info.relationship_id.empty()) return info;
+        if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
+            info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
+            info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
+        }
+        if (pugi::xml_node anchor = find_descendant(node, "wp:anchor")) {
+            info.floating = true;
+            info.wrap = ImageWrapMode::Square;
+            for (pugi::xml_node c : anchor.children()) {
+                const std::string_view name = c.name();
+                if (name == "wp:wrapSquare") { info.wrap = ImageWrapMode::Square; break; }
+                if (name == "wp:wrapTight") { info.wrap = ImageWrapMode::Tight; break; }
+                if (name == "wp:wrapThrough") { info.wrap = ImageWrapMode::Through; break; }
+                if (name == "wp:wrapTopAndBottom") { info.wrap = ImageWrapMode::TopAndBottom; break; }
+                if (name == "wp:wrapNone") {
+                    info.wrap = anchor.attribute("behindDoc").as_int(0) != 0
+                        ? ImageWrapMode::BehindText
+                        : ImageWrapMode::InFrontOfText;
+                    break;
+                }
+            }
+        }
+        return info;
     }
-    if (pugi::xml_node anchor = find_descendant(node, "wp:anchor")) {
-        info.floating = true;
-        info.wrap = ImageWrapMode::Square;
-        for (pugi::xml_node c : anchor.children()) {
-            const std::string_view name = c.name();
-            if (name == "wp:wrapSquare") { info.wrap = ImageWrapMode::Square; break; }
-            if (name == "wp:wrapTight") { info.wrap = ImageWrapMode::Tight; break; }
-            if (name == "wp:wrapThrough") { info.wrap = ImageWrapMode::Through; break; }
-            if (name == "wp:wrapTopAndBottom") { info.wrap = ImageWrapMode::TopAndBottom; break; }
-            if (name == "wp:wrapNone") {
-                info.wrap = anchor.attribute("behindDoc").as_int(0) != 0
-                    ? ImageWrapMode::BehindText
-                    : ImageWrapMode::InFrontOfText;
+    // Legacy VML images: <v:shape style="width:..;height:.."><v:imagedata r:id="..."/></v:shape>
+    pugi::xml_node imagedata = find_descendant(node, "v:imagedata");
+    if (imagedata) {
+        info.relationship_id = imagedata.attribute("r:id").as_string();
+        if (info.relationship_id.empty()) info.relationship_id = imagedata.attribute("o:relid").as_string();
+        if (info.relationship_id.empty()) return info;
+        pugi::xml_node shape;
+        for (pugi::xml_node cur = imagedata.parent(); cur && cur != node.parent(); cur = cur.parent()) {
+            if (cur.attribute("style")) {
+                shape = cur;
                 break;
             }
+        }
+        if (shape) {
+            const std::string_view style = shape.attribute("style").as_string();
+            auto style_length_px = [&](std::string_view key) -> double {
+                std::size_t pos = 0;
+                while (pos < style.size()) {
+                    std::size_t end = style.find(';', pos);
+                    if (end == std::string_view::npos) end = style.size();
+                    const std::string_view part = style.substr(pos, end - pos);
+                    const std::size_t colon = part.find(':');
+                    if (colon != std::string_view::npos) {
+                        std::string_view k = part.substr(0, colon);
+                        while (!k.empty() && (k.front() == ' ' || k.front() == '\t')) k.remove_prefix(1);
+                        while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.remove_suffix(1);
+                        if (k == key) {
+                            std::string_view v = part.substr(colon + 1);
+                            while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+                            while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.remove_suffix(1);
+                            double factor = 1.0;
+                            if (v.ends_with("pt")) v.remove_suffix(2);
+                            else if (v.ends_with("in")) { v.remove_suffix(2); factor = 72.0; }
+                            else if (v.ends_with("cm")) { v.remove_suffix(2); factor = 72.0 / 2.54; }
+                            else if (v.ends_with("mm")) { v.remove_suffix(2); factor = 72.0 / 25.4; }
+                            else if (v.ends_with("px")) { v.remove_suffix(2); factor = 0.75; }
+                            const std::string buf(v);
+                            char* end_ptr = nullptr;
+                            const double number = std::strtod(buf.c_str(), &end_ptr);
+                            if (end_ptr == buf.c_str() || !std::isfinite(number) || number < 0.0) return 0.0;
+                            return number * factor * (96.0 / 72.0); // points -> pixels
+                        }
+                    }
+                    pos = end + 1;
+                }
+                return 0.0;
+            };
+            info.width_px = style_length_px("width");
+            info.height_px = style_length_px("height");
         }
     }
     return info;

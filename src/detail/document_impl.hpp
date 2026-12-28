@@ -286,6 +286,10 @@ struct Document::Impl {
 
     pugi::xml_document m_styles_doc;
     bool m_has_styles_doc = false;
+    // Lazy cache "styleId -> heading level (0 = not a heading)" built from word/styles.xml.
+    // Invalidated whenever m_styles_doc is reloaded or modified
+    mutable StringMap<int> m_style_heading_cache;
+    mutable bool m_style_heading_cache_ready = false;
 
     pugi::xml_document m_footnotes_doc;
     bool m_has_footnotes_doc = false;
@@ -501,6 +505,26 @@ struct Document::Impl {
 
     pugi::xml_document m_numbering_doc;
     bool m_has_numbering_doc = false;
+    // Lazy cache of word/numbering.xml: numId -> definition type and the first numId of each kind.
+    // Invalidated whenever m_numbering_doc is reloaded or modified
+    struct NumberingInfo {
+        bool numbered = false;
+        bool multilevel = false;
+    };
+    mutable std::unordered_map<int, NumberingInfo> m_numbering_cache;
+    mutable int m_first_bullet_num_id = 0;
+    mutable int m_first_numbered_num_id = 0;
+    mutable int m_first_multilevel_num_id = 0;
+    mutable bool m_numbering_cache_ready = false;
+    void invalidate_numbering_cache() const noexcept {
+        m_numbering_cache_ready = false;
+        m_numbering_cache.clear();
+        m_first_bullet_num_id = 0;
+        m_first_numbered_num_id = 0;
+        m_first_multilevel_num_id = 0;
+    }
+    void build_numbering_cache() const noexcept;
+    [[nodiscard]] bool lookup_numbering_info(int num_id, NumberingInfo& out) const noexcept;
 
     void rotate_anchor() noexcept {
         if (m_active_anchor.has_anchor()) {
@@ -587,6 +611,14 @@ struct Document::Impl {
     void ensure_namespaces();
     void ensure_body_initialized();
     void ensure_styles_initialized();
+    void invalidate_style_heading_cache() const noexcept {
+        m_style_heading_cache_ready = false;
+        m_style_heading_cache.clear();
+    }
+    // Heading level of a paragraph style resolved via word/styles.xml (see detail::resolve_style_heading_level)
+    [[nodiscard]] int resolve_style_heading_level_impl(std::string_view style_id) const noexcept;
+    // Existing styleId of the requested heading level or a newly created "HeadingN" style
+    [[nodiscard]] std::string ensure_heading_style_id_impl(int level);
     // Returns the numId of an existing (or new) list definition of the required type in word/numbering.xml
     int ensure_builtin_list_numid(bool numbered);
     // Same as ensure_builtin_list_numid, but allows requiring a hierarchical 1.1.1. decimal definition
