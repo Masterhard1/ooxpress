@@ -695,3 +695,14 @@ ooxpress/
 ## License
 
 Released under the [MIT License](LICENSE).
+
+### Third-Party Code
+
+The `vendor/` directory bundles two third-party libraries, compiled directly into `ooxpress` and isolated from the public ABI:
+
+| Library | Version | License | Source |
+| :--- | :--- | :--- | :--- |
+| [pugixml](https://pugixml.org/) | 1.16 | MIT (© Arseny Kapoulkine) | `vendor/pugixml/`, license text embedded in `pugixml.hpp` |
+| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Public domain (unlicense) | `vendor/miniz/`, license statement embedded in `miniz.h` |
+
+All their internal symbols are renamed to a private `ooxpress`-prefixed namespace, so they never collide with the consumer's own copies of these libraries (see [Internal Architecture](#internal-architecture--reliability-guarantees)).
