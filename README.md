@@ -617,7 +617,7 @@ Key `ErrorCode` values reported through `last_error_code()` / `last_error_info()
 <summary><strong>ABI isolation, anchor rotation, XSD sorting, atomic save, table cache</strong></summary>
 
 1. **Strict ABI Isolation (PIMPL + `XmlNodeHandle`)**  
-   Public headers under `include/ooxpress/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`.
+   Public headers under `include/ooxpress/` never include `pugixml.hpp` or `miniz.h`. All node wrappers hold an opaque pointer-sized `detail::XmlNodeHandle`. The vendored libraries live in `vendor/` with all their internal symbols renamed to a private `ooxpress`-prefixed namespace, so statically linking `ooxpress` never collides with the consumer's own (differently versioned) copies of pugixml or miniz.
 2. **Active Anchor Rotation (`DocumentAnchorPtr`)**  
    Each `Document` manages an indirect heap anchor. Moving a `Document` updates the anchor target seamlessly, while calling `open()`, `open_from_memory()`, or `create_empty()` retires and nulls the previous anchor so stale wrapper handles immediately report `is_valid() == false`.
 3. **Deterministic XSD Sorting & OPC Garbage Collection**  
