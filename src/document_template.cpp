@@ -179,8 +179,22 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     std::string_view close_tag,
     const TemplateRowData& row_data,
     const std::unordered_map<std::string, std::string>* global_fallbacks,
-    const detail::DocumentAnchor& anchor) {
+    const detail::DocumentAnchor& anchor,
+    std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
     std::size_t count = 0;
+
+    // Snapshot the ORIGINAL template text of every cloned paragraph BEFORE data substitution:
+    // block markers and image placeholders are recognized only in template text, never in
+    // substituted data (prevents Second-Order Template Injection — H-2)
+    if (out_template_texts) {
+        for (pugi::xml_node tr : rows) {
+            for (pugi::xml_node p_node : collect_descendant_paragraphs(tr)) {
+                // insert_or_assign: pugixml may reuse the address of a freed node for a new clone
+                (*out_template_texts)[p_node.internal_object()] =
+                    Paragraph(to_handle(p_node), anchor).text();
+            }
+        }
+    }
 
     std::vector<std::string> braced_storage;
     braced_storage.reserve(row_data.size() + (global_fallbacks ? global_fallbacks->size() : 0));
@@ -268,7 +282,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     const std::unordered_map<std::string, std::string>* global_fallbacks,
     std::unordered_set<const void*>* out_cloned_rows,
     const detail::DocumentAnchor& anchor,
-    std::size_t depth = 0) {
+    std::size_t depth = 0,
+    std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
     if (!node || depth >= kMaxDomDepth) return 0;
 
     std::size_t total_cloned_rows = 0;
@@ -322,7 +337,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
                     }
                 }
 
-                (void)replace_in_table_rows(cloned_group, open_tag, close_tag, item_map, global_fallbacks, anchor);
+                (void)replace_in_table_rows(cloned_group, open_tag, close_tag, item_map, global_fallbacks,
+                                            anchor, out_template_texts);
                 total_cloned_rows += cloned_group.size();
             }
 
@@ -354,7 +370,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     // Recursively descend into child nodes only after modifying the rows of the current table
     for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
         total_cloned_rows += process_table_mail_merge_in_node(
-            child, open_tag, close_tag, rows_data, global_fallbacks, out_cloned_rows, anchor, depth + 1);
+            child, open_tag, close_tag, rows_data, global_fallbacks, out_cloned_rows, anchor, depth + 1,
+            out_template_texts);
     }
 
     return total_cloned_rows;
@@ -367,6 +384,8 @@ struct TemplateBlockState {
     const std::unordered_map<std::string, std::string>* globals = nullptr;
     const std::unordered_map<std::string, bool>* conditions = nullptr;
     std::unordered_set<const void*>* cloned_nodes = nullptr;
+    // Original template text of cloned paragraphs (see replace_in_table_rows / substitute_cloned_template_node)
+    std::unordered_map<const void*, std::string>* template_texts = nullptr;
     std::size_t* ops = nullptr;
 };
 
@@ -398,7 +417,21 @@ struct BlockMarker {
     if (!node || node.type() != pugi::node_element || std::strcmp(node.name(), "w:p") != 0) {
         return marker;
     }
-    const std::string text = Paragraph(to_handle(node), anchor).text();
+    // For a cloned node, marker-ness is determined by the ORIGINAL template text snapshot: data
+    // substituted into the clone can never turn a paragraph into a control construct (H-2)
+    std::string text_storage;
+    std::string_view text;
+    if (st.template_texts) {
+        if (auto it = st.template_texts->find(node.internal_object()); it != st.template_texts->end()) {
+            text = it->second;
+        } else {
+            text_storage = Paragraph(to_handle(node), anchor).text();
+            text = text_storage;
+        }
+    } else {
+        text_storage = Paragraph(to_handle(node), anchor).text();
+        text = text_storage;
+    }
     const std::string_view trimmed = trim_sv(text);
     if (trimmed.size() < 4 || !trimmed.starts_with("{{") || !trimmed.ends_with("}}")) {
         return marker;
@@ -508,7 +541,8 @@ void substitute_cloned_template_node(pugi::xml_node clone,
                                      const TemplateRowData& row_data,
                                      const std::unordered_map<std::string, std::string>* global_fallbacks,
                                      const DocumentAnchor& anchor,
-                                     std::size_t& ops) {
+                                     std::size_t& ops,
+                                     std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
     if (!clone) return;
 
     std::vector<std::string> braced_storage;
@@ -544,6 +578,17 @@ void substitute_cloned_template_node(pugi::xml_node clone,
     substitution_pairs.insert(substitution_pairs.end(), fallback_prefix_pairs.begin(), fallback_prefix_pairs.end());
     if (substitution_pairs.empty()) return;
 
+    // Snapshot the ORIGINAL template text of the clone's paragraphs BEFORE data substitution:
+    // block markers / image placeholders are recognized only in template text, never in data (H-2)
+    if (out_template_texts) {
+        auto snapshot = [&](pugi::xml_node p_node) {
+            (*out_template_texts)[p_node.internal_object()] =
+                Paragraph(to_handle(p_node), anchor).text();
+        };
+        if (std::strcmp(clone.name(), "w:p") == 0) snapshot(clone);
+        for (pugi::xml_node p_node : collect_descendant_paragraphs(clone)) snapshot(p_node);
+    }
+
     auto apply_to_paragraph = [&](pugi::xml_node p_node) {
         ops += Paragraph(to_handle(p_node), anchor).replace_all(substitution_pairs);
     };
@@ -564,112 +609,118 @@ void process_block_container(pugi::xml_node container,
                              std::size_t depth = 0) {
     if (!container || depth >= kMaxDomDepth) return;
 
-    // 1. Resolve constructs at the direct children level until none remain
-    bool made_progress = true;
-    while (made_progress) {
-        made_progress = false;
-        for (pugi::xml_node child = container.first_child(); child;) {
-            pugi::xml_node next = child.next_sibling();
-            const BlockMarker marker = parse_block_marker(child, anchor, st);
+    // 1. Resolve constructs at the direct children level in ONE forward pass.
+    // After a construct is resolved the cursor continues from the first node of the kept branch
+    // (or the first clone of a loop), never from container.first_child(): a full restart after every
+    // block made the render O(B^2) on N independent blocks (M-1)
+    pugi::xml_node child = container.first_child();
+    while (child) {
+        const BlockMarker marker = parse_block_marker(child, anchor, st);
 
-            if (marker.kind == BlockMarkerKind::OpenIf) {
-                int nesting = 0;
-                pugi::xml_node close_node;
-                pugi::xml_node else_node;
-                for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
-                    const BlockMarker sm = parse_block_marker(scan, anchor, st);
-                    if (sm.kind == BlockMarkerKind::OpenIf) {
-                        ++nesting;
-                    } else if (sm.kind == BlockMarkerKind::CloseIf) {
-                        if (nesting == 0) {
-                            close_node = scan;
-                            break;
-                        }
-                        --nesting;
-                    } else if (sm.kind == BlockMarkerKind::Else && nesting == 0 && !else_node) {
-                        else_node = scan;
+        if (marker.kind == BlockMarkerKind::OpenIf) {
+            int nesting = 0;
+            pugi::xml_node close_node;
+            pugi::xml_node else_node;
+            for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
+                const BlockMarker sm = parse_block_marker(scan, anchor, st);
+                if (sm.kind == BlockMarkerKind::OpenIf) {
+                    ++nesting;
+                } else if (sm.kind == BlockMarkerKind::CloseIf) {
+                    if (nesting == 0) {
+                        close_node = scan;
+                        break;
                     }
+                    --nesting;
+                } else if (sm.kind == BlockMarkerKind::Else && nesting == 0 && !else_node) {
+                    else_node = scan;
                 }
-                if (!close_node) {
-                    child = next;
-                    continue;
-                }
-                const pugi::xml_node true_stop = else_node ? else_node : close_node;
-                const auto true_nodes = collect_sibling_nodes(child, true_stop);
-                std::vector<pugi::xml_node> false_nodes;
-                if (else_node) {
-                    false_nodes = collect_sibling_nodes(else_node, close_node);
-                }
-                const bool condition = evaluate_template_condition(marker.expr, st);
-                const auto& to_remove = condition ? false_nodes : true_nodes;
-                for (pugi::xml_node n : to_remove) remove_template_node(n, anchor);
-                remove_template_node(else_node, anchor);
-                remove_template_node(close_node, anchor);
-                remove_template_node(child, anchor);
-                if (st.ops) ++(*st.ops);
-                made_progress = true;
-                break;
             }
-
-            if (marker.kind == BlockMarkerKind::OpenLoop && allow_loops && !in_table &&
-                st.paragraph_blocks && st.paragraph_blocks->contains(marker.name)) {
-                int nesting = 0;
-                pugi::xml_node close_node;
-                for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
-                    const BlockMarker sm = parse_block_marker(scan, anchor, st);
-                    if (sm.kind == BlockMarkerKind::OpenLoop && sm.name == marker.name) {
-                        ++nesting;
-                    } else if (sm.kind == BlockMarkerKind::CloseLoop && sm.name == marker.name) {
-                        if (nesting == 0) {
-                            close_node = scan;
-                            break;
-                        }
-                        --nesting;
-                    }
-                }
-                if (!close_node) {
-                    child = next;
-                    continue;
-                }
-                const auto body_nodes = collect_sibling_nodes(child, close_node);
-                const auto& rows = st.paragraph_blocks->at(marker.name);
-                for (const auto& row : rows) {
-                    for (pugi::xml_node tmpl_node : body_nodes) {
-                        if (tmpl_node.type() != pugi::node_element) continue;
-                        pugi::xml_node clone = container.insert_copy_before(tmpl_node, child);
-                        if (!clone) continue;
-                        if (st.cloned_nodes) st.cloned_nodes->insert(clone.internal_object());
-                        regenerate_cloned_row_ids(clone, anchor);
-                        if (st.ops) ++(*st.ops);
-                        std::size_t row_ops = 0;
-                        substitute_cloned_template_node(clone, row, st.globals, anchor, row_ops);
-                        if (st.ops) *st.ops += row_ops;
-                    }
-                }
-                for (pugi::xml_node body_node : body_nodes) remove_template_node(body_node, anchor);
-                remove_template_node(close_node, anchor);
-                remove_template_node(child, anchor);
-                made_progress = true;
-                break;
+            if (!close_node) {
+                child = child.next_sibling();
+                continue;
             }
-
-            child = next;
+            pugi::xml_node after_block = close_node.next_sibling();
+            const pugi::xml_node true_stop = else_node ? else_node : close_node;
+            const auto true_nodes = collect_sibling_nodes(child, true_stop);
+            std::vector<pugi::xml_node> false_nodes;
+            if (else_node) {
+                false_nodes = collect_sibling_nodes(else_node, close_node);
+            }
+            const bool condition = evaluate_template_condition(marker.expr, st);
+            const auto& to_remove = condition ? false_nodes : true_nodes;
+            const auto& kept_nodes = condition ? true_nodes : false_nodes;
+            for (pugi::xml_node n : to_remove) remove_template_node(n, anchor);
+            remove_template_node(else_node, anchor);
+            remove_template_node(close_node, anchor);
+            remove_template_node(child, anchor);
+            if (st.ops) ++(*st.ops);
+            // The kept branch stays in place: continue the pass from its first node (or after the block)
+            child = kept_nodes.empty() ? after_block : kept_nodes.front();
+            continue;
         }
+
+        if (marker.kind == BlockMarkerKind::OpenLoop && allow_loops && !in_table &&
+            st.paragraph_blocks && st.paragraph_blocks->contains(marker.name)) {
+            int nesting = 0;
+            pugi::xml_node close_node;
+            for (pugi::xml_node scan = child.next_sibling(); scan; scan = scan.next_sibling()) {
+                const BlockMarker sm = parse_block_marker(scan, anchor, st);
+                if (sm.kind == BlockMarkerKind::OpenLoop && sm.name == marker.name) {
+                    ++nesting;
+                } else if (sm.kind == BlockMarkerKind::CloseLoop && sm.name == marker.name) {
+                    if (nesting == 0) {
+                        close_node = scan;
+                        break;
+                    }
+                    --nesting;
+                }
+            }
+            if (!close_node) {
+                child = child.next_sibling();
+                continue;
+            }
+            pugi::xml_node after_block = close_node.next_sibling();
+            const auto body_nodes = collect_sibling_nodes(child, close_node);
+            const auto& rows = st.paragraph_blocks->at(marker.name);
+            pugi::xml_node first_clone;
+            for (const auto& row : rows) {
+                for (pugi::xml_node tmpl_node : body_nodes) {
+                    if (tmpl_node.type() != pugi::node_element) continue;
+                    pugi::xml_node clone = container.insert_copy_before(tmpl_node, child);
+                    if (!clone) continue;
+                    if (!first_clone) first_clone = clone;
+                    if (st.cloned_nodes) st.cloned_nodes->insert(clone.internal_object());
+                    regenerate_cloned_row_ids(clone, anchor);
+                    if (st.ops) ++(*st.ops);
+                    std::size_t row_ops = 0;
+                    substitute_cloned_template_node(clone, row, st.globals, anchor, row_ops,
+                                                    st.template_texts);
+                    if (st.ops) *st.ops += row_ops;
+                }
+            }
+            for (pugi::xml_node body_node : body_nodes) remove_template_node(body_node, anchor);
+            remove_template_node(close_node, anchor);
+            remove_template_node(child, anchor);
+            child = first_clone ? first_clone : after_block;
+            continue;
+        }
+
+        child = child.next_sibling();
     }
 
     // 2. Descend into nested block containers: SDT content and table cells
-    for (pugi::xml_node child = container.first_child(); child;) {
-        pugi::xml_node next = child.next_sibling();
-        if (child.type() == pugi::node_element) {
-            const std::string_view name = child.name();
+    for (pugi::xml_node nested = container.first_child(); nested;) {
+        pugi::xml_node next = nested.next_sibling();
+        if (nested.type() == pugi::node_element) {
+            const std::string_view name = nested.name();
             if (name == "w:sdt") {
-                if (pugi::xml_node content = child.child("w:sdtContent")) {
+                if (pugi::xml_node content = nested.child("w:sdtContent")) {
                     process_block_container(content, anchor, st, allow_loops, in_table, depth + 1);
                 }
             } else if (name == "w:sdtContent") {
-                process_block_container(child, anchor, st, allow_loops, in_table, depth + 1);
+                process_block_container(nested, anchor, st, allow_loops, in_table, depth + 1);
             } else if (name == "w:tbl") {
-                for (pugi::xml_node tr : child.children("w:tr")) {
+                for (pugi::xml_node tr : nested.children("w:tr")) {
                     for (pugi::xml_node tc : tr.children("w:tc")) {
                         // Paragraph loops are defined for paragraphs outside tables; conditionals
                         // inside table cells are still resolved
@@ -678,7 +729,7 @@ void process_block_container(pugi::xml_node container,
                 }
             }
         }
-        child = next;
+        nested = next;
     }
 }
 
@@ -708,7 +759,8 @@ void process_blocks_on_root(pugi::xml_node root,
 void process_template_images(Document* doc,
                              pugi::xml_node root,
                              const std::unordered_map<std::string, TemplateImage>& images,
-                             std::size_t& ops) {
+                             std::size_t& ops,
+                             const std::unordered_map<const void*, std::string>* template_texts = nullptr) {
     if (!doc || !root || images.empty()) return;
     const auto paragraphs = collect_descendant_paragraphs(root);
     for (pugi::xml_node p_node : paragraphs) {
@@ -718,7 +770,15 @@ void process_template_images(Document* doc,
             Paragraph para(to_handle(p_node), doc->self_anchor());
             if (!para.is_valid()) continue;
             const std::string p_text = para.text();
-            if (p_text.find(token) == std::string::npos) continue;
+            // Cloned paragraphs are checked against their ORIGINAL template text: an
+            // "{{image:key}}" string that came from row data must never be executed (H-2)
+            std::string_view detect_text = p_text;
+            if (template_texts) {
+                if (auto it = template_texts->find(p_node.internal_object()); it != template_texts->end()) {
+                    detect_text = it->second;
+                }
+            }
+            if (detect_text.find(token) == std::string::npos) continue;
 
             std::vector<std::uint8_t> data = tmpl_image.data;
             std::string extension = tmpl_image.extension;
@@ -737,14 +797,17 @@ void process_template_images(Document* doc,
             }
             if (data.empty()) continue;
 
-            const std::string_view trimmed = trim_sv(p_text);
+            const std::string_view trimmed = trim_sv(detect_text);
             if (trimmed == token) {
+                AnchorBlock* const anchor_block = doc->self_anchor().raw_block();
                 for (pugi::xml_node c = p_node.first_child(); c;) {
                     pugi::xml_node next = c.next_sibling();
                     if (c.type() == pugi::node_element && std::strcmp(c.name(), "w:pPr") == 0) {
                         c = next;
                         continue;
                     }
+                    // Tombstone the removed children BEFORE remove_child (H-1)
+                    anchor_retire_subtree(anchor_block, c);
                     p_node.remove_child(c);
                     c = next;
                 }
@@ -869,6 +932,8 @@ std::size_t Document::render_document(const TemplateContext& context) {
     m_impl->m_table_cache.clear();
     std::size_t total_ops = 0;
     std::unordered_set<const void*> cloned_nodes;
+    // Original template text of every cloned paragraph (set BEFORE data substitution, see H-2)
+    std::unordered_map<const void*, std::string> template_texts;
     const DocumentAnchor anchor = self_anchor();
 
     const auto for_each_document_root = [&](auto&& fn) {
@@ -906,12 +971,14 @@ std::size_t Document::render_document(const TemplateContext& context) {
 
         if (m_impl->m_body) {
             total_ops += process_table_mail_merge_in_node(
-                m_impl->m_body, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor);
+                m_impl->m_body, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor,
+                0, &template_texts);
         }
         for (auto& entry : m_impl->m_header_footers) {
             if (entry.xml_doc) {
                 total_ops += process_table_mail_merge_in_node(
-                    *entry.xml_doc, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor);
+                    *entry.xml_doc, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor,
+                    0, &template_texts);
             }
         }
     }
@@ -927,6 +994,7 @@ std::size_t Document::render_document(const TemplateContext& context) {
         block_state.globals = &context.replacements;
         block_state.conditions = &context.conditions;
         block_state.cloned_nodes = &cloned_nodes;
+        block_state.template_texts = &template_texts;
         block_state.ops = &total_ops;
         for_each_document_root([&](pugi::xml_node root) {
             process_blocks_on_root(root, anchor, block_state);
@@ -938,7 +1006,7 @@ std::size_t Document::render_document(const TemplateContext& context) {
     // substitution data cannot inject image placeholders
     if (!context.images.empty()) {
         for_each_document_root([&](pugi::xml_node root) {
-            process_template_images(this, root, context.images, total_ops);
+            process_template_images(this, root, context.images, total_ops, &template_texts);
         });
     }
 

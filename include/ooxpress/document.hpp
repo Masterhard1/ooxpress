@@ -230,6 +230,8 @@ public:
     // Page break, column break, and insertion of a fully blank page
     void add_page_break();
     void add_break(BreakType type);
+    // Inserts a page break, an empty paragraph and another page break, so that exactly one
+    // empty page appears between the preceding and the following content
     void add_empty_page();
 
     // Insert a section break (allows changing orientation Portrait <-> Landscape or columns within the document)
@@ -405,6 +407,9 @@ public:
     // header/footer, or TextBox, an invalid Paragraph is returned and ErrorCode::InvalidArgument is set
     Paragraph insert_paragraph_before(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
     Paragraph insert_paragraph_after(const Paragraph& target, std::string_view text = "", const TextStyle& style = {});
+    // Removes a DIRECT child of <w:body> of the current document. For a paragraph of a table cell,
+    // header/footer, TextBox or another document false is returned, ErrorCode::InvalidArgument is
+    // recorded and nothing is modified (the paragraph and its wrappers stay valid)
     bool remove_paragraph(const Paragraph& target);
 
     // External and internal hyperlinks and bookmarks (Bookmarks) support
@@ -419,11 +424,13 @@ public:
                             Alignment align = Alignment::Left,
                             std::string_view tooltip = "");
 
+    // target_paragraph must belong to this document (same rule as add_hyperlink above): for a
+    // paragraph of another document an invalid TextRun is returned and ErrorCode::InvalidArgument is set
     TextRun add_internal_hyperlink(Paragraph target_paragraph,
                                    std::string_view text,
                                    std::string_view anchor,
                                    const TextStyle& style = {},
-                                   std::string_view tooltip = "");
+                                   std::string_view tooltip = {});
     Paragraph add_internal_hyperlink(std::string_view text,
                                      std::string_view anchor,
                                      const TextStyle& style = {},
@@ -440,6 +447,8 @@ public:
     [[nodiscard]] std::vector<Table> tables();
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
+    // Removes a DIRECT child of <w:body> of the current document; a nested or foreign table is
+    // rejected with false and ErrorCode::InvalidArgument, nothing is modified (see remove_paragraph)
     bool remove_table(const Table& target);
 
     // Image support (PNG, JPEG, BMP, GIF, etc. are supported)

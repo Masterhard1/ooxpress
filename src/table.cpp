@@ -1184,6 +1184,9 @@ bool Table::merge_cells_horizontal(size_t row, size_t start_col, size_t span) {
                         target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
                     }
                     for (const auto& rem : to_remove) {
+                        // Tombstone BEFORE remove_child: absorbed cells and their paragraphs/runs
+                        // become invalid (H-1)
+                        anchor_retire_subtree(m_doc_anchor.raw_block(), rem.tc);
                         tr.remove_child(rem.tc);
                     }
                     // The row cell composition changed: the cache cell index is rebuilt lazily

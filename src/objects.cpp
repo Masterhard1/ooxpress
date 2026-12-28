@@ -5,6 +5,9 @@
 #include "detail/xml_utils.hpp"
 
 #include <cstring>
+#include <format>
+#include <limits>
+#include <string_view>
 
 namespace ooxpress {
 
@@ -254,11 +257,31 @@ Equation& Equation::add_summation(std::string_view lower_limit, std::string_view
 
 Equation& Equation::add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells) {
     if (!is_valid()) return *this;
-    if (rows == 0 || cols == 0) {
+    auto fail = [&](std::string_view msg) -> Equation& {
         if (Document* doc = document()) {
-            doc->report_error(ErrorCode::InvalidArgument, "OMML matrix must have at least 1 row and 1 column");
+            doc->report_error(ErrorCode::InvalidArgument, msg);
         }
         return *this;
+    };
+    if (rows == 0 || cols == 0) {
+        return fail("OMML matrix must have at least 1 row and 1 column");
+    }
+    // Same DoS protection as add_table()/validate_table_dimensions(): the cell count must be
+    // bounded without overflow (rows * cols), and the minimal math XML skeleton must fit in
+    // max_single_part_bytes. Without it add_matrix(SIZE_MAX, SIZE_MAX) hangs/exhausts memory (H-3)
+    if (rows > kMaxTableCells || cols > kMaxTableCells || rows > kMaxTableCells / cols) {
+        return fail(std::format("OMML matrix size ({}x{}) exceeds allowed limit of {} cells",
+                                rows, cols, kMaxTableCells));
+    }
+    const SecurityLimits effective_limits =
+        document() ? document()->security_limits() : SecurityLimits{};
+    // Minimal XML per cell: <m:e><m:r><m:t/></m:r></m:e> (~32 bytes) + <m:mr/> per row
+    const std::size_t min_row_xml_bytes = 14 + 40 * cols;
+    const std::size_t cell_count = rows * cols;
+    if (cell_count > effective_limits.max_single_part_bytes / 40 ||
+        rows > effective_limits.max_single_part_bytes / min_row_xml_bytes) {
+        return fail(std::format("OMML matrix size ({}x{}) exceeds safety limit max_single_part_bytes ({} bytes)",
+                                rows, cols, effective_limits.max_single_part_bytes));
     }
     for (const auto& cell_text : cells) {
         if (report_embedded_nul(cell_text, m_doc_anchor)) return *this;

@@ -37,6 +37,18 @@ void remove_rel_by_id(pugi::xml_document& rels_doc, std::string_view rel_id) {
     }
 }
 
+// Registers every node of a header/footer (or other secondary part) document as retired.
+// Called BEFORE the owning shared_ptr<pugi::xml_document> is destroyed: otherwise wrappers
+// (HeaderFooter, Paragraph, TextRun, Table...) would stay is_valid() == true on freed memory
+void retire_document_nodes(AnchorBlock* block, const pugi::xml_document& doc) {
+    if (!block) return;
+    for (pugi::xml_node c = doc.first_child(); c; c = c.next_sibling()) {
+        if (c.type() == pugi::node_element) {
+            anchor_retire_subtree(block, c);
+        }
+    }
+}
+
 } // namespace
 
 // Single-pass iterative garbage collector for unused OPC resources (no XPath, no O(N^2))
@@ -64,9 +76,14 @@ void Document::Impl::purge_unused_resources() {
             if (pugi::xml_attribute attr = cur.attribute("r:embed")) {
                 active_scoped_embeds.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
             }
+            if (pugi::xml_attribute attr = cur.attribute("r:link")) {
+                active_scoped_embeds.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
+            }
         } else if (name == "v:imagedata") {
             pugi::xml_attribute attr = cur.attribute("r:id");
             if (!attr) attr = cur.attribute("r:embed");
+            if (!attr) attr = cur.attribute("r:link");
+            if (!attr) attr = cur.attribute("o:relid");
             if (attr) {
                 active_scoped_embeds.insert(make_scoped_rel_key(kMainDocPart, attr.as_string()));
             }
@@ -132,6 +149,19 @@ void Document::Impl::purge_unused_resources() {
                     o = next;
                 }
             }
+            // Remember whether another record still keeps the same xml_doc alive. If not, the DOM
+            // is about to be destroyed by erase(): retire all its nodes first so wrappers on them
+            // (HeaderFooter/Paragraph/TextRun/Table) become invalid instead of dangling (C-1)
+            bool shared_with_other = false;
+            for (const auto& other : m_header_footers) {
+                if (&other != &*it && other.xml_doc && other.xml_doc == it->xml_doc) {
+                    shared_with_other = true;
+                    break;
+                }
+            }
+            if (!shared_with_other && it->xml_doc) {
+                retire_document_nodes(m_active_anchor.raw_block(), *it->xml_doc);
+            }
             it = m_header_footers.erase(it);
         } else {
             ++it;
@@ -183,7 +213,10 @@ void Document::Impl::purge_unused_resources() {
             for (pugi::xml_node fn = fn_root.child("w:footnote"); fn;) {
                 pugi::xml_node next = fn.next_sibling("w:footnote");
                 const int id = fn.attribute("w:id").as_int(0);
-                if (id > 0 && !active_fn_ids.contains(id)) {
+                // Service entries (separator/continuationSeparator/continuationNotice) are never
+                // "orphans", even when they carry a positive w:id (LibreOffice writes id="1") — C-2
+                if (id > 0 && !active_fn_ids.contains(id) && !is_service_note_entry(fn)) {
+                    anchor_retire_subtree(m_active_anchor.raw_block(), fn);
                     fn_root.remove_child(fn);
                     ++removed_count;
                 }
@@ -195,7 +228,8 @@ void Document::Impl::purge_unused_resources() {
             for (pugi::xml_node en = en_root.child("w:endnote"); en;) {
                 pugi::xml_node next = en.next_sibling("w:endnote");
                 const int id = en.attribute("w:id").as_int(0);
-                if (id > 0 && !active_en_ids.contains(id)) {
+                if (id > 0 && !active_en_ids.contains(id) && !is_service_note_entry(en)) {
+                    anchor_retire_subtree(m_active_anchor.raw_block(), en);
                     en_root.remove_child(en);
                     ++removed_count;
                 }
@@ -208,6 +242,7 @@ void Document::Impl::purge_unused_resources() {
                 pugi::xml_node next = cm.next_sibling("w:comment");
                 const int id = cm.attribute("w:id").as_int(0);
                 if (!active_cm_ids.contains(id)) {
+                    anchor_retire_subtree(m_active_anchor.raw_block(), cm);
                     cm_root.remove_child(cm);
                     ++removed_count;
                 }
@@ -229,12 +264,18 @@ void Document::Impl::purge_unused_resources() {
         for_each_descendant(root, [&](pugi::xml_node cur) {
             std::string_view name = cur.name();
             if (name == "a:blip") {
+                // Embedded and linked images: a linked image is referenced by r:link, not r:embed (M-9)
                 if (pugi::xml_attribute attr = cur.attribute("r:embed")) {
+                    local_embeds.insert(attr.as_string());
+                }
+                if (pugi::xml_attribute attr = cur.attribute("r:link")) {
                     local_embeds.insert(attr.as_string());
                 }
             } else if (name == "v:imagedata") {
                 pugi::xml_attribute attr = cur.attribute("r:id");
                 if (!attr) attr = cur.attribute("r:embed");
+                if (!attr) attr = cur.attribute("r:link");
+                if (!attr) attr = cur.attribute("o:relid");
                 if (attr) local_embeds.insert(attr.as_string());
             } else if (name == "c:chart") {
                 if (pugi::xml_attribute attr = cur.attribute("r:id")) {
@@ -252,6 +293,10 @@ void Document::Impl::purge_unused_resources() {
         for (const auto& id : local_links)  active_scoped_links.insert(make_scoped_rel_key(part_path, id));
 
         std::erase_if(part_rels, [&](const PartRelationship& pr) {
+            // External image relationships (linked images) are never garbage-collected (M-9)
+            if (ascii_iequals(pr.target_mode, "External") && pr.type.ends_with("/image")) {
+                return false;
+            }
             return !local_embeds.contains(pr.rel_id) &&
                    !local_charts.contains(pr.rel_id) &&
                    !local_links.contains(pr.rel_id);
@@ -266,9 +311,13 @@ void Document::Impl::purge_unused_resources() {
                     if (local_name(r.name()) == "Relationship") {
                         std::string_view rtype = r.attribute("Type").as_string();
                         std::string_view rid = r.attribute("Id").as_string();
-                        if ((rtype.ends_with("/image") && !local_embeds.contains(rid)) ||
-                            (rtype.ends_with("/chart") && !local_charts.contains(rid)) ||
-                            (rtype.ends_with("/hyperlink") && !local_links.contains(rid))) {
+                        const bool is_external = ascii_iequals(r.attribute("TargetMode").as_string(), "External");
+                        // Linked (external) image relationships stay in the package (M-9)
+                        const bool keep_external_image = is_external && rtype.ends_with("/image");
+                        if (!keep_external_image &&
+                            ((rtype.ends_with("/image") && !local_embeds.contains(rid)) ||
+                             (rtype.ends_with("/chart") && !local_charts.contains(rid)) ||
+                             (rtype.ends_with("/hyperlink") && !local_links.contains(rid)))) {
                             rels.remove_child(r);
                         }
                     }
@@ -592,21 +641,69 @@ bool Document::Impl::has_footer_for_sect(pugi::xml_node sect, HeaderFooterType t
     return false;
 }
 
+namespace {
+
+// Retires header/footer parts whose last reference has just been removed: wrappers created
+// before remove_header()/remove_footer() become invalid immediately instead of staying "valid"
+// on a part that will be destroyed by purge_unused_resources() on save
+template <typename EntryT>
+void retire_unreferenced_parts_after_removal(std::vector<EntryT>& entries,
+                                             pugi::xml_node doc,
+                                             const StringSet& removed_rids,
+                                             AnchorBlock* anchor_block) {
+    if (!doc || removed_rids.empty() || !anchor_block) return;
+    StringSet still_referenced;
+    for_each_descendant(doc, [&](pugi::xml_node cur) {
+        std::string_view n = cur.name();
+        if (n == "w:headerReference" || n == "w:footerReference") {
+            const std::string_view rid = cur.attribute("r:id").as_string();
+            if (!rid.empty()) still_referenced.insert(std::string(rid));
+        }
+    });
+    std::vector<const pugi::xml_document*> retired_docs;
+    for (const auto& entry : entries) {
+        if (!entry.xml_doc || !removed_rids.contains(entry.rel_id) ||
+            still_referenced.contains(entry.rel_id)) {
+            continue;
+        }
+        bool doc_still_used = false;
+        for (const auto& other : entries) {
+            if (other.xml_doc == entry.xml_doc && still_referenced.contains(other.rel_id)) {
+                doc_still_used = true;
+                break;
+            }
+        }
+        if (doc_still_used) continue;
+        if (std::find(retired_docs.begin(), retired_docs.end(), entry.xml_doc.get()) != retired_docs.end()) {
+            continue;
+        }
+        retired_docs.push_back(entry.xml_doc.get());
+        retire_document_nodes(anchor_block, *entry.xml_doc);
+    }
+}
+
+} // namespace
+
 bool Document::Impl::remove_header_for_sect(pugi::xml_node sect, HeaderFooterType type) {
     if (!sect) return false;
     const char* type_str = (type == HeaderFooterType::FirstPage)
         ? "first"
         : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
     bool removed = false;
+    StringSet removed_rids;
     for (pugi::xml_node ref = sect.child("w:headerReference"); ref;) {
         pugi::xml_node next = ref.next_sibling("w:headerReference");
         if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            const std::string_view rid = ref.attribute("r:id").as_string();
+            if (!rid.empty()) removed_rids.insert(std::string(rid));
             sect.remove_child(ref);
             removed = true;
         }
         ref = next;
     }
     if (removed) {
+        retire_unreferenced_parts_after_removal(m_header_footers, m_doc, removed_rids,
+                                                m_active_anchor.raw_block());
     }
     return removed;
 }
@@ -617,15 +714,20 @@ bool Document::Impl::remove_footer_for_sect(pugi::xml_node sect, HeaderFooterTyp
         ? "first"
         : ((type == HeaderFooterType::EvenPages) ? "even" : "default");
     bool removed = false;
+    StringSet removed_rids;
     for (pugi::xml_node ref = sect.child("w:footerReference"); ref;) {
         pugi::xml_node next = ref.next_sibling("w:footerReference");
         if (std::strcmp(ref.attribute("w:type").as_string(), type_str) == 0) {
+            const std::string_view rid = ref.attribute("r:id").as_string();
+            if (!rid.empty()) removed_rids.insert(std::string(rid));
             sect.remove_child(ref);
             removed = true;
         }
         ref = next;
     }
     if (removed) {
+        retire_unreferenced_parts_after_removal(m_header_footers, m_doc, removed_rids,
+                                                m_active_anchor.raw_block());
     }
     return removed;
 }

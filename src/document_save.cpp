@@ -342,8 +342,13 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         if (!find_child_by_local_name(props_node, "ScaleCrop")) {
             props_node.append_child("ScaleCrop").text().set("false");
         }
-        upsert_app_el("Application").text().set(m_properties.application.empty() ? "ooxpress" : m_properties.application.c_str());
-        // Desktop Word requires the "NN.NNNN" format (MS-OI29500) and refuses to open
+        // An empty Application/AppVersion means "absent in the source file": do not inject the
+        // ooxpress defaults back on save (round-trip contract, L-1). New documents have non-empty
+        // defaults in DocProperties and are still written with Application/AppVersion.
+        if (!m_properties.application.empty()) {
+            upsert_app_el("Application").text().set(m_properties.application.c_str());
+        }
+        // Desktop Word requires the "NN.NNNN" format for AppVersion (MS-OI29500) and refuses to open
         // documents whose AppVersion does not match it (e.g. a semver string "0.1.0")
         const auto is_word_app_version = [](std::string_view v) {
             const std::size_t dot = v.find('.');
@@ -353,9 +358,10 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             };
             return is_digits(v.substr(0, dot)) && is_digits(v.substr(dot + 1));
         };
-        const std::string_view app_version = m_properties.app_version.empty() ? std::string_view("1.0000")
-                                                                             : std::string_view(m_properties.app_version);
-        upsert_app_el("AppVersion").text().set(is_word_app_version(app_version) ? app_version : std::string_view("00.0000"));
+        if (!m_properties.app_version.empty()) {
+            const std::string_view app_version = m_properties.app_version;
+            upsert_app_el("AppVersion").text().set(is_word_app_version(app_version) ? app_version : std::string_view("00.0000"));
+        }
         if (!find_child_by_local_name(props_node, "DocSecurity")) {
             props_node.append_child("DocSecurity").text().set(0);
         }
@@ -614,23 +620,38 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
         return false;
     };
 
+    // The preferred IDs (rIdStyles etc.) are only taken if they are free: a document may already
+    // contain a relationship with that Id of another type (for example a hyperlink "rIdStyles").
+    // Overwriting it broke the package (styles.xml without a /styles relationship, or a hyperlink
+    // rewritten into styles) — L-2. A free ID is generated instead, as for images/hyperlinks.
+    auto add_doc_rel_unique = [&](std::string_view preferred_id, const char* type, const char* tgt) {
+        std::string rel_id(preferred_id);
+        if (drels_by_id.contains(rel_id)) {
+            for (std::size_t n = 2;; ++n) {
+                rel_id = std::format("{}{}", preferred_id, n);
+                if (!drels_by_id.contains(rel_id)) break;
+            }
+        }
+        upsert_doc_rel(rel_id.c_str(), type, tgt);
+    };
+
     if (!has_rel_by_type_suffix("/styles")) {
-        upsert_doc_rel("rIdStyles", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml");
+        add_doc_rel_unique("rIdStyles", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml");
     }
     if (!has_rel_by_type_suffix("/settings")) {
-        upsert_doc_rel("rIdSettings", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml");
+        add_doc_rel_unique("rIdSettings", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml");
     }
     if ((has_lists || m_has_numbering_doc) && !has_rel_by_type_suffix("/numbering")) {
-        upsert_doc_rel("rIdNumbering", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering", "numbering.xml");
+        add_doc_rel_unique("rIdNumbering", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering", "numbering.xml");
     }
     if (m_has_footnotes_doc && !has_rel_by_type_suffix("/footnotes")) {
-        upsert_doc_rel("rIdFootnotes", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes", "footnotes.xml");
+        add_doc_rel_unique("rIdFootnotes", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes", "footnotes.xml");
     }
     if (m_has_endnotes_doc && !has_rel_by_type_suffix("/endnotes")) {
-        upsert_doc_rel("rIdEndnotes", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes", "endnotes.xml");
+        add_doc_rel_unique("rIdEndnotes", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes", "endnotes.xml");
     }
     if (m_has_comments_doc && !has_rel_by_type_suffix("/comments")) {
-        upsert_doc_rel("rIdComments", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments", "comments.xml");
+        add_doc_rel_unique("rIdComments", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments", "comments.xml");
     }
 
     for (const auto& entry : m_header_footers) {

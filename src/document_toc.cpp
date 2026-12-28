@@ -223,6 +223,37 @@ void Document::refresh_table_of_contents() {
     m_impl->refresh_tables_of_contents();
 }
 
+namespace {
+
+// Collects the instruction of the first complex field (fldChar begin ... separate/end) inside
+// sdtContent. Word/LibreOffice frequently split a TOC field instruction across several
+// <w:instrText> runs (" TOC \o \"1-" + "4\" \h \z \u "); taking only the first run truncated it (M-4)
+[[nodiscard]] std::string collect_first_field_instruction(pugi::xml_node sdt_content) {
+    std::string joined;
+    bool in_field = false;
+    bool field_started = false;
+    for_each_descendant(sdt_content, [&](pugi::xml_node cur) -> bool {
+        const std::string_view name = cur.name();
+        if (name == "w:fldChar") {
+            const std::string_view ftype = cur.attribute("w:fldCharType").as_string();
+            if (ftype == "begin") {
+                if (!field_started) {
+                    in_field = true;
+                    field_started = true;
+                }
+            } else if ((ftype == "separate" || ftype == "end") && in_field) {
+                return false; // instruction part of the field is over
+            }
+        } else if (name == "w:instrText" && in_field) {
+            joined += cur.child_value();
+        }
+        return true;
+    });
+    return joined;
+}
+
+} // namespace
+
 void Document::Impl::refresh_tables_of_contents() {
     if (!m_body) return;
 
@@ -349,19 +380,27 @@ void Document::Impl::refresh_tables_of_contents() {
             }
         }
         if (!sect) sect = find_sect_pr();
+        // Values come from an untrusted file: clamp to the twips range accepted when writing
+        // pgSz/pgMar (±2 000 000 twips = 100 000 pt). Without clamping hostile LLONG_MAX /
+        // LLONG_MIN values cause signed overflow (UB) in the subtraction (M-6)
+        constexpr long long kMaxTwips = 2'000'000;
+        auto read_twips = [&](pugi::xml_attribute attr, long long def) noexcept -> long long {
+            if (!attr) return def;
+            return std::clamp<long long>(attr.as_llong(def), -kMaxTwips, kMaxTwips);
+        };
         long long page_w = 11906;
         long long left_m = 1440;
         long long right_m = 1440;
         if (sect) {
             if (pugi::xml_node sz = sect.child("w:pgSz")) {
-                page_w = sz.attribute("w:w").as_llong(11906);
+                page_w = read_twips(sz.attribute("w:w"), 11906);
             }
             if (pugi::xml_node mar = sect.child("w:pgMar")) {
-                left_m = mar.attribute("w:left").as_llong(1440);
-                right_m = mar.attribute("w:right").as_llong(1440);
+                left_m = read_twips(mar.attribute("w:left"), 1440);
+                right_m = read_twips(mar.attribute("w:right"), 1440);
             }
         }
-        return std::max<long long>(2880, page_w - left_m - right_m);
+        return std::clamp<long long>(page_w - left_m - right_m, 2880, kMaxTwips);
     };
 
     for (pugi::xml_node sdt : toc_sdts) {
@@ -372,10 +411,20 @@ void Document::Impl::refresh_tables_of_contents() {
 
         int max_level = 3;
         std::string instr_code = " TOC \\o \"1-3\" \\h \\z \\u ";
-        if (pugi::xml_node instr_node = find_descendant(sdtContent, "w:instrText")) {
-            std::string_view sv = instr_node.child_value();
+        std::string collected_instr = collect_first_field_instruction(sdtContent);
+        if (collected_instr.empty() || collected_instr.find("TOC") == std::string::npos) {
+            // Fallback for a malformed field without proper fldChar begin/separate: first instrText
+            if (pugi::xml_node instr_node = find_descendant(sdtContent, "w:instrText")) {
+                std::string_view sv = instr_node.child_value();
+                if (sv.find("TOC") != std::string_view::npos) {
+                    collected_instr = std::string(sv);
+                }
+            }
+        }
+        {
+            const std::string_view sv = collected_instr;
             if (sv.find("TOC") != std::string_view::npos) {
-                instr_code = std::string(sv);
+                instr_code = collected_instr;
                 const std::size_t dash_pos = sv.find("1-");
                 if (dash_pos != std::string_view::npos && dash_pos + 2 < sv.size()) {
                     const char d = sv[dash_pos + 2];
@@ -402,6 +451,7 @@ void Document::Impl::refresh_tables_of_contents() {
         for (pugi::xml_node c = sdtContent.first_child(); c;) {
             pugi::xml_node next = c.next_sibling();
             if (!(first_is_title && c == first_p)) {
+                anchor_retire_subtree(m_active_anchor.raw_block(), c);
                 sdtContent.remove_child(c);
             }
             c = next;

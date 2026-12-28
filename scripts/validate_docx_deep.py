@@ -426,19 +426,21 @@ def check_document(rep: DocxReport, ctx: dict) -> None:
     for t_i, tbl in enumerate(el_iter(root, W + "tbl")):
         grid = tbl.find(W + "tblGrid")
         ncols = len(grid.findall(W + "gridCol")) if grid is not None else None
-        for r_i, tr in enumerate(el_iter(tbl, W + "tr")):
+        # Direct children only: iter() also descends into nested tables inside a cell,
+        # which mixed rows/cells of the inner table into the outer table (L-3 false positive)
+        rows = list(tbl.findall(W + "tr"))
+        for r_i, tr in enumerate(rows):
             span_sum = 0
-            for tc in el_iter(tr, W + "tc"):
+            for tc in tr.findall(W + "tc"):
                 tcpr = tc.find(W + "tcPr")
                 gs = tcpr.find(W + "gridSpan") if tcpr is not None else None
                 span_sum += int(gs.get(W + "val")) if gs is not None else 1
             if ncols is not None and span_sum != ncols:
                 rep.add("ERROR", doc_part, f"table #{t_i} row {r_i}: gridSpan sum {span_sum} != {ncols} gridCol columns")
-        rows = list(el_iter(tbl, W + "tr"))
         for c_i in range(ncols or 0):
             chain = []
             for r_i, tr in enumerate(rows):
-                tcs = el_iter(tr, W + "tc")
+                tcs = tr.findall(W + "tc")
                 # find the tc covering column c_i
                 col = 0
                 target = None

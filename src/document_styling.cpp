@@ -449,18 +449,32 @@ void Document::clear_watermark() {
                 }
             });
 
+            AnchorBlock* const anchor_block = m_impl->m_active_anchor.raw_block();
+            // A run left with only <w:rPr> (set_watermark always creates it) has no content
+            auto run_has_only_properties = [](pugi::xml_node run) noexcept {
+                for (pugi::xml_node c = run.first_child(); c; c = c.next_sibling()) {
+                    if (std::strcmp(c.name(), "w:rPr") != 0) return false;
+                }
+                return true;
+            };
             for (pugi::xml_node shape : wm_shapes) {
                 pugi::xml_node pict = shape.parent();
                 pugi::xml_node r = pict ? pict.parent() : pugi::xml_node();
                 pugi::xml_node p = r ? r.parent() : pugi::xml_node();
                 if (pict && std::strcmp(pict.name(), "w:pict") == 0) {
+                    // Tombstone every removed node BEFORE removal: wrappers on the shape/TextBox,
+                    // run and paragraph become invalid (H-1)
+                    anchor_retire_subtree(anchor_block, shape);
                     pict.remove_child(shape);
                     if (!pict.first_child()) {
+                        anchor_retire_subtree(anchor_block, pict);
                         r.remove_child(pict);
-                        if (r && !r.first_child()) {
+                        if (r && run_has_only_properties(r)) {
+                            anchor_retire_subtree(anchor_block, r);
                             p.remove_child(r);
                             if (p && (!p.first_child() || (p.first_child() == p.child("w:pPr") && !p.first_child().next_sibling()))) {
-                                p.parent().remove_child(p);
+                                anchor_retire_subtree(anchor_block, p);
+                                if (pugi::xml_node parent = p.parent()) parent.remove_child(p);
                             }
                         }
                     }

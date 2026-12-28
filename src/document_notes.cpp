@@ -23,7 +23,11 @@ using namespace detail;
 
 namespace {
 
-void sanitize_revisions_and_comments_in_node(pugi::xml_node parent, std::size_t depth = 0) noexcept {
+// Removes/moves revision and comment markup in a subtree. Every removed subtree is retired
+// (tombstoned) BEFORE remove_child so wrappers on its nodes become invalid (H-1)
+void sanitize_revisions_and_comments_in_node(pugi::xml_node parent,
+                                             AnchorBlock* anchor_block,
+                                             std::size_t depth = 0) noexcept {
     if (!parent || depth >= kMaxDomDepth) return;
 
     for (pugi::xml_node child = parent.first_child(); child;) {
@@ -36,24 +40,28 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent, std::size_t 
             name == "w:commentRangeStart" || name == "w:commentRangeEnd" ||
             name == "w:commentReference" || name == "w:proofErr" ||
             name.ends_with("Change")) {
+            anchor_retire_subtree(anchor_block, child);
             parent.remove_child(child);
             child = next;
             continue;
         }
 
         if (name == "w:ins" || name == "w:moveTo") {
-            sanitize_revisions_and_comments_in_node(child, depth + 1);
+            sanitize_revisions_and_comments_in_node(child, anchor_block, depth + 1);
+            // Children are MOVED out of the wrapper and survive (their wrappers must stay valid);
+            // only the emptied wrapper node itself is retired and removed
             for (pugi::xml_node grand = child.first_child(); grand;) {
                 pugi::xml_node gnext = grand.next_sibling();
                 parent.insert_move_before(grand, child);
                 grand = gnext;
             }
+            anchor_retire_subtree(anchor_block, child);
             parent.remove_child(child);
             child = next;
             continue;
         }
 
-        sanitize_revisions_and_comments_in_node(child, depth + 1);
+        sanitize_revisions_and_comments_in_node(child, anchor_block, depth + 1);
 
         if (name == "w:r") {
             bool has_content = false;
@@ -64,6 +72,7 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent, std::size_t 
                 }
             }
             if (!has_content) {
+                anchor_retire_subtree(anchor_block, child);
                 parent.remove_child(child);
             }
         }
@@ -207,7 +216,9 @@ std::vector<NoteInfo> Document::footnotes() const {
     if (!m_impl || !m_impl->m_has_footnotes_doc) return res;
     for (pugi::xml_node fn : m_impl->m_footnotes_doc.child("w:footnotes").children("w:footnote")) {
         const int id = fn.attribute("w:id").as_int(-1);
-        if (id <= 0) continue;
+        // Service entries (separator/continuationSeparator/continuationNotice) are not real notes,
+        // even when LibreOffice writes them with a positive w:id (C-2)
+        if (id <= 0 || is_service_note_entry(fn)) continue;
         std::string txt;
         for (pugi::xml_node p : fn.children("w:p")) {
             txt += Paragraph(to_handle(p), self_anchor()).text();
@@ -223,7 +234,7 @@ std::vector<NoteInfo> Document::endnotes() const {
     if (!m_impl || !m_impl->m_has_endnotes_doc) return res;
     for (pugi::xml_node en : m_impl->m_endnotes_doc.child("w:endnotes").children("w:endnote")) {
         const int id = en.attribute("w:id").as_int(-1);
-        if (id <= 0) continue;
+        if (id <= 0 || is_service_note_entry(en)) continue;
         std::string txt;
         for (pugi::xml_node p : en.children("w:p")) {
             txt += Paragraph(to_handle(p), self_anchor()).text();
@@ -298,23 +309,34 @@ void Document::accept_all_revisions_and_strip_comments() {
     // sanitize removes and moves nodes in all parts (body, headers/footers, footnotes) — including
     // rows and the tables themselves that the table structure cache could reference
     m_impl->invalidate_dom_caches();
+    AnchorBlock* const anchor_block = m_impl->m_active_anchor.raw_block();
     if (m_impl->m_body) {
-        sanitize_revisions_and_comments_in_node(m_impl->m_body);
+        sanitize_revisions_and_comments_in_node(m_impl->m_body, anchor_block);
         // Accepting revisions changes the list of direct body children (unwrapping w:ins/w:moveTo)
         m_impl->invalidate_sect_pr_cache();
     }
     for (auto& hf : m_impl->m_header_footers) {
         if (hf.xml_doc) {
-            sanitize_revisions_and_comments_in_node(*hf.xml_doc);
+            pugi::xml_node root = find_child_by_local_name(*hf.xml_doc, "hdr");
+            if (!root) root = find_child_by_local_name(*hf.xml_doc, "ftr");
+            sanitize_revisions_and_comments_in_node(root ? root : pugi::xml_node(*hf.xml_doc), anchor_block);
         }
     }
     // Footnotes and endnotes also contain revisions and may reference a removed
     // comments.xml — without traversal they keep unaccepted revisions and dangling references.
     if (m_impl->m_has_footnotes_doc) {
-        sanitize_revisions_and_comments_in_node(m_impl->m_footnotes_doc);
+        pugi::xml_node root = find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes");
+        sanitize_revisions_and_comments_in_node(root ? root : pugi::xml_node(m_impl->m_footnotes_doc), anchor_block);
     }
     if (m_impl->m_has_endnotes_doc) {
-        sanitize_revisions_and_comments_in_node(m_impl->m_endnotes_doc);
+        pugi::xml_node root = find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes");
+        sanitize_revisions_and_comments_in_node(root ? root : pugi::xml_node(m_impl->m_endnotes_doc), anchor_block);
+    }
+    // The whole comments part is destroyed: retire its nodes first so wrappers on comment
+    // paragraphs/runs do not stay "valid" on freed memory (H-1)
+    if (m_impl->m_has_comments_doc) {
+        pugi::xml_node comments_root = find_child_by_local_name(m_impl->m_comments_doc, "comments");
+        if (comments_root) anchor_retire_subtree(anchor_block, comments_root);
     }
     m_impl->m_comments_doc.reset();
     m_impl->m_has_comments_doc = false;

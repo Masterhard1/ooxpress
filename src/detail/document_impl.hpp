@@ -86,6 +86,16 @@ inline const char* const kDefaultStylesXml =
     "  </w:style>\n"
     "</w:styles>";
 
+// Service footnote/endnote entries (w:type="separator", "continuationSeparator",
+// "continuationNotice") are referenced implicitly by Word/LibreOffice and may carry a positive
+// w:id (LibreOffice writes continuationSeparator with w:id="1"). They must never be pruned as
+// "orphan" notes and must not be exposed as real notes by footnotes()/endnotes()
+[[nodiscard]] inline bool is_service_note_entry(pugi::xml_node note) noexcept {
+    if (!note) return false;
+    const std::string_view type = note.attribute("w:type").as_string();
+    return type == "separator" || type == "continuationSeparator" || type == "continuationNotice";
+}
+
 [[nodiscard]] inline std::string make_scoped_rel_key(std::string_view part_path, std::string_view rel_id) {
     std::string key;
     key.reserve(part_path.size() + 1 + rel_id.size());
@@ -506,10 +516,27 @@ struct Document::Impl {
         }
     }
 
-    // Chart record by rel_id, archive_path, or target_in_word (nullptr — not found)
+    // Chart record by archive_path / target_in_word (global keys) or rel_id.
+    // rel_id is only unique within a part: on a collision between a secondary part (header,
+    // footnote, comment) and word/document.xml the main document chart wins (M-8)
     [[nodiscard]] const EmbeddedChart* find_chart(std::string_view key) const noexcept {
         for (const auto& c : m_charts) {
-            if (c.rel_id == key || c.archive_path == key || c.target_in_word == key) return &c;
+            if (c.archive_path == key || c.target_in_word == key) return &c;
+        }
+        for (const auto& c : m_charts) {
+            if (c.owner_part == kMainDocPart && c.rel_id == key) return &c;
+        }
+        for (const auto& c : m_charts) {
+            if (c.rel_id == key) return &c;
+        }
+        return nullptr;
+    }
+
+    // Chart record strictly by (owner_part, rel_id) — for callers that know where the reference lives
+    [[nodiscard]] const EmbeddedChart* find_chart_for_part(std::string_view owner_part,
+                                                           std::string_view rel_id) const noexcept {
+        for (const auto& c : m_charts) {
+            if (c.owner_part == owner_part && c.rel_id == rel_id) return &c;
         }
         return nullptr;
     }

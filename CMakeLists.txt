@@ -627,6 +627,8 @@ if(OOXPRESS_BUILD_TESTS)
 
             test_regressions_6
 
+            test_regressions_7
+
     )
 
 

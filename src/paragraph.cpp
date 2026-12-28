@@ -98,7 +98,7 @@ struct TextNodeSegment {
     return !ca && !cb;
 }
 
-void merge_t_nodes_in_run(pugi::xml_node r) {
+void merge_t_nodes_in_run(pugi::xml_node r, AnchorBlock* anchor_block) {
     pugi::xml_node first_t = r.child("w:t");
     if (!first_t) return;
 
@@ -118,6 +118,7 @@ void merge_t_nodes_in_run(pugi::xml_node r) {
         pugi::xml_node to_remove = next_t;
         next_t = next_t.next_sibling("w:t");
         combined += to_remove.child_value();
+        anchor_retire_subtree(anchor_block, to_remove);
         r.remove_child(to_remove);
     }
 
@@ -187,7 +188,7 @@ void set_t_node_text_with_controls(pugi::xml_node t_node, std::string_view text)
     }
 }
 
-void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
+void coalesce_container_runs(pugi::xml_node container, AnchorBlock* anchor_block, std::size_t depth = 0) {
     if (!container || depth >= kMaxDomDepth) return;
 
     for (pugi::xml_node child = container.first_child(); child;) {
@@ -195,13 +196,14 @@ void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
         std::string_view name = child.name();
 
         if (name == "w:proofErr") {
+            anchor_retire_subtree(anchor_block, child);
             container.remove_child(child);
         } else if (name == "w:r") {
             child.remove_attribute("w:rsidR");
             child.remove_attribute("w:rsidRPr");
             child.remove_attribute("w:rsidDel");
         } else if (name == "w:hyperlink" || name == "w:ins" || name == "w:smartTag" || name == "w:fldSimple") {
-            coalesce_container_runs(child, depth + 1);
+            coalesce_container_runs(child, anchor_block, depth + 1);
         }
         child = next;
     }
@@ -212,7 +214,7 @@ void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
             continue;
         }
 
-        merge_t_nodes_in_run(curr);
+        merge_t_nodes_in_run(curr, anchor_block);
         pugi::xml_node next = curr.next_sibling();
 
         // Accumulator: the text of merged runs is accumulated in std::string and written
@@ -233,6 +235,8 @@ void coalesce_container_runs(pugi::xml_node container, std::size_t depth = 0) {
 
             pugi::xml_node to_delete = next;
             next = next.next_sibling();
+            // Tombstone BEFORE remove_child: wrappers (TextRun) on merged runs become invalid (H-1)
+            anchor_retire_subtree(anchor_block, to_delete);
             container.remove_child(to_delete);
         }
         if (merged_any) {
@@ -277,6 +281,26 @@ void collect_paragraph_visible_text(pugi::xml_node current, std::string& out, st
     }
 }
 
+// Collects OMML <m:t> text nodes as segments in the same document order as collect_math_text(),
+// so replace_text()/replace_all() also replace text inside formulas (M-5)
+void collect_math_segments(pugi::xml_node math_root,
+                           std::vector<TextNodeSegment>& segments,
+                           std::string& virtual_text) {
+    for_each_descendant(math_root, [&](pugi::xml_node cur) {
+        if (std::strcmp(cur.name(), "m:t") != 0) return;
+        std::string val = cur.child_value();
+        const std::size_t start = virtual_text.size();
+        virtual_text += val;
+        segments.push_back(TextNodeSegment{
+            .node = cur,
+            .text = std::move(val),
+            .start_offset = start,
+            .end_offset = virtual_text.size(),
+            .is_separator = false
+        });
+    });
+}
+
 void collect_paragraph_segments(pugi::xml_node current,
                                 std::vector<TextNodeSegment>& segments,
                                 std::string& virtual_text,
@@ -287,7 +311,11 @@ void collect_paragraph_segments(pugi::xml_node current,
         if (name == "w:pPr" || name == "w:rPr" || name == "w:del" || name == "w:moveFrom" ||
             name == "w:instrText" || name == "w:delText" ||
             name == "wps:txbx" || name == "w:txbxContent" || name == "w:drawing" ||
-            name == "w:pict" || name == "m:oMath" || name == "m:oMathPara") {
+            name == "w:pict") {
+            continue;
+        }
+        if (name == "m:oMath" || name == "m:oMathPara") {
+            collect_math_segments(child, segments, virtual_text);
             continue;
         }
 
@@ -449,9 +477,13 @@ TextRun Paragraph::add_run(std::string_view text, const TextStyle& style) {
 }
 
 bool Paragraph::remove_run(const TextRun& run) {
-    if (!is_valid()) return false;
+    if (!is_valid() || !run.is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
     pugi::xml_node victim = to_node(run.raw_handle());
+    // The run must be a direct child of THIS paragraph. Any other node (a run from another
+    // paragraph/document, an already removed node) is rejected WITHOUT touching its subtree:
+    // otherwise remove_child() fails but the foreign run was already tombstoned (H-1)
+    if (!victim || victim.parent() != node) return false;
     // Tombstone and cache reset BEFORE remove_child: pugixml frees the subtree immediately on removal.
     // The run could contain a TextBox with a table of >= 8 rows (cached)
     if (subtree_contains_table(victim)) {
@@ -495,7 +527,7 @@ void Paragraph::coalesce_runs() {
     node.remove_attribute("w:rsidRPr");
     node.remove_attribute("w:rsidRDefault");
     node.remove_attribute("w:rsidP");
-    coalesce_container_runs(node);
+    coalesce_container_runs(node, m_doc_anchor.raw_block());
 }
 
 std::size_t Paragraph::replace_text(std::string_view placeholder, std::string_view replacement) {
@@ -578,28 +610,31 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
         }
     }
 
+    AnchorBlock* const anchor_block = m_doc_anchor.raw_block();
     std::size_t total_replaced = 0;
+    // Matches are processed in reverse (descending positions), so one cursor over the segments
+    // only moves left: O(M + S) instead of scanning all segments from the beginning for every
+    // match (O(M*S) quadratic on paragraphs with many formatted runs, M-1)
+    std::size_t seg_cursor = segments.size();
     for (auto it = non_overlapping.rbegin(); it != non_overlapping.rend(); ++it) {
         const std::size_t match_pos = it->pos;
         const std::size_t match_end = match_pos + it->length;
         const std::string_view repl = it->replacement;
         const bool replacement_has_controls = contains_break_or_tab(repl);
 
+        while (seg_cursor > 0 && segments[seg_cursor - 1].end_offset > match_pos) {
+            --seg_cursor;
+        }
+        if (seg_cursor >= segments.size()) continue;
+        const std::size_t first_any_seg_idx = seg_cursor;
         std::size_t first_text_seg_idx = segments.size();
-        std::size_t first_any_seg_idx = segments.size();
-        for (std::size_t i = 0; i < segments.size(); ++i) {
-            if (segments[i].end_offset > match_pos && segments[i].start_offset < match_end) {
-                if (first_any_seg_idx == segments.size()) {
-                    first_any_seg_idx = i;
-                }
-                if (!segments[i].is_separator && segments[i].node) {
-                    first_text_seg_idx = i;
-                    break;
-                }
+        for (std::size_t i = seg_cursor; i < segments.size(); ++i) {
+            if (segments[i].start_offset >= match_end) break;
+            if (!segments[i].is_separator && segments[i].node) {
+                first_text_seg_idx = i;
+                break;
             }
         }
-
-        if (first_any_seg_idx == segments.size()) continue;
         ++total_replaced;
 
         for (std::size_t i = first_any_seg_idx; i < segments.size(); ++i) {
@@ -647,18 +682,24 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
                     pugi::xml_node t = r.insert_child_before("w:t", cur);
                     set_t_node_text_with_controls(t, seg.separator_replacement);
                 }
+                anchor_retire_subtree(anchor_block, cur);
                 r.remove_child(cur);
                 if (!has_non_text_run_children(r) && !r.child("w:t")) {
-                    r.parent().remove_child(r);
+                    // Tombstone the emptied run before removing it: wrappers (TextRun) on it become invalid (H-1)
+                    anchor_retire_subtree(anchor_block, r);
+                    if (pugi::xml_node parent = r.parent()) parent.remove_child(r);
                 }
             }
             continue;
         }
 
         if (seg.text.empty()) {
+            anchor_retire_subtree(anchor_block, cur);
             r.remove_child(cur);
             if (!has_non_text_run_children(r) && !r.child("w:t")) {
-                r.parent().remove_child(r);
+                // Tombstone the emptied run before removing it (H-1)
+                anchor_retire_subtree(anchor_block, r);
+                if (pugi::xml_node parent = r.parent()) parent.remove_child(r);
             }
         } else if (seg.has_special_chars) {
             set_t_node_text_with_controls(cur, seg.text);

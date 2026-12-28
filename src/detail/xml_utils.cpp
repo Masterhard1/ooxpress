@@ -100,23 +100,40 @@ void anchor_retire_subtree(AnchorBlock* block, pugi::xml_node subtree) noexcept 
     if (!block || !subtree) return;
     const std::uint64_t removal_epoch = block->dom_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
 
-    std::vector<std::pair<const void*, std::uint64_t>> retired;
-    retired.reserve(16);
-    if (const void* root_ptr = subtree.internal_object()) {
-        retired.emplace_back(root_ptr, removal_epoch);
-    }
-    for_each_descendant(subtree, [&](pugi::xml_node cur) noexcept {
-        if (const void* ptr = cur.internal_object()) {
-            retired.emplace_back(ptr, removal_epoch);
+    // Iterative traversal with an explicit heap stack: NO depth limit (unlike for_each_descendant),
+    // otherwise nodes deeper than kMaxDomDepth would not get a tombstone and wrappers on them would
+    // stay "valid" after their DOM subtree is freed (Use-After-Free)
+    try {
+        std::vector<std::pair<const void*, std::uint64_t>> retired;
+        retired.reserve(16);
+        if (const void* root_ptr = subtree.internal_object()) {
+            retired.emplace_back(root_ptr, removal_epoch);
         }
-    });
+        std::vector<pugi::xml_node> stack;
+        stack.reserve(16);
+        for (pugi::xml_node c = subtree.first_child(); c; c = c.next_sibling()) {
+            stack.push_back(c);
+        }
+        while (!stack.empty()) {
+            pugi::xml_node cur = stack.back();
+            stack.pop_back();
+            if (const void* ptr = cur.internal_object()) {
+                retired.emplace_back(ptr, removal_epoch);
+            }
+            for (pugi::xml_node c = cur.first_child(); c; c = c.next_sibling()) {
+                stack.push_back(c);
+            }
+        }
 
-    std::unique_lock<std::shared_mutex> lock(block->retired_mutex);
-    if (block->retired_nodes.size() + retired.size() > kMaxRetiredNodes) {
-        block->retired_nodes.clear();
-    }
-    for (const auto& [ptr, epoch] : retired) {
-        block->retired_nodes[ptr] = epoch;
+        std::unique_lock<std::shared_mutex> lock(block->retired_mutex);
+        if (block->retired_nodes.size() + retired.size() > kMaxRetiredNodes) {
+            block->retired_nodes.clear();
+        }
+        for (const auto& [ptr, epoch] : retired) {
+            block->retired_nodes[ptr] = epoch;
+        }
+    } catch (...) {
+        // Allocation failure: the epoch was already incremented, nothing else can be done in noexcept
     }
 }
 

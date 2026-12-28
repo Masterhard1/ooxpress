@@ -24,6 +24,9 @@ void HeaderFooter::clear() {
     if (!is_valid()) return;
     pugi::xml_node node = to_node(m_handle);
     while (pugi::xml_node c = node.first_child()) {
+        // Tombstone every removed child BEFORE remove_child: paragraphs/runs/tables wrappers
+        // created earlier become invalid instead of dangling (H-1)
+        anchor_retire_subtree(m_doc_anchor.raw_block(), c);
         node.remove_child(c);
     }
     // Tables of the header/footer (HeaderFooter::tables()) are destroyed together with the content

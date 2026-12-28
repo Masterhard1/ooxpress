@@ -372,13 +372,13 @@ std::vector<ChartInfo> Document::charts() const {
     for (pugi::xml_node p_node : collect_descendant_paragraphs(m_impl->m_body)) {
         auto cs = Paragraph(to_handle(p_node), self_anchor()).charts();
         for (auto& info : cs) {
-            for (const auto& emb : m_impl->m_charts) {
-                if (emb.owner_part == kMainDocPart && emb.rel_id == info.relationship_id) {
-                    info.archive_path = emb.archive_path;
-                    break;
-                }
-            }
-            if (const Impl::EmbeddedChart* emb = m_impl->find_chart(info.relationship_id)) {
+            // Body paragraphs reference charts of word/document.xml: look up by (owner_part, rel_id)
+            // so that a header/footnote chart with the same rel_id is not returned instead (M-8)
+            const Impl::EmbeddedChart* emb =
+                m_impl->find_chart_for_part(kMainDocPart, info.relationship_id);
+            if (!emb) emb = m_impl->find_chart(info.relationship_id);
+            if (emb) {
+                info.archive_path = emb->archive_path;
                 info.title = emb->parsed.title;
                 info.type = emb->parsed.type;
             }

@@ -59,11 +59,14 @@ public:
     // Clears the paragraph contents completely and writes new text (write rules — see add_run)
     void set_text(std::string_view text, const TextStyle& style = {});
 
-    // Cleans Word noise markers (<w:proofErr>, empty runs) and merges adjacent <w:r> with identical <w:rPr>
+    // Cleans Word noise markers (<w:proofErr>, empty runs) and merges adjacent <w:r> with identical <w:rPr>.
+    // Wrappers (TextRun) of the runs that were merged into their neighbour become invalid (is_valid() == false)
     void coalesce_runs();
 
     // Replaces all occurrences of the placeholder inside the paragraph (including those split across several <w:r>/<w:t>,
-    // with support for '\n' -> <w:br/> and preserving the <w:rPr> of the first run)
+    // with support for '\n' -> <w:br/> and preserving the <w:rPr> of the first run). Text inside OMML formulas
+    // (m:t) is replaced as well. The paragraph is normalized first (see coalesce_runs): wrappers of runs
+    // that were merged or emptied by the replacement become invalid
     std::size_t replace_text(std::string_view placeholder, std::string_view replacement);
 
     // Batch replacement of a set of placeholders in a single DOM normalization and buffer assembly pass.

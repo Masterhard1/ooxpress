@@ -118,7 +118,9 @@ public:
     // Sum from lower to upper
     Equation& add_summation(std::string_view lower_limit, std::string_view upper_limit, std::string_view term);
 
-    // Matrix of size rows x cols (if rows == 0 or cols == 0 the operation is ignored and the error is recorded)
+    // Matrix of size rows x cols. The operation is ignored and ErrorCode::InvalidArgument is recorded
+    // (no nodes are created) if rows == 0 or cols == 0, if rows * cols exceeds 1 000 000 cells, or if
+    // the minimal matrix XML does not fit within SecurityLimits::max_single_part_bytes
     Equation& add_matrix(size_t rows, size_t cols, const std::vector<std::string>& cells);
 
     // Nested builders: create an empty structure and return handles to its slots for

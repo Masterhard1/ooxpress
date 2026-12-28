@@ -43,6 +43,82 @@ constexpr void advance_docpr_id_counter(std::size_t& counter, std::size_t observ
     return std::format("../{}", resolved_archive_path);
 }
 
+constexpr std::string_view kWmlNamespace =
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+[[nodiscard]] const char* canonical_prefix_for_namespace(std::string_view uri) noexcept {
+    if (uri == kWmlNamespace) return "w";
+    if (uri == "http://schemas.openxmlformats.org/officeDocument/2006/math") return "m";
+    if (uri == "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing") return "wp";
+    if (uri == "http://schemas.openxmlformats.org/drawingml/2006/main") return "a";
+    if (uri == "http://schemas.openxmlformats.org/drawingml/2006/picture") return "pic";
+    if (uri == "http://schemas.openxmlformats.org/drawingml/2006/chart") return "c";
+    if (uri == "urn:schemas-microsoft-com:vml") return "v";
+    if (uri == "urn:schemas-microsoft-com:office:office") return "o";
+    if (uri == "http://schemas.microsoft.com/office/word/2010/wordprocessingShape") return "wps";
+    return nullptr;
+}
+
+// A valid DOCX may declare the WordprocessingML namespace as the DEFAULT namespace
+// (<document xmlns="...wml..."><body><p>... instead of <w:document>...). The whole library
+// matches literal "w:*" qnames, so such a document opened "empty" (M-3). Normalization rewrites
+// unprefixed elements of known OOXML namespaces to canonical prefixes at load time; for
+// WordprocessingML elements unprefixed attributes (w:val etc.) are prefixed as well. The DOM
+// (and therefore the save round-trip) then uses the same prefixed qnames as all other documents.
+void normalize_default_namespaces(pugi::xml_document& doc) {
+    pugi::xml_node root;
+    for (pugi::xml_node n = doc.first_child(); n; n = n.next_sibling()) {
+        if (n.type() == pugi::node_element) {
+            root = n;
+            break;
+        }
+    }
+    if (!root) return;
+
+    struct PendingNode {
+        pugi::xml_node node;
+        std::string default_ns;
+    };
+    std::vector<PendingNode> stack;
+    std::string root_ns;
+    if (pugi::xml_attribute xmlns = root.attribute("xmlns")) root_ns = xmlns.as_string();
+    stack.push_back(PendingNode{root, std::move(root_ns)});
+
+    while (!stack.empty()) {
+        PendingNode item = std::move(stack.back());
+        stack.pop_back();
+        pugi::xml_node node = item.node;
+        std::string default_ns = std::move(item.default_ns);
+        if (pugi::xml_attribute own = node.attribute("xmlns")) default_ns = own.as_string();
+
+        const std::string_view name = node.name();
+        const bool unprefixed_element = name.find(':') == std::string_view::npos;
+        if (unprefixed_element && !default_ns.empty()) {
+            if (const char* prefix = canonical_prefix_for_namespace(default_ns)) {
+                const std::string new_name = std::format("{}:{}", prefix, name);
+                node.set_name(new_name.c_str());
+            }
+        }
+        if (unprefixed_element && default_ns == kWmlNamespace) {
+            for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
+                const std::string_view aname = a.name();
+                if (aname.empty() || aname == "xmlns" || aname.starts_with("xmlns:") ||
+                    aname.starts_with("xml:") || aname.find(':') != std::string_view::npos) {
+                    continue;
+                }
+                const std::string new_attr = std::format("w:{}", aname);
+                a.set_name(new_attr.c_str());
+            }
+        }
+
+        for (pugi::xml_node c = node.first_child(); c; c = c.next_sibling()) {
+            if (c.type() == pugi::node_element) {
+                stack.push_back(PendingNode{c, default_ns});
+            }
+        }
+    }
+}
+
 } // namespace
 
 void Document::Impl::ensure_namespaces() {
@@ -169,6 +245,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             set_error(ErrorCode::XmlParseError, res.description(), source_label);
             return false;
         }
+        normalize_default_namespaces(target_doc);
         return true;
     };
 
@@ -347,8 +424,11 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
         if (pugi::xml_node ap = find_child_by_local_name(m_app_props_doc, "Properties")) {
             if (pugi::xml_node n = find_child_by_local_name(ap, "Company"))     m_properties.company = n.child_value();
             else m_properties.company.clear();
+            // Missing fields are reset to empty, not left at the "ooxpress"/"1.0000" defaults (L-1)
             if (pugi::xml_node n = find_child_by_local_name(ap, "Application")) m_properties.application = n.child_value();
+            else m_properties.application.clear();
             if (pugi::xml_node n = find_child_by_local_name(ap, "AppVersion"))  m_properties.app_version = n.child_value();
+            else m_properties.app_version.clear();
         }
     }
 

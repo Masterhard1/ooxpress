@@ -121,6 +121,10 @@ public:
     explicit operator bool() const noexcept { return is_valid(); }
 
     [[nodiscard]] std::vector<TableCell> cells() const;
+    // Appends a cell to THIS row only. If the logical column count of the row grows, the parent
+    // table's <w:tblGrid> is extended, but the other rows are NOT padded with empty cells: the
+    // grid may become ragged (row widths differ, Word still opens such a table). Callers that need
+    // a uniform grid must add cells to all rows explicitly (L-4)
     TableCell add_cell(std::string_view text = "", const TextStyle& style = {});
 
     // Repeat the row as a table header on every new page (<w:tblHeader/>)

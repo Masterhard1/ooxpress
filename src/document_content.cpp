@@ -81,6 +81,12 @@ TextRun Document::add_internal_hyperlink(Paragraph target_paragraph,
                                          const TextStyle& style,
                                          std::string_view tooltip) {
     if (!m_impl || !target_paragraph) return TextRun{};
+    // The link is inserted into the target paragraph's DOM: a foreign paragraph would silently
+    // mutate another document without any error (M-7), same check as add_hyperlink()
+    if (target_paragraph.document() != this) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "target paragraph belongs to another document");
+        return TextRun{};
+    }
     return target_paragraph.add_internal_hyperlink(anchor, text, style, tooltip);
 }
 

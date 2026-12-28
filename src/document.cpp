@@ -595,8 +595,12 @@ void Document::add_break(BreakType type) {
 }
 
 void Document::add_empty_page() {
+    // One page break puts the following content right after it on the next page; an actually
+    // EMPTY page between the previous and the next content needs a break BEFORE and AFTER the
+    // empty paragraph: page 1 | break | empty paragraph (page 2) | break | next content (page 3)
     add_page_break();
     add_paragraph();
+    add_page_break();
 }
 
 void Document::add_section_break(SectionBreakType type) {
@@ -808,12 +812,19 @@ Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_
 bool Document::remove_paragraph(const Paragraph& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
     pugi::xml_node victim = to_node(target.raw_handle());
+    // Only a direct child of THIS document's body can be removed: do not tombstone or reset caches
+    // when remove_child would fail (e.g. a paragraph inside a table cell or of another document) — M-10
+    if (victim.parent() != m_impl->m_body) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "paragraph is not a direct child of the current document body");
+        return false;
+    }
     // Tombstone of the removed subtree: wrappers on its nodes (paragraph, runs, TextBox tables)
     // become invalid (is_valid() == false)
     anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
     const bool ok = m_impl->m_body.remove_child(victim);
     // The handle could point to any direct child of body (including sectPr or a table) — reset the caches
-    m_impl->invalidate_dom_caches();
+    if (ok) m_impl->invalidate_dom_caches();
     return ok;
 }
 
@@ -852,11 +863,17 @@ Table Document::add_table(size_t rows, size_t cols) {
 bool Document::remove_table(const Table& target) {
     if (!m_impl || !m_impl->m_body || !target) return false;
     pugi::xml_node victim = to_node(target.raw_handle());
+    // See remove_paragraph (M-10): reject a foreign/nested table before any tombstone or cache reset
+    if (victim.parent() != m_impl->m_body) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "table is not a direct child of the current document body");
+        return false;
+    }
     // See remove_paragraph: the tombstone of the removed subtree invalidates wrappers on its nodes
     anchor_retire_subtree(m_impl->m_active_anchor.raw_block(), victim);
     const bool ok = m_impl->m_body.remove_child(victim);
     // See remove_paragraph: the handle could point to any direct child of body
-    m_impl->invalidate_dom_caches();
+    if (ok) m_impl->invalidate_dom_caches();
     return ok;
 }
 
