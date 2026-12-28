@@ -68,12 +68,21 @@ class OoxpressConan(ConanFile):
         cmake.build()
 
     def package(self):
+        licenses = os.path.join(self.package_folder, "licenses")
         copy(
             self,
             pattern="LICENSE*",
             src=self.source_folder,
-            dst=os.path.join(self.package_folder, "licenses"),
+            dst=licenses,
         )
+        # License texts of the vendored third-party libraries (vendor/pugixml, vendor/miniz)
+        for dep in ("pugixml", "miniz"):
+            copy(
+                self,
+                pattern="LICENSE*",
+                src=os.path.join(self.source_folder, "vendor", dep),
+                dst=os.path.join(licenses, dep),
+            )
         cmake = CMake(self)
         cmake.install()
 

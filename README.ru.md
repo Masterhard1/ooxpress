@@ -688,7 +688,7 @@ ooxpress/
 │                               # и document_impl.hpp (PIMPL Document::Impl, только для document_*.cpp)
 ├── tests/                      # Модульные и регрессионные тесты (test_regressions_1..8.cpp,
 │                               # test_windows_header.cpp и др.) и фаззинг-цели (tests/fuzz/)
-├── vendor/                     # Встроенные зависимости: pugixml и miniz
+├── vendor/                     # Встроенные зависимости: pugixml и miniz (у каждой свой LICENSE)
 ├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
 ├── CHANGELOG.md                # История изменений (0.1.2-alpha)
 └── LICENSE                     # Текст лицензии MIT
@@ -706,7 +706,9 @@ ooxpress/
 
 | Библиотека | Версия | Лицензия | Источник |
 | :--- | :--- | :--- | :--- |
-| [pugixml](https://pugixml.org/) | 1.16 | MIT (© Arseny Kapoulkine) | `vendor/pugixml/`, текст лицензии встроен в `pugixml.hpp` |
-| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Общественное достояние (unlicense) | `vendor/miniz/`, заявление лицензии встроено в `miniz.h` |
+| [pugixml](https://pugixml.org/) | 1.16 | MIT (© Arseny Kapoulkine) | `vendor/pugixml/`, текст лицензии в `vendor/pugixml/LICENSE` (также встроен в `pugixml.hpp`) |
+| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | MIT-стиль (© RAD Game Tools, Valve Software, Rich Geldreich, Tenacious Software LLC) и посвящение в общественное достояние (Unlicense) | `vendor/miniz/`, текст лицензии в `vendor/miniz/LICENSE` (также встроен в `miniz.c` / `miniz.h`) |
+
+Файлы лицензий лежат рядом с исходниками вендоренных библиотек (`vendor/pugixml/LICENSE`, `vendor/miniz/LICENSE`), устанавливаются вместе с документацией в `share/doc/ooxpress/licenses/{pugixml,miniz}/` и входят в пакеты vcpkg и Conan.
 
 Все их внутренние символы переименованы в приватное пространство с префиксом `ooxpress`, поэтому они никогда не конфликтуют с собственными копиями этих библиотек у потребителя (см. [«Внутреннее устройство»](#внутреннее-устройство-и-гарантии-надежности)).

@@ -688,7 +688,7 @@ ooxpress/
 │                               # document_impl.hpp (Document::Impl PIMPL, used by document_*.cpp only)
 ├── tests/                      # Unit tests, regression suites (test_regressions_1..8.cpp,
 │                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
-├── vendor/                     # Vendored dependencies: pugixml & miniz
+├── vendor/                     # Vendored dependencies: pugixml & miniz (each with its LICENSE)
 ├── CMakeLists.txt              # Build, test, and install configuration
 ├── CHANGELOG.md                # Change history (0.1.2-alpha)
 └── LICENSE                     # MIT License text
@@ -706,7 +706,9 @@ The `vendor/` directory bundles two third-party libraries, compiled directly int
 
 | Library | Version | License | Source |
 | :--- | :--- | :--- | :--- |
-| [pugixml](https://pugixml.org/) | 1.16 | MIT (© Arseny Kapoulkine) | `vendor/pugixml/`, license text embedded in `pugixml.hpp` |
-| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Public domain (unlicense) | `vendor/miniz/`, license statement embedded in `miniz.h` |
+| [pugixml](https://pugixml.org/) | 1.16 | MIT (© Arseny Kapoulkine) | `vendor/pugixml/`, license text in `vendor/pugixml/LICENSE` (also embedded in `pugixml.hpp`) |
+| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | MIT-style (© RAD Game Tools, Valve Software, Rich Geldreich, Tenacious Software LLC) and public-domain dedication (Unlicense) | `vendor/miniz/`, license text in `vendor/miniz/LICENSE` (also embedded in `miniz.c` / `miniz.h`) |
+
+The license files stand next to the vendored sources (`vendor/pugixml/LICENSE`, `vendor/miniz/LICENSE`), are installed with the documentation under `share/doc/ooxpress/licenses/{pugixml,miniz}/`, and are included in the vcpkg and Conan packages.
 
 All their internal symbols are renamed to a private `ooxpress`-prefixed namespace, so they never collide with the consumer's own copies of these libraries (see [Internal Architecture](#internal-architecture--reliability-guarantees)).

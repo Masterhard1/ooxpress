@@ -471,6 +471,23 @@ install(FILES
 
 )
 
+# License texts of the vendored third-party libraries (kept next to their sources in vendor/).
+# Separate subdirectories keep the equal file names (LICENSE) from overwriting each other
+install(FILES
+
+        ${VENDOR_DIR}/pugixml/LICENSE
+
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ooxpress/licenses/pugixml
+
+)
+install(FILES
+
+        ${VENDOR_DIR}/miniz/LICENSE
+
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ooxpress/licenses/miniz
+
+)
+
 
 
 write_basic_package_version_file(

@@ -27,5 +27,8 @@ vcpkg_fixup_pkgconfig()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
 
 if(EXISTS "${SOURCE_PATH}/LICENSE")
-    vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
+    vcpkg_install_copyright(FILE_LIST
+            "${SOURCE_PATH}/LICENSE"
+            "${SOURCE_PATH}/vendor/pugixml/LICENSE"
+            "${SOURCE_PATH}/vendor/miniz/LICENSE")
 endif()

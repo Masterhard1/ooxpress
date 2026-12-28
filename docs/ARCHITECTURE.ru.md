@@ -74,6 +74,7 @@ ECMA-376 (WordprocessingML / DrawingML / OMML). Внешних зависимо�
 | ZIP-гарды | `src/detail/zip_archive.hpp` | RAII-обёртки потокобезопасного чтения/записи ZIP |
 | Блокировка | `src/detail/shared_mutex.hpp` | Переносимый reader-writer lock (`SRWLOCK` в Windows, `pthread_rwlock` в POSIX) |
 | Внутренний PIMPL | `src/detail/document_impl.hpp` | Полное определение `Document::Impl`, общие константы и помощники |
+| Вендоренные | `vendor/pugixml/`, `vendor/miniz/` | Сторонние исходники XML DOM и ZIP с переименованными символами; в каждом каталоге лежит текст лицензии (`LICENSE`) |
 
 ### 1.3 Модель пакета OPC
 

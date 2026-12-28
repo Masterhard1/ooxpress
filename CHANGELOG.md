@@ -34,6 +34,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - `tests/test_regressions_8.cpp`: regression tests for the fixes above.
 - Architecture and algorithm reference: `docs/ARCHITECTURE.md` (English) and `docs/ARCHITECTURE.ru.md` (Russian), linked from the READMEs and installed with the documentation.
+- License files for the vendored third-party libraries: `vendor/pugixml/LICENSE` (MIT, © Arseny Kapoulkine) and `vendor/miniz/LICENSE` (MIT-style RAD Game Tools / Valve / Rich Geldreich notice plus the public-domain Unlicense statement embedded in `miniz.c`). The files are installed to `share/doc/ooxpress/licenses/pugixml/LICENSE` and `share/doc/ooxpress/licenses/miniz/LICENSE` (CMake) and included in the Conan and vcpkg packages; the README Third-Party Code section is updated accordingly.
 
 ## [0.1.2-alpha] — 2026-12-28
 

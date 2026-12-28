@@ -73,6 +73,7 @@ ECMA-376 (WordprocessingML / DrawingML / OMML) level. It has no external depende
 | ZIP guards | `src/detail/zip_archive.hpp` | Streaming safe ZIP reader/writer RAII guards |
 | Lock | `src/detail/shared_mutex.hpp` | Portable reader-writer lock (`SRWLOCK` on Windows, `pthread_rwlock` on POSIX) |
 | Internal PIMPL | `src/detail/document_impl.hpp` | Full `Document::Impl` definition and shared constants/helpers |
+| Vendored | `vendor/pugixml/`, `vendor/miniz/` | Third-party XML DOM and ZIP sources, symbol-renamed and isolated; each directory carries its license text (`LICENSE`) |
 
 ### 1.3 OPC package model
 
