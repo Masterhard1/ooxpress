@@ -23,3 +23,7 @@ Thumbs.db
 *.docx
 *.tmp
 .tmp_*
+
+# Python bytecode
+__pycache__/
+*.pyc
