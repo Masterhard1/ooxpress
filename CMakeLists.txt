@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ooxpress
 
-        VERSION 0.1.1
+        VERSION 0.1.2
 
         DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
 
