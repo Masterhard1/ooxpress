@@ -24,6 +24,8 @@ It requires zero external system dependencies, no COM automation, and no install
 
 **`0.1.0-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
+<sub><em>This is early alpha software. The developer assumes no liability for bugs, data loss, or any damage caused by using it — use at your own risk.</em></sub>
+
 <details>
 <summary><strong>Table of Contents</strong></summary>
 
