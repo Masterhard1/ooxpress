@@ -877,6 +877,66 @@ void Table::set_style_id(std::string_view id) {
     sort_tblPr(tblPr);
 }
 
+void Table::set_header_row(std::size_t header_rows) {
+    if (!is_valid()) return;
+    pugi::xml_node node = to_node(m_handle);
+    std::size_t row_index = 0;
+    for (pugi::xml_node tr : node.children("w:tr")) {
+        pugi::xml_node trPr = ensure_trPr(tr);
+        set_toggle_child(trPr, "w:tblHeader", row_index < header_rows);
+        if (!trPr.first_child()) {
+            tr.remove_child(trPr);
+        } else {
+            sort_trPr(trPr);
+        }
+        ++row_index;
+    }
+    pugi::xml_node tblPr = ensure_tblPr(node);
+    pugi::xml_node tblLook = ensure_child(tblPr, "w:tblLook");
+    ensure_attr(tblLook, "w:firstRow") = (header_rows > 0) ? "1" : "0";
+    sort_tblPr(tblPr);
+}
+
+std::size_t Table::header_row_count() const noexcept {
+    if (!is_valid()) return 0;
+    std::size_t count = 0;
+    for (pugi::xml_node tr : to_node(m_handle).children("w:tr")) {
+        if (!check_openxml_toggle(tr.child("w:trPr").child("w:tblHeader"))) break;
+        ++count;
+    }
+    return count;
+}
+
+void Table::set_alt_text(std::string_view caption_text, std::string_view description_text) {
+    if (!is_valid()) return;
+    pugi::xml_node tblPr = ensure_tblPr(to_node(m_handle));
+    const std::string_view caption_trimmed = trim_ascii_whitespace(caption_text);
+    if (caption_trimmed.empty()) {
+        tblPr.remove_child("w:tblCaption");
+    } else {
+        set_attr_utf8(ensure_child(tblPr, "w:tblCaption"), "w:val", caption_trimmed);
+    }
+    const std::string_view description_trimmed = trim_ascii_whitespace(description_text);
+    if (description_trimmed.empty()) {
+        tblPr.remove_child("w:tblDescription");
+    } else {
+        set_attr_utf8(ensure_child(tblPr, "w:tblDescription"), "w:val", description_trimmed);
+    }
+    sort_tblPr(tblPr);
+}
+
+std::string Table::caption() const {
+    if (!is_valid()) return {};
+    pugi::xml_node cap = to_node(m_handle).child("w:tblPr").child("w:tblCaption");
+    return cap ? cap.attribute("w:val").as_string() : "";
+}
+
+std::string Table::description() const {
+    if (!is_valid()) return {};
+    pugi::xml_node desc = to_node(m_handle).child("w:tblPr").child("w:tblDescription");
+    return desc ? desc.attribute("w:val").as_string() : "";
+}
+
 size_t Table::row_count() const noexcept {
     if (!is_valid()) return 0;
     pugi::xml_node node = to_node(m_handle);

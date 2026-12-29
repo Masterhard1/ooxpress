@@ -40,6 +40,14 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 
+// Absolute wall-clock thresholds are meaningful only in optimized non-instrumented builds:
+// Debug and AddressSanitizer builds are an order of magnitude slower
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
+constexpr double kTimingScale = 1.0;
+#else
+constexpr double kTimingScale = 20.0;
+#endif
+
 constexpr std::uint8_t kMinimalPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -289,7 +297,7 @@ int main() {
             TEST_CHECK(doc.last_error_code() == ErrorCode::InvalidArgument);
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        TEST_CHECK(ms < 500.0);
+        TEST_CHECK(ms < 500.0 * kTimingScale);
         TEST_CHECK(doc.tables().empty());
 
         // Boundary-allowed sizes pass (63 columns — the Word limit)

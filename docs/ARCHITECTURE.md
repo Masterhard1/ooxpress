@@ -6,7 +6,7 @@ This document explains how `ooxpress` works internally: the in-memory document m
 load and save pipelines, garbage collection of OPC resources, caching, text and template
 processing, table geometry, security hardening, and the invariants that keep everything
 consistent. It is the companion to the user-facing [README](../README.md) and describes the
-implementation as of `0.1.3-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
+implementation as of `0.1.4-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
 
 ## Table of Contents
 
@@ -62,6 +62,7 @@ ECMA-376 (WordprocessingML / DrawingML / OMML) level. It has no external depende
 | Templates | `src/document_template.cpp` | `replace_all`, table mail merge, `render_document`, DrawingML/VML substitution |
 | Content | `src/document_content.cpp` | Hyperlinks, bookmarks, images (insert/extract) |
 | Charts/objects | `src/document_charts.cpp` | Charts + embedded workbook, shapes, text boxes, equations, symbols |
+| Accessibility | `src/document_accessibility.cpp` | Read-only accessibility audit (`Document::check_accessibility`) |
 | Styling | `src/document_styling.cpp` | Styles, heading resolution, numbering, page color, watermarks |
 | Notes | `src/document_notes.cpp` | Footnotes, endnotes, comments, revision/comment stripping |
 | TOC/cover | `src/document_toc.cpp` | Cover page generation, TOC field creation and refresh |
@@ -395,21 +396,26 @@ buffer). On any error the output buffer is cleared.
 Saving is transactional with respect to in-memory state (L-10). Both `save()` and
 `save_to_memory()` construct a lazy `SaveSnapshot` before `write_to_zip_writer()` and commit it
 only after the archive is fully written, finalized and (for `save()`) atomically renamed.
-`refresh_tables_of_contents()` and `purge_unused_resources()` capture each state piece (DOM
-document, `.rels` / `[Content_Types].xml`, vector) right before its first mutation, so
-a regular save of a document without a TOC and without orphaned resources copies almost
-nothing. On any failure the captured pieces are restored to the state at the moment `save()`
-was called (not to the last successful save), the DOM is rebuilt from the snapshot and the
-anchor is rotated: every existing wrapper handle (`Paragraph`, `Table`, `HeaderFooter`, ...)
-becomes invalid (`is_valid() == false`), the same reset as on reload. The mutations of a
-successful save (TOC refresh, resource purge) stay applied in memory.
+`refresh_tables_of_contents()` and `purge_unused_resources()` capture each state piece
+(`.rels` / `[Content_Types].xml`, vectors, shared header/footer parts) right before its first
+mutation, so a regular save of a document without a TOC and without orphaned resources copies
+almost nothing. TOC refresh is journaled separately instead of copying the whole DOM: the
+snapshot records the service bookmarks inserted into heading paragraphs, deep-copies only the
+original children of each rebuilt `w:sdtContent` subtree, and stores the bookmark id counter
+before the refresh. On any failure the captured pieces are restored to the state at the
+moment `save()` was called (not to the last successful save), the TOC journal removes the
+inserted bookmarks and restores the copied contents, the anchor is rotated: every existing
+wrapper handle (`Paragraph`, `Table`, `HeaderFooter`, ...) becomes invalid
+(`is_valid() == false`), the same reset as on reload. The mutations of a successful save
+(TOC refresh, resource purge) stay applied in memory.
 
 ### 5.2 `write_to_zip_writer` order of operations
 
 Under `m_io_mutex`:
 
 1. `refresh_tables_of_contents(&snapshot)` — rebuilds TOC entries from current headings (§14);
-   captures `m_doc` (and the bookmark id counter) before mutating only when TOC SDTs exist.
+   opens the TOC journal before mutating when TOC SDTs exist (inserted bookmarks, original
+   `w:sdtContent` children, bookmark id counter — the rest of the DOM is not copied).
 2. `purge_unused_resources(&snapshot)` — garbage-collects unreferenced parts (§6); captures
    each mutated part lazily on the first mutation (small metadata lists — header/footer
    records, secondary-part rel lists, `m_known_rels`, `m_removed_archive_files` — are copied
@@ -667,6 +673,11 @@ when the element is present. `check_openxml_toggle` implements this interpretati
   `w:val`, or creates a new element;
 * `enable == false`: removes the element entirely.
 
+Per-run proofing language is not part of `TextStyle`: `TextRun::set_language(tag)` writes
+`<w:lang w:val w:eastAsia w:bidi>` into `w:rPr` (sorted with `sort_rPr`) after validating
+the tag (`is_valid_language_tag`); an empty tag removes `w:lang`, and an `w:rPr` that
+becomes empty is removed. `TextRun::language()` reads `w:lang/@w:val`.
+
 ### 8.3 Reading text
 
 * `Paragraph::text()` uses `collect_paragraph_visible_text`: recursively walks the
@@ -760,6 +771,20 @@ then calls `replace_in_drawing_and_vml` on each root (see §9.2).
 | `{{#if expr}}` / `{{else}}` / `{{/if}}` | Paragraph-level (whole paragraph text is the marker) | Conditional block of sibling paragraphs |
 | `{{#name}} ... {{/name}}` or `{{#each name}} ... {{/each}}` | Paragraph-level, outside tables | Paragraph block loop over `paragraph_blocks[name]` |
 | `{{image:key}}` | Paragraph text | Image placeholder, replaced by an inline image from `TemplateContext::images` |
+| `{{upper key}}`, `{{lower key}}` | Any text | Case conversion (ASCII and the Cyrillic block U+0400..U+04FF; other code points unchanged) |
+| `{{date key "fmt"}}` | Any text | Date formatting. Accepted inputs: `YYYY-MM-DD`, `YYYY/MM/DD`, `DD.MM.YYYY`, optionally followed by a space or `T` and `HH:MM[:SS]`. Format tokens: `yyyy`/`YYYY`, `yy`/`YY`, `MM`/`M` (month), `dd`/`DD`/`d`/`D`, `HH`/`H`, `mm`/`m` (minutes), `ss`/`s`; other characters are copied. An unparseable value is left unchanged |
+| `{{money key "CUR"}}` | Any text | Amount formatting: `.` is the decimal separator, spaces/apostrophes/commas are ignored as thousands separators; output is fixed 2 decimals, space-grouped thousands, decimal point, and the currency argument appended after a space (`1 234.50 RUB`). An unparseable or non-finite value is left unchanged |
+| `{{default key "fallback"}}` | Any text | Uses `fallback` when the key is missing or its trimmed value is empty |
+
+Formatter expressions tokenize the inner text respecting single/double quotes and `\\`
+escapes; the first token must be one of the formatter names above and the second token is
+the key. Row fields are looked up first (raw key or `{{key}}`), then
+`TemplateContext::replacements` (raw key or `{{key}}`). Unclosed braces, empty braces,
+block markers (`#...`, `/...`, `else`) and `{{image:...}}` are not treated as expressions.
+Unresolved braced placeholders follow `TemplateContext::missing_key_policy`:
+`KeepLiteral` (default — stay verbatim), `Empty` (replaced with an empty string) or
+`Strict` (stay literal, and the missing keys are recorded as `ErrorCode::MissingTemplateKey`
+after the pass). `{{default ...}}` never counts as missing.
 
 Markers may be split across multiple `<w:r>` runs; detection uses `Paragraph::text()` on
 the original template text. Block markers must be the entire paragraph text (trimmed).
@@ -883,20 +908,35 @@ footnotes, endnotes, and comments:
    * otherwise insert the image via `add_image_from_memory` and erase the token with
      `replace_all(token, "")`.
    * If data is missing or unreadable, the placeholder is left unchanged.
-4. **Global replacement:** build pairs from `context.replacements`, then for every root:
+4. **Global replacement:** build base pairs from `context.replacements`, then for every root:
    replace in all paragraphs not inside `cloned_nodes` (`is_inside_cloned_row` checks the
    ancestor chain for pointer membership) and in DrawingML/VML skipping cloned subtrees.
    This prevents global replacements from re-expanding row data (second-order template
-   injection).
+   injection). For every paragraph (and every `a:t` / `v:textpath/@string` value) the
+   expression pass `collect_expression_pairs` scans the text for braced placeholders,
+   resolves formatter expressions (`upper`, `lower`, `date`, `money`, `default`) and plain
+   keys (including extra spaces inside braces, e.g. `{{ key }}`), applies the missing-key
+   policy, and runs the static and generated pairs in one `Paragraph::replace_all` /
+   `replace_all_pairs_in_string` call (values are never rescanned). Row substitution
+   (`replace_in_table_rows`, `substitute_cloned_template_node`) uses the same expression
+   pass per paragraph/`a:t` with the row scope (row fields shadow globals).
+   `MissingKeyPolicy::Strict` with unresolved keys records `ErrorCode::MissingTemplateKey`
+   and lists the unique unresolved keys in the last-error message.
 
-Return value is the total number of performed operations (clones, substitutions, removals).
+`render_document(context)` returns `report.operations`. `render_document_report(context)`
+returns `TemplateRenderReport`:
+`operations` (same value as `render_document()`), `replacements` (substitutions
+performed), `missing_keys` (occurrences of unresolved braced placeholders) and
+`missing_key_names` (unique unresolved keys in order of first appearance); `ok()` is
+`missing_keys == 0`.
 
 **Limitations:** markers are paragraph-level; paragraph loops do not run inside tables;
 cloned data cannot create new markers/placeholders/images because marker detection uses
 snapshots of the original template text; nested paragraph loops over the SAME collection name
 are not supported (the inner loop re-iterates the same collection and outer-row substitution
 runs before the inner expansion, so outer-row keys are not scoped — use distinct collection
-names); a placeholder whose key is missing from a row stays literal `{{key}}` in the output.
+names); a placeholder whose key is missing stays literal `{{key}}` in the output under the
+default `KeepLiteral` policy (or is replaced with an empty string under `Empty`).
 
 ---
 
@@ -954,6 +994,16 @@ localized/integer style ids (`"1"`) with the English name `heading N` and `outli
   `w:docDefaults/w:rPrDefault/w:rPr`: `w:rFonts` (ascii/hAnsi/eastAsia/cs), `w:sz`/`w:szCs`
   in half-points, optional `w:color`. `default_font()` reads them back.
 * `has_style(id)` scans `w:style/@w:styleId`.
+* `set_language(tag)` sets the document default language: validates the BCP 47 tag
+  (`is_valid_language_tag`: ASCII letters, digits, hyphen; 1..64 chars; starts with a
+  letter; no leading/trailing/doubled hyphen; invalid → `InvalidArgument`, document
+  unchanged), ensures `word/styles.xml`, writes
+  `w:docDefaults/w:rPrDefault/w:rPr/w:lang` with `w:val`, `w:eastAsia` and `w:bidi`
+  (sorted by `sort_rPr`), and mirrors the tag in `word/settings.xml`
+  `w:themeFontLang` (creating a minimal settings document if the package had none,
+  sorted by `sort_settings`). An empty tag removes `w:lang` and `w:themeFontLang` and
+  does not materialize missing parts. `language()` reads `w:lang/@w:val` from the styles
+  document, falling back to `w:themeFontLang/@w:val` in settings.
 
 ### 10.3 Numbering and lists
 
@@ -1141,6 +1191,15 @@ logical width. Announces cell change (`note_table_cells_changed`).
 * `column_widths()` reads `gridCol/@w:w` → pt (0.0 if missing? reads as twips / 20).
 * `set_width`, `alignment` (`w:jc`), `indent` (`w:tblInd`), margins (`w:tblCellMar`),
   borders (`w:tblBorders`) all write into `w:tblPr` and sort it.
+* `set_header_row(n)` marks the first `n` rows (clamped to `row_count()`) with
+  `w:trPr/w:tblHeader` via `set_toggle_child` (clears explicit `w:val="0"` from Word
+  files) and writes `w:tblPr/w:tblLook/@w:firstRow = n > 0 ? "1" : "0"`;
+  `header_row_count()` counts the leading rows carrying `w:tblHeader`.
+* `set_alt_text(caption, description)` writes `w:tblPr/w:tblCaption/@w:val` and
+  `w:tblPr/w:tblDescription/@w:val` (trimmed non-empty values; empty removes the
+  element, `set_attr_utf8` sanitizes); `caption()` / `description()` read them back.
+  `tblLook` (rank 150) precedes `tblCaption` (160) and `tblDescription` (170) in
+  `sort_tblPr`.
 
 ---
 
@@ -1299,6 +1358,12 @@ and written as `<w:evenAndOddHeaders/>` in `settings.xml`.
      `wp:posOffset` in EMU (signed, clamped), wrap element (`wrapSquare`, `wrapTight`,
      `wrapThrough` with a full polygon, `wrapTopAndBottom`, `wrapNone`).
    * `wrap == Inline` on a floating image is coerced to `Square`.
+   * Alt text: `wp:docPr/@descr` and `@title` plus `pic:cNvPr/@descr` receive
+     `ImageOptions::alt_text` (sanitized with `set_attr_utf8`). With
+     `ImageOptions::decorative = true`, `wp:docPr/@descr` is written empty and
+     `wp:docPr/a:extLst` carries the Microsoft extension
+     `<adec:decorative val="1"/>` (`uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"`) instead
+     of alt text. `ImageInfo::alt_text` / `decorative` read these back.
 8. `add_image(path, options, align)` creates a paragraph, sets alignment, inserts the
    image, and removes the paragraph again if insertion fails (no empty paragraph left).
 
@@ -1336,7 +1401,9 @@ with the same safe streaming reader; not found → empty vector.
   names/values from `c:tx`/`c:val`);
 * clears removed-file markers for its part/workbook/rels;
 * registers the relationship in the owning part (may be a header, note, or comment), then
-  appends a run with `wp:inline` + `a:graphicData` uri chart + `c:chart r:id`.
+  appends a run with `wp:inline` + `a:graphicData` uri chart + `c:chart r:id`; a non-empty
+  `ChartData::alt_text` is written to the frame `wp:docPr/@descr` and `@title`
+  (`ChartInfo::alt_text` reads `@descr` back).
 
 `charts()` scans paragraphs of body, each unique header/footer part, footnotes, endnotes,
 comments; for each `Paragraph::charts()` entry it enriches with cached parsed metadata by
@@ -1347,8 +1414,9 @@ returns a copy of `parsed` with dimensions.
 
 * `Paragraph::add_shape` / `Document::add_shape`: VML (`w:pict`) shape (`v:rect`,
   `v:roundrect`, `v:oval`, `v:line`) with fill/stroke attributes, size in points, optional
-  `v:textbox` with text. Reads `ShapeInfo` back from both VML and `wps:wsp` (Word 2010)
-  markup.
+  `v:textbox` with text; a non-empty `ShapeInfo::alt_text` is written to the VML `alt` and
+  `o:title` attributes. Reads `ShapeInfo` (including `alt_text` from `alt` / `o:title`)
+  back from both VML and `wps:wsp` (Word 2010) markup.
 * `Paragraph::add_text_box` / `Document::add_text_box`: VML shape with
   `w:txbxContent`; `TextBox` wraps the shape and content handles and allows paragraphs,
   tables, etc. inside. `text_boxes()` collects nested text boxes safely with depth limit.
@@ -1363,6 +1431,34 @@ returns a copy of `parsed` with dimensions.
   `m:t` text; `raw_xml()` serializes the node subtree.
 * `add_symbol(Symbol, style)` inserts a UTF-8 symbol run from a built-in table
   (`symbol_to_utf8`); the font/hex overload writes `<w:sym w:font="..." w:char="..."/>`.
+
+### 13.4 Accessibility audit (`Document::check_accessibility`)
+
+`check_accessibility()` is read-only (const, never mutates the DOM) and returns an
+`AccessibilityReport` with a list of `AccessibilityIssue { kind, location, detail }`:
+
+* `MissingTitle` — `properties().title` is empty or still the factory placeholder
+  `"ooxpress Document"` (location `"docProps"`);
+* `MissingLanguage` — `Document::language()` is empty (location `"docProps"`);
+* `HeadingLevelSkipped` — among direct `w:p` children of `w:body`, a heading
+  (`Paragraph::heading_level()` > 0) increases by more than one level, including a first
+  heading whose level is not 1;
+* `EmptyHeading` — a heading paragraph whose trimmed text is empty (it would produce an
+  empty TOC entry);
+* `MissingAltText` — a DrawingML frame with `pic:pic` (image) or `c:chart` (chart) whose
+  `wp:docPr/@descr` (for images also `pic:cNvPr/@descr`) is empty and that does not carry
+  the `adec:decorative` extension, or a VML shape (`v:shape`/`v:rect`/`v:roundrect`/
+  `v:oval`/`v:line`) without `alt`/`o:title`. Watermark shapes
+  (`PowerPlusWatermark*` / `#_x0000_t136`) and text boxes (`#_x0000_t202` /
+  `TextBox_*`, whose content is regular text) are skipped;
+* `TableWithoutHeaderRow` — a `w:tbl` whose first `w:tr` has no enabled `w:tblHeader`
+  and whose `w:tblLook` has neither `w:firstRow` on (`1`/`true`/`on`) nor the legacy
+  `w:val` bitmask bit `0x0020`.
+
+The audit covers `w:body` (headings, alt text, tables), each unique header/footer part
+(location `"header"` / `"footer"`), and footnotes, endnotes, and comments (locations
+`"footnote"`, `"endnote"`, `"comment"`). `report.ok()` is `issues.empty()`;
+`report.count(kind)` counts issues of one kind.
 
 ---
 

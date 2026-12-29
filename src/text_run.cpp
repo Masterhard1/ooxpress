@@ -511,6 +511,42 @@ void TextRun::set_background(std::string_view hex_rgb) {
     sort_rPr(rPr);
 }
 
+std::string TextRun::language() const {
+    if (!is_valid()) return {};
+    pugi::xml_node lang = to_node(m_handle).child("w:rPr").child("w:lang");
+    return lang ? lang.attribute("w:val").as_string() : "";
+}
+
+void TextRun::set_language(std::string_view bcp47_tag) {
+    if (!is_valid()) return;
+    pugi::xml_node node = to_node(m_handle);
+    const std::string_view tag = trim_ascii_whitespace(bcp47_tag);
+    if (tag.empty()) {
+        pugi::xml_node rPr = node.child("w:rPr");
+        if (!rPr) return;
+        rPr.remove_child("w:lang");
+        if (!rPr.first_child()) {
+            node.remove_child(rPr);
+        } else {
+            sort_rPr(rPr);
+        }
+        return;
+    }
+    if (!is_valid_language_tag(tag)) {
+        if (Document* doc = document()) {
+            doc->report_error(ErrorCode::InvalidArgument,
+                              "invalid BCP 47 language tag (allowed: ASCII letters, digits, hyphen; 1..64 chars)");
+        }
+        return;
+    }
+    pugi::xml_node rPr = ensure_rPr(node);
+    pugi::xml_node lang = ensure_child(rPr, "w:lang");
+    set_attr_utf8(lang, "w:val", tag);
+    set_attr_utf8(lang, "w:eastAsia", tag);
+    set_attr_utf8(lang, "w:bidi", tag);
+    sort_rPr(rPr);
+}
+
 void TextRun::add_break() {
     if (is_valid()) to_node(m_handle).append_child("w:br");
 }
@@ -556,6 +592,25 @@ void TextRun::set_symbol(std::string_view font_name, std::string_view char_hex) 
     ensure_attr(s, "w:char").set_value(ch.c_str());
 }
 
+namespace {
+
+// Word marks decorative images with the adec:decorative extension inside wp:docPr/a:extLst
+[[nodiscard]] bool docpr_has_decorative_extension(pugi::xml_node docPr) {
+    if (!docPr) return false;
+    bool decorative = false;
+    for_each_descendant(docPr, [&](pugi::xml_node cur) -> bool {
+        if (local_name(cur.name()) == "decorative") {
+            const std::string_view val = cur.attribute("val").as_string();
+            decorative = !(val == "0" || val == "false" || val == "off");
+            if (decorative) return false;
+        }
+        return true;
+    });
+    return decorative;
+}
+
+} // namespace
+
 bool TextRun::has_image() const noexcept {
     if (!is_valid()) return false;
     pugi::xml_node node = to_node(m_handle);
@@ -575,6 +630,15 @@ ImageInfo TextRun::image_info() const {
             info.relationship_id = blip.attribute("r:link").as_string();
         }
         if (info.relationship_id.empty()) return info;
+        if (pugi::xml_node docPr = find_descendant(node, "wp:docPr")) {
+            info.alt_text = docPr.attribute("descr").as_string();
+            info.decorative = docpr_has_decorative_extension(docPr);
+        }
+        if (info.alt_text.empty()) {
+            if (pugi::xml_node nv = find_descendant(node, "pic:cNvPr")) {
+                info.alt_text = nv.attribute("descr").as_string();
+            }
+        }
         if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
             info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
             info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));
@@ -612,6 +676,8 @@ ImageInfo TextRun::image_info() const {
             }
         }
         if (shape) {
+            info.alt_text = shape.attribute("alt").as_string();
+            if (info.alt_text.empty()) info.alt_text = shape.attribute("o:title").as_string();
             const std::string_view style = shape.attribute("style").as_string();
             auto style_length_px = [&](std::string_view key) -> double {
                 std::size_t pos = 0;
@@ -751,6 +817,8 @@ ShapeInfo TextRun::shape_info() const {
         if (!stroke.empty()) s.stroke_color_hex = stroke;
         const std::string_view stroke_weight = trim_ascii(vml_shape.attribute("strokeweight").as_string());
         if (!stroke_weight.empty()) s.stroke_weight_pt = parse_vml_length_pt(stroke_weight);
+        s.alt_text = vml_shape.attribute("alt").as_string();
+        if (s.alt_text.empty()) s.alt_text = vml_shape.attribute("o:title").as_string();
 
         if (pugi::xml_node txbx = vml_shape.child("v:textbox").child("w:txbxContent")) {
             for_each_descendant(txbx, [&](pugi::xml_node cur) {
@@ -810,6 +878,9 @@ ChartInfo TextRun::chart_info() const {
     pugi::xml_node ch = find_descendant(node, "c:chart");
     if (!ch) return info;
     info.relationship_id = ch.attribute("r:id").as_string();
+    if (pugi::xml_node docPr = find_descendant(node, "wp:docPr")) {
+        info.alt_text = docPr.attribute("descr").as_string();
+    }
     if (pugi::xml_node ext = find_descendant(node, "wp:extent")) {
         info.width_px = emu_to_px(ext.attribute("cx").as_llong(0));
         info.height_px = emu_to_px(ext.attribute("cy").as_llong(0));

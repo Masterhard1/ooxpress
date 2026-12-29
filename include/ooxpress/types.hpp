@@ -28,14 +28,15 @@ enum class ErrorCode {
     InvalidTableCoordinates,    // Table grid bounds exceeded or corrupted <w:tblGrid> structure
     InvalidArgument,            // Invalid parameters passed (e.g. a 0x0 table or a 0x0 matrix)
     UnknownError,               // Unexpected internal error
-    NotAFile                    // The specified path is a directory, not a document file
+    NotAFile,                   // The specified path is a directory, not a document file
+    MissingTemplateKey          // Strict template rendering met an unresolved placeholder
 };
 
 // Extended information about an occurred error
 struct ErrorInfo {
     ErrorCode code = ErrorCode::Success;
-    std::string message;
-    std::string target_path;
+    std::string message{};
+    std::string target_path{};
     int system_code = 0; // Operating system error code (errno / GetLastError)
 };
 
@@ -111,14 +112,14 @@ struct TextStyle {
     bool strikethrough = false;
     VerticalAlign vert_align = VerticalAlign::Baseline;
     double font_size_pt = 0.0;                 // Size in points (e.g. 14.0 -> <w:sz w:val="28"/> in XML)
-    std::string color_hex;                     // Text color in HEX without '#', e.g. "FF0000"
+    std::string color_hex{};                   // Text color in HEX without '#', e.g. "FF0000"
     ThemeColor theme_color = ThemeColor::None; // Color from the Office theme
-    std::string theme_shade;                   // Theme shade in HEX (e.g. "BF")
-    std::string theme_tint;                    // Theme tint in HEX (e.g. "80")
-    std::string font_family;                   // Font name, e.g. "Times New Roman" or "Calibri"
-    std::string highlight_color;               // Word highlight color: "yellow", "green", "cyan", "magenta", etc.
-    std::string background_hex;                // Character background shading in HEX
-    std::string style_id;                      // Named character style (<w:rStyle w:val="..."/>)
+    std::string theme_shade{};                 // Theme shade in HEX (e.g. "BF")
+    std::string theme_tint{};                  // Theme tint in HEX (e.g. "80")
+    std::string font_family{};                 // Font name, e.g. "Times New Roman" or "Calibri"
+    std::string highlight_color{};             // Word highlight color: "yellow", "green", "cyan", "magenta", etc.
+    std::string background_hex{};              // Character background shading in HEX
+    std::string style_id{};                    // Named character style (<w:rStyle w:val="..."/>)
 };
 
 // Custom named paragraph or character style definition for word/styles.xml.
@@ -461,6 +462,7 @@ struct ChartData {
     std::vector<ChartSeries> series;     // Numeric data series
     double width_px = 480.0;
     double height_px = 280.0;
+    std::string alt_text;                // Alternative text (wp:docPr/@descr and @title)
 };
 
 // Metadata about a chart found in the document
@@ -471,6 +473,7 @@ struct ChartInfo {
     ChartType type = ChartType::Bar;
     double width_px = 0.0;
     double height_px = 0.0;
+    std::string alt_text;                // wp:docPr/@descr of the drawing frame
 };
 
 // Image dimensions in pixels (detected from the PNG/JPEG header or read from wp:extent)
@@ -522,12 +525,17 @@ struct FloatingImageOptions {
 
 // Options for inserting an image. Zero width/height means auto-detection:
 // both zero — native PNG/JPEG size; one zero — proportional scaling by the detected aspect ratio.
-// floating = true produces wp:anchor instead of wp:inline
+// floating = true produces wp:anchor instead of wp:inline.
+// alt_text is written to wp:docPr/@descr and @title and pic:cNvPr/@descr (accessibility);
+// decorative = true marks the image as decorative (adec:decorative extension in wp:docPr) and
+// suppresses the alt-text requirement of Document::check_accessibility()
 struct ImageOptions {
     double width_px = 0.0;
     double height_px = 0.0;
     bool floating = false;
     FloatingImageOptions floating_options{};
+    std::string alt_text;
+    bool decorative = false;
 };
 
 // Description of an image embedded in the document
@@ -538,6 +546,8 @@ struct ImageInfo {
     double height_px = 0.0;
     bool floating = false;       // true for wp:anchor
     ImageWrapMode wrap = ImageWrapMode::Inline;
+    std::string alt_text;        // wp:docPr/@descr (or pic:cNvPr/@descr)
+    bool decorative = false;     // wp:docPr carries the adec:decorative extension
 };
 
 // Vector shape description
@@ -549,6 +559,35 @@ struct ShapeInfo {
     std::string stroke_color_hex = "2F5597"; // Stroke color in HEX
     double stroke_weight_pt = 1.5;
     std::string text;                        // Text inside the shape
+    std::string alt_text;                    // VML alt / o:title attribute (accessibility)
+};
+
+// Result of Document::check_accessibility(): one detected accessibility problem
+enum class AccessibilityIssueKind {
+    MissingTitle,          // docProps title is empty or still the factory placeholder
+    MissingLanguage,       // Document::language() is empty
+    MissingAltText,        // image, chart, or shape is neither described nor marked decorative
+    HeadingLevelSkipped,   // heading level jumps by more than one (including a first heading below level 1)
+    EmptyHeading,          // heading paragraph has no text (empty TOC entry / bookmark)
+    TableWithoutHeaderRow  // table has no header row (w:tblHeader or w:tblLook/@w:firstRow)
+};
+
+struct AccessibilityIssue {
+    AccessibilityIssueKind kind = AccessibilityIssueKind::MissingTitle;
+    std::string location; // "docProps", "body", "header", "footer", "footnote", "endnote", "comment"
+    std::string detail;   // human-readable description (object name, heading text, table index)
+};
+
+struct AccessibilityReport {
+    std::vector<AccessibilityIssue> issues;
+    [[nodiscard]] bool ok() const noexcept { return issues.empty(); }
+    [[nodiscard]] std::size_t count(AccessibilityIssueKind kind) const noexcept {
+        std::size_t n = 0;
+        for (const auto& issue : issues) {
+            if (issue.kind == kind) ++n;
+        }
+        return n;
+    }
 };
 
 

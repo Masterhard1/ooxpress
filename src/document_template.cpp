@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -80,6 +81,411 @@ namespace {
     return count;
 }
 
+// ---- Template expressions: formatters, missing-key policy, render report ----
+
+struct TemplateRenderState {
+    MissingKeyPolicy policy = MissingKeyPolicy::KeepLiteral;
+    TemplateRenderReport* report = nullptr;
+};
+
+// Lookup scope for a placeholder expression: row fields shadow global replacements.
+// Any of the pointers may be null (global pass has no row; legacy merge_table_rows has no globals)
+struct SubstitutionScope {
+    const TemplateRowData* row = nullptr;
+    const std::unordered_map<std::string, std::string>* globals = nullptr;
+    const TemplateRenderState* state = nullptr;
+};
+
+[[nodiscard]] std::string sanitize_generated_value(std::string_view value) {
+    bool needs_sanitize = !is_valid_utf8_xml(value);
+    if (!needs_sanitize) {
+        for (const char c : value) {
+            if (is_invalid_xml_char(c)) {
+                needs_sanitize = true;
+                break;
+            }
+        }
+    }
+    return needs_sanitize ? sanitize_xml_utf8(value) : std::string(value);
+}
+
+[[nodiscard]] bool lookup_template_key(const SubstitutionScope& scope,
+                                       std::string_view key,
+                                       std::string_view& out) {
+    auto find_in = [&](const auto& map, std::string_view k) -> bool {
+        const auto it = map.find(std::string(k));
+        if (it == map.end()) return false;
+        out = it->second;
+        return true;
+    };
+    auto find_with_braced = [&](const auto& map) -> bool {
+        if (find_in(map, key)) return true;
+        std::string braced;
+        braced.reserve(key.size() + 4);
+        braced += "{{";
+        braced += key;
+        braced += "}}";
+        return find_in(map, braced);
+    };
+    if (scope.row && find_with_braced(*scope.row)) return true;
+    if (scope.globals && find_with_braced(*scope.globals)) return true;
+    return false;
+}
+
+// Case conversion for ASCII and the Cyrillic block (U+0400..U+04FF basic pairs); other code
+// points are copied unchanged. Parses UTF-8 manually so broken bytes are preserved as is
+[[nodiscard]] std::string transform_template_case(std::string_view value, bool upper) {
+    std::string out;
+    out.reserve(value.size());
+    std::size_t i = 0;
+    while (i < value.size()) {
+        const auto b0 = static_cast<unsigned char>(value[i]);
+        std::uint32_t cp = 0;
+        std::size_t len = 0;
+        if (b0 < 0x80) {
+            cp = b0;
+            len = 1;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < value.size()) {
+            cp = ((b0 & 0x1FU) << 6) | (static_cast<unsigned char>(value[i + 1]) & 0x3FU);
+            len = 2;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < value.size()) {
+            cp = ((b0 & 0x0FU) << 12) | ((static_cast<unsigned char>(value[i + 1]) & 0x3FU) << 6) |
+                 (static_cast<unsigned char>(value[i + 2]) & 0x3FU);
+            len = 3;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < value.size()) {
+            cp = ((b0 & 0x07U) << 18) | ((static_cast<unsigned char>(value[i + 1]) & 0x3FU) << 12) |
+                 ((static_cast<unsigned char>(value[i + 2]) & 0x3FU) << 6) |
+                 (static_cast<unsigned char>(value[i + 3]) & 0x3FU);
+            len = 4;
+        } else {
+            out.push_back(value[i++]);
+            continue;
+        }
+        bool valid = true;
+        for (std::size_t k = 1; k < len; ++k) {
+            if ((static_cast<unsigned char>(value[i + k]) & 0xC0) != 0x80) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            out.push_back(value[i++]);
+            continue;
+        }
+        if (len == 1) {
+            if (upper && cp >= 'a' && cp <= 'z') cp -= 0x20;
+            else if (!upper && cp >= 'A' && cp <= 'Z') cp += 0x20;
+        } else if (len == 2) {
+            if (upper) {
+                if (cp >= 0x0430 && cp <= 0x044F) cp -= 0x20;
+                else if (cp == 0x0451) cp = 0x0401;
+            } else {
+                if (cp >= 0x0410 && cp <= 0x042F) cp += 0x20;
+                else if (cp == 0x0401) cp = 0x0451;
+            }
+        }
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        i += len;
+    }
+    return out;
+}
+
+struct TemplateDateTime {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+};
+
+[[nodiscard]] bool parse_template_digits(std::string_view s, std::size_t pos, std::size_t count, int& out) noexcept {
+    if (pos + count > s.size()) return false;
+    int value = 0;
+    for (std::size_t k = 0; k < count; ++k) {
+        const char c = s[pos + k];
+        if (c < '0' || c > '9') return false;
+        value = value * 10 + (c - '0');
+    }
+    out = value;
+    return true;
+}
+
+// Accepted input date formats: "YYYY-MM-DD", "YYYY/MM/DD", "DD.MM.YYYY", optionally followed
+// by a space or 'T' and "HH:MM" or "HH:MM:SS" (trailing timezone characters are ignored)
+[[nodiscard]] bool parse_template_datetime(std::string_view input, TemplateDateTime& dt) {
+    input = trim_ascii_whitespace(input);
+    std::string_view date_part = input;
+    std::string_view time_part;
+    if (const std::size_t sep = input.find_first_of("T "); sep != std::string_view::npos) {
+        date_part = input.substr(0, sep);
+        time_part = trim_ascii_whitespace(input.substr(sep + 1));
+    }
+    bool ok = false;
+    if (date_part.size() == 10 && date_part[4] == '-' && date_part[7] == '-') {
+        ok = parse_template_digits(date_part, 0, 4, dt.year) &&
+             parse_template_digits(date_part, 5, 2, dt.month) &&
+             parse_template_digits(date_part, 8, 2, dt.day);
+    } else if (date_part.size() == 10 && date_part[4] == '/' && date_part[7] == '/') {
+        ok = parse_template_digits(date_part, 0, 4, dt.year) &&
+             parse_template_digits(date_part, 5, 2, dt.month) &&
+             parse_template_digits(date_part, 8, 2, dt.day);
+    } else if (date_part.size() == 10 && date_part[2] == '.' && date_part[5] == '.') {
+        ok = parse_template_digits(date_part, 0, 2, dt.day) &&
+             parse_template_digits(date_part, 3, 2, dt.month) &&
+             parse_template_digits(date_part, 6, 4, dt.year);
+    }
+    if (!ok || dt.month < 1 || dt.month > 12 || dt.day < 1 || dt.day > 31) return false;
+    if (!time_part.empty()) {
+        int hour = 0;
+        int minute = 0;
+        int second = 0;
+        if (time_part.size() < 5 || time_part[2] != ':' ||
+            !parse_template_digits(time_part, 0, 2, hour) ||
+            !parse_template_digits(time_part, 3, 2, minute)) {
+            return false;
+        }
+        if (time_part.size() >= 8) {
+            if (time_part[5] != ':' || !parse_template_digits(time_part, 6, 2, second)) return false;
+        }
+        if (hour > 23 || minute > 59 || second > 59) return false;
+        dt.hour = hour;
+        dt.minute = minute;
+        dt.second = second;
+    }
+    return true;
+}
+
+// Format tokens: yyyy/YYYY, yy/YY, MM (month, zero-padded), M, dd/DD, d/D, HH, H,
+// mm (minutes, zero-padded), m, ss, s. Unknown characters are copied verbatim
+[[nodiscard]] std::string format_template_date(const TemplateDateTime& dt, std::string_view fmt) {
+    std::string out;
+    out.reserve(fmt.size() + 8);
+    auto append_num = [&](int value, std::size_t width) {
+        const std::string digits = std::to_string(value);
+        if (digits.size() < width) out.append(width - digits.size(), '0');
+        out += digits;
+    };
+    std::size_t pos = 0;
+    while (pos < fmt.size()) {
+        const std::string_view rest = fmt.substr(pos);
+        auto starts = [&](std::string_view token) { return rest.starts_with(token); };
+        if (starts("yyyy") || starts("YYYY")) { append_num(dt.year, 4); pos += 4; }
+        else if (starts("yy") || starts("YY")) { append_num(dt.year % 100, 2); pos += 2; }
+        else if (starts("MM")) { append_num(dt.month, 2); pos += 2; }
+        else if (starts("dd") || starts("DD")) { append_num(dt.day, 2); pos += 2; }
+        else if (starts("HH")) { append_num(dt.hour, 2); pos += 2; }
+        else if (starts("mm")) { append_num(dt.minute, 2); pos += 2; }
+        else if (starts("ss")) { append_num(dt.second, 2); pos += 2; }
+        else if (starts("M")) { append_num(dt.month, 1); pos += 1; }
+        else if (starts("d") || starts("D")) { append_num(dt.day, 1); pos += 1; }
+        else if (starts("H")) { append_num(dt.hour, 1); pos += 1; }
+        else if (starts("m")) { append_num(dt.minute, 1); pos += 1; }
+        else if (starts("s")) { append_num(dt.second, 1); pos += 1; }
+        else { out.push_back(fmt[pos]); ++pos; }
+    }
+    return out;
+}
+
+// Numeric input for {{money}}: '.' is the decimal separator; ASCII spaces, non-breaking spaces,
+// apostrophes and commas are ignored as thousands separators
+[[nodiscard]] bool parse_template_money(std::string_view input, double& out) {
+    input = trim_ascii_whitespace(input);
+    std::string clean;
+    clean.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        const char c = input[i];
+        if (c == ' ' || c == '\t' || c == ',' || c == '\'') continue;
+        if (c == '\xC2' && i + 1 < input.size() && input[i + 1] == '\xA0') {
+            ++i;
+            continue;
+        }
+        clean.push_back(c);
+    }
+    if (clean.empty()) return false;
+    constexpr double kNotANumber = std::numeric_limits<double>::quiet_NaN();
+    const double value = parse_double_invariant(clean, kNotANumber);
+    if (!std::isfinite(value)) return false;
+    out = value;
+    return true;
+}
+
+// Output of {{money}}: fixed 2 decimals, space-grouped thousands, decimal point, optional currency
+// argument appended after a space: format_template_money(1234.5, "RUB") == "1 234.50 RUB"
+[[nodiscard]] std::string format_template_money(double value, std::string_view currency) {
+    const bool negative = value < 0.0;
+    const double abs_value = std::fabs(value);
+    const long long cents = std::llround(abs_value * 100.0);
+    const long long whole = cents / 100;
+    const int frac = static_cast<int>(cents % 100);
+    const std::string digits = std::to_string(whole);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3 + 12);
+    if (negative && cents != 0) out.push_back('-');
+    const std::size_t first_group = (digits.size() % 3 == 0) ? 3 : (digits.size() % 3);
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && i >= first_group && (i - first_group) % 3 == 0) out.push_back(' ');
+        out.push_back(digits[i]);
+    }
+    out.push_back('.');
+    out.push_back(static_cast<char>('0' + frac / 10));
+    out.push_back(static_cast<char>('0' + frac % 10));
+    const std::string_view cur = trim_ascii_whitespace(currency);
+    if (!cur.empty()) {
+        out.push_back(' ');
+        out.append(cur);
+    }
+    return out;
+}
+
+[[nodiscard]] bool is_known_template_formatter(std::string_view name) noexcept {
+    return name == "upper" || name == "lower" || name == "date" || name == "money" || name == "default";
+}
+
+[[nodiscard]] std::string apply_template_formatter(std::string_view formatter,
+                                                   std::string_view value,
+                                                   const std::vector<std::string>& args) {
+    if (formatter == "upper") return transform_template_case(value, true);
+    if (formatter == "lower") return transform_template_case(value, false);
+    if (formatter == "date") {
+        TemplateDateTime dt;
+        if (args.empty() || !parse_template_datetime(value, dt)) return std::string(value);
+        return format_template_date(dt, args[0]);
+    }
+    if (formatter == "money") {
+        double amount = 0.0;
+        if (!parse_template_money(value, amount) || std::fabs(amount) > 1e15) return std::string(value);
+        return format_template_money(amount, args.empty() ? std::string_view{} : std::string_view(args[0]));
+    }
+    return std::string(value);
+}
+
+[[nodiscard]] std::vector<std::string> tokenize_template_expression(std::string_view expr) {
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    while (i < expr.size()) {
+        while (i < expr.size() && std::isspace(static_cast<unsigned char>(expr[i]))) ++i;
+        if (i >= expr.size()) break;
+        if (expr[i] == '"' || expr[i] == '\'') {
+            const char quote = expr[i++];
+            std::string token;
+            while (i < expr.size() && expr[i] != quote) {
+                if (expr[i] == '\\' && i + 1 < expr.size() && (expr[i + 1] == quote || expr[i + 1] == '\\')) {
+                    token.push_back(expr[i + 1]);
+                    i += 2;
+                } else {
+                    token.push_back(expr[i++]);
+                }
+            }
+            if (i < expr.size()) ++i; // closing quote
+            tokens.push_back(std::move(token));
+        } else {
+            const std::size_t start = i;
+            while (i < expr.size() && !std::isspace(static_cast<unsigned char>(expr[i]))) ++i;
+            tokens.emplace_back(expr.substr(start, i - start));
+        }
+    }
+    return tokens;
+}
+
+// Appends substitution pairs for every braced {{...}} placeholder found in `text`:
+//  - formatter expressions ({{upper key}}, {{lower key}}, {{date key "fmt"}},
+//    {{money key "CUR"}}, {{default key "fallback"}}) are evaluated against the scope;
+//  - resolved plain placeholders are emitted with their sanitized value (covers extra spaces
+//    inside braces, e.g. {{ key }});
+//  - unresolved placeholders are counted in the render report and, for
+//    MissingKeyPolicy::Empty, replaced with an empty string; MissingKeyPolicy::Strict keeps
+//    them literal and reports them via ErrorCode::MissingTemplateKey after the pass.
+// Block markers (#, /, else, image:) are skipped. Generated strings are stored in `storage`
+// (reserve before calling if needed); pairs reference `text` and `storage` and stay valid as
+// long as both outlive the Paragraph::replace_all call.
+void collect_expression_pairs(std::string_view text,
+                              const SubstitutionScope& scope,
+                              std::deque<std::string>& storage,
+                              std::vector<std::pair<std::string_view, std::string_view>>& pairs) {
+    if (!scope.state) return;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const std::size_t open = text.find("{{", pos);
+        if (open == std::string_view::npos) break;
+        const std::size_t close = text.find("}}", open + 2);
+        if (close == std::string_view::npos) break;
+        const std::string_view token = text.substr(open, close + 2 - open);
+        const std::string_view inner = trim_ascii_whitespace(text.substr(open + 2, close - open - 2));
+        pos = close + 2;
+        if (inner.empty() || inner.front() == '#' || inner.front() == '/' ||
+            inner == "else" || inner.starts_with("image:")) {
+            continue;
+        }
+        const std::vector<std::string> tokens = tokenize_template_expression(inner);
+        if (tokens.empty()) continue;
+
+        std::string key;
+        std::string formatter;
+        std::vector<std::string> args;
+        if (tokens.size() >= 2 && is_known_template_formatter(tokens[0])) {
+            formatter = tokens[0];
+            key = tokens[1];
+            args.assign(tokens.begin() + 2, tokens.end());
+        } else {
+            key = (tokens.size() == 1) ? tokens[0] : std::string(inner);
+        }
+
+        auto emit = [&](std::string value) {
+            storage.push_back(sanitize_generated_value(value));
+            pairs.emplace_back(token, storage.back());
+        };
+        auto handle_missing = [&]() {
+            TemplateRenderReport* report = scope.state->report;
+            if (report) {
+                ++report->missing_keys;
+                if (std::find(report->missing_key_names.begin(), report->missing_key_names.end(), key) ==
+                    report->missing_key_names.end()) {
+                    report->missing_key_names.push_back(key);
+                }
+            }
+            if (scope.state->policy == MissingKeyPolicy::Empty) {
+                pairs.emplace_back(token, std::string_view{});
+            }
+        };
+
+        std::string_view value;
+        const bool found = lookup_template_key(scope, key, value);
+        if (formatter == "default") {
+            if (!found || trim_ascii_whitespace(value).empty()) {
+                emit(args.empty() ? std::string{} : args[0]);
+            } else {
+                emit(std::string(value));
+            }
+            continue;
+        }
+        if (!found) {
+            handle_missing();
+            continue;
+        }
+        if (!formatter.empty()) {
+            emit(apply_template_formatter(formatter, value, args));
+        } else if (value.find('\0') == std::string_view::npos) {
+            // an embedded NUL keeps the placeholder in place (same contract as replace_all)
+            emit(std::string(value));
+        }
+    }
+}
+
 // Safe iterative placeholder replacement in DrawingML (<a:t>) and VML (<v:textpath string="..."/>) without XPath
 [[nodiscard]] bool is_inside_cloned_row(pugi::xml_node node,
                                         const std::unordered_set<const void*>& cloned_rows) noexcept {
@@ -96,8 +502,11 @@ namespace {
     pugi::xml_node root,
     std::span<const std::pair<std::string_view, std::string_view>> pairs,
     const std::unordered_set<const void*>* skip_rows = nullptr,
-    Document* owner_doc = nullptr) {
-    if (!root || pairs.empty()) return 0;
+    Document* owner_doc = nullptr,
+    const SubstitutionScope* scope = nullptr) {
+    if (!root) return 0;
+    const bool has_scope = scope && scope->state;
+    if (pairs.empty() && !has_scope) return 0;
     std::size_t count = 0;
     bool invalid_replacement = false;
 
@@ -132,7 +541,7 @@ namespace {
         }
         clean_pairs.emplace_back(ph, value);
     }
-    if (clean_pairs.empty()) {
+    if (clean_pairs.empty() && !has_scope) {
         if (invalid_replacement && owner_doc) {
             owner_doc->report_error(ErrorCode::InvalidArgument,
                                     "replacement value contains embedded NUL character (\\0)");
@@ -140,12 +549,23 @@ namespace {
         return 0;
     }
 
+    // Applies the static clean pairs plus, when a scope is supplied, the formatter/missing-key
+    // expression pairs found in this particular text node
+    auto replace_in_string = [&](std::string& val) {
+        std::deque<std::string> dynamic_storage;
+        std::vector<std::pair<std::string_view, std::string_view>> combined(clean_pairs.begin(), clean_pairs.end());
+        if (has_scope) {
+            collect_expression_pairs(val, *scope, dynamic_storage, combined);
+        }
+        return replace_all_pairs_in_string(val, combined, &invalid_replacement);
+    };
+
     for_each_descendant(root, [&](pugi::xml_node cur) {
         if (skip_rows && is_inside_cloned_row(cur, *skip_rows)) return;
         std::string_view name = cur.name();
         if (name == "a:t") {
             std::string val = cur.child_value();
-            const std::size_t c = replace_all_pairs_in_string(val, clean_pairs, &invalid_replacement);
+            const std::size_t c = replace_in_string(val);
             if (c > 0) {
                 count += c;
                 cur.text().set(val.c_str());
@@ -153,7 +573,7 @@ namespace {
         } else if (name == "v:textpath") {
             if (pugi::xml_attribute attr = cur.attribute("string")) {
                 std::string val = attr.as_string();
-                const std::size_t c = replace_all_pairs_in_string(val, clean_pairs, &invalid_replacement);
+                const std::size_t c = replace_in_string(val);
                 if (c > 0) {
                     count += c;
                     attr.set_value(val.c_str());
@@ -231,7 +651,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     const TemplateRowData& row_data,
     const std::unordered_map<std::string, std::string>* global_fallbacks,
     const detail::DocumentAnchor& anchor,
-    std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
+    std::unordered_map<const void*, std::string>* out_template_texts = nullptr,
+    const TemplateRenderState* render_state = nullptr) {
     std::size_t count = 0;
 
     // Snapshot the ORIGINAL template text of every cloned paragraph BEFORE data substitution:
@@ -293,20 +714,45 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     substitution_pairs.insert(substitution_pairs.end(), primary_pairs.begin(), primary_pairs.end());
     substitution_pairs.insert(substitution_pairs.end(), fallback_prefix_pairs.begin(), fallback_prefix_pairs.end());
 
+    SubstitutionScope scope;
+    scope.row = &row_data;
+    scope.globals = global_fallbacks;
+    scope.state = render_state;
+
+    auto account = [&](std::size_t replaced, std::size_t& out) {
+        out += replaced;
+        if (render_state && render_state->report) {
+            render_state->report->replacements += replaced;
+        }
+    };
+
     for (pugi::xml_node tr : rows) {
         for (pugi::xml_node p_node : collect_descendant_paragraphs(tr)) {
             Paragraph para(to_handle(p_node), anchor);
             if (!tag_cleanup_pairs.empty()) {
                 (void)para.replace_all(tag_cleanup_pairs);
             }
-            if (!substitution_pairs.empty()) {
-                count += para.replace_all(substitution_pairs);
+            // Formatter expressions ({{upper key}}, {{date key "fmt"}}, ...) and missing-key
+            // policy are evaluated per paragraph text; plain row/global pairs stay in the list
+            std::deque<std::string> dynamic_storage;
+            std::string para_text;
+            std::vector<std::pair<std::string_view, std::string_view>> pairs(substitution_pairs.begin(),
+                                                                             substitution_pairs.end());
+            if (scope.state) {
+                // para_text must outlive the pairs: they reference placeholder slices inside it
+                para_text = para.text();
+                collect_expression_pairs(para_text, scope, dynamic_storage, pairs);
+            }
+            if (!pairs.empty()) {
+                account(para.replace_all(pairs), count);
             }
         }
         // Row data is substituted into DrawingML/VML text (labels, WordArt) as well,
         // which is not paragraph content.
-        if (!substitution_pairs.empty()) {
-            count += replace_in_drawing_and_vml(tr, substitution_pairs, nullptr, anchor.owner());
+        if (!substitution_pairs.empty() || scope.state) {
+            account(replace_in_drawing_and_vml(tr, substitution_pairs, nullptr, anchor.owner(),
+                                               scope.state ? &scope : nullptr),
+                    count);
         }
 
         for (pugi::xml_node tc : tr.children("w:tc")) {
@@ -334,7 +780,8 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     std::unordered_set<const void*>* out_cloned_rows,
     const detail::DocumentAnchor& anchor,
     std::size_t depth = 0,
-    std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
+    std::unordered_map<const void*, std::string>* out_template_texts = nullptr,
+    const TemplateRenderState* render_state = nullptr) {
     if (!node || depth >= kMaxDomDepth) return 0;
 
     std::size_t total_cloned_rows = 0;
@@ -389,7 +836,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
                 }
 
                 (void)replace_in_table_rows(cloned_group, open_tag, close_tag, item_map, global_fallbacks,
-                                            anchor, out_template_texts);
+                                            anchor, out_template_texts, render_state);
                 total_cloned_rows += cloned_group.size();
             }
 
@@ -422,7 +869,7 @@ void regenerate_cloned_row_ids(pugi::xml_node tr, const detail::DocumentAnchor& 
     for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
         total_cloned_rows += process_table_mail_merge_in_node(
             child, open_tag, close_tag, rows_data, global_fallbacks, out_cloned_rows, anchor, depth + 1,
-            out_template_texts);
+            out_template_texts, render_state);
     }
 
     return total_cloned_rows;
@@ -437,6 +884,7 @@ struct TemplateBlockState {
     std::unordered_set<const void*>* cloned_nodes = nullptr;
     // Original template text of cloned paragraphs (see replace_in_table_rows / substitute_cloned_template_node)
     std::unordered_map<const void*, std::string>* template_texts = nullptr;
+    const TemplateRenderState* render_state = nullptr;
     std::size_t* ops = nullptr;
 };
 
@@ -593,7 +1041,8 @@ void substitute_cloned_template_node(pugi::xml_node clone,
                                      const std::unordered_map<std::string, std::string>* global_fallbacks,
                                      const DocumentAnchor& anchor,
                                      std::size_t& ops,
-                                     std::unordered_map<const void*, std::string>* out_template_texts = nullptr) {
+                                     std::unordered_map<const void*, std::string>* out_template_texts = nullptr,
+                                     const TemplateRenderState* render_state = nullptr) {
     if (!clone) return;
 
     std::vector<std::string> braced_storage;
@@ -627,7 +1076,7 @@ void substitute_cloned_template_node(pugi::xml_node clone,
     substitution_pairs.reserve(primary_pairs.size() + fallback_prefix_pairs.size());
     substitution_pairs.insert(substitution_pairs.end(), primary_pairs.begin(), primary_pairs.end());
     substitution_pairs.insert(substitution_pairs.end(), fallback_prefix_pairs.begin(), fallback_prefix_pairs.end());
-    if (substitution_pairs.empty()) return;
+    if (substitution_pairs.empty() && !render_state) return;
 
     // Snapshot the ORIGINAL template text of the clone's paragraphs BEFORE data substitution:
     // block markers / image placeholders are recognized only in template text, never in data (H-2)
@@ -640,8 +1089,25 @@ void substitute_cloned_template_node(pugi::xml_node clone,
         for (pugi::xml_node p_node : collect_descendant_paragraphs(clone)) snapshot(p_node);
     }
 
+    SubstitutionScope scope;
+    scope.row = &row_data;
+    scope.globals = global_fallbacks;
+    scope.state = render_state;
+
     auto apply_to_paragraph = [&](pugi::xml_node p_node) {
-        ops += Paragraph(to_handle(p_node), anchor).replace_all(substitution_pairs);
+        Paragraph para(to_handle(p_node), anchor);
+        std::deque<std::string> dynamic_storage;
+        std::string para_text;
+        std::vector<std::pair<std::string_view, std::string_view>> pairs(substitution_pairs.begin(),
+                                                                         substitution_pairs.end());
+        if (render_state) {
+            // para_text must outlive the pairs: they reference placeholder slices inside it
+            para_text = para.text();
+            collect_expression_pairs(para_text, scope, dynamic_storage, pairs);
+        }
+        const std::size_t replaced = para.replace_all(pairs);
+        ops += replaced;
+        if (render_state && render_state->report) render_state->report->replacements += replaced;
     };
     if (std::strcmp(clone.name(), "w:p") == 0) {
         apply_to_paragraph(clone);
@@ -649,7 +1115,10 @@ void substitute_cloned_template_node(pugi::xml_node clone,
     for (pugi::xml_node p_node : collect_descendant_paragraphs(clone)) {
         apply_to_paragraph(p_node);
     }
-    ops += replace_in_drawing_and_vml(clone, substitution_pairs, nullptr, anchor.owner());
+    const std::size_t drawn = replace_in_drawing_and_vml(
+        clone, substitution_pairs, nullptr, anchor.owner(), render_state ? &scope : nullptr);
+    ops += drawn;
+    if (render_state && render_state->report) render_state->report->replacements += drawn;
 }
 
 struct CachedBlockMarker {
@@ -838,7 +1307,7 @@ void process_block_container(pugi::xml_node container,
                     if (st.ops) ++(*st.ops);
                     std::size_t row_ops = 0;
                     substitute_cloned_template_node(clone, row, st.globals, anchor, row_ops,
-                                                    st.template_texts);
+                                                    st.template_texts, st.render_state);
                     if (st.ops) *st.ops += row_ops;
                 }
             }
@@ -1053,15 +1522,18 @@ std::size_t Document::merge_table_rows(std::string_view block_name,
     const std::string open_tag = std::format("{{{{#{}}}}}", clean_name);
     const std::string close_tag = std::format("{{{{/{}}}}}", clean_name);
 
+    TemplateRenderState merge_state;
     std::size_t total_cloned = 0;
     if (m_impl->m_body) {
         total_cloned += process_table_mail_merge_in_node(
-            m_impl->m_body, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor());
+            m_impl->m_body, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor(),
+            0, nullptr, &merge_state);
     }
     for (auto& entry : m_impl->m_header_footers) {
         if (entry.xml_doc) {
             total_cloned += process_table_mail_merge_in_node(
-                *entry.xml_doc, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor());
+                *entry.xml_doc, open_tag, close_tag, rows_data, nullptr, nullptr, self_anchor(),
+                0, nullptr, &merge_state);
         }
     }
     // Template rows have been removed from the DOM: reset the table structure cache and increment
@@ -1079,11 +1551,15 @@ std::size_t Document::render_template(
     return render_document(context);
 }
 
-std::size_t Document::render_document(const TemplateContext& context) {
-    if (!m_impl) return 0;
+TemplateRenderReport Document::render_document_report(const TemplateContext& context) {
+    TemplateRenderReport report;
+    if (!m_impl) return report;
     // Template blocks clone and remove DOM nodes directly — the table structure cache becomes stale
     m_impl->m_table_cache.clear();
     std::size_t total_ops = 0;
+    TemplateRenderState render_state;
+    render_state.policy = context.missing_key_policy;
+    render_state.report = &report;
     std::unordered_set<const void*> cloned_nodes;
     // Original template text of every cloned paragraph (set BEFORE data substitution, see H-2)
     std::unordered_map<const void*, std::string> template_texts;
@@ -1125,13 +1601,13 @@ std::size_t Document::render_document(const TemplateContext& context) {
         if (m_impl->m_body) {
             total_ops += process_table_mail_merge_in_node(
                 m_impl->m_body, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor,
-                0, &template_texts);
+                0, &template_texts, &render_state);
         }
         for (auto& entry : m_impl->m_header_footers) {
             if (entry.xml_doc) {
                 total_ops += process_table_mail_merge_in_node(
                     *entry.xml_doc, open_tag, close_tag, rows, &context.replacements, &cloned_nodes, anchor,
-                    0, &template_texts);
+                    0, &template_texts, &render_state);
             }
         }
     }
@@ -1149,6 +1625,7 @@ std::size_t Document::render_document(const TemplateContext& context) {
         block_state.cloned_nodes = &cloned_nodes;
         block_state.template_texts = &template_texts;
         block_state.ops = &total_ops;
+        block_state.render_state = &render_state;
         for_each_document_root([&](pugi::xml_node root) {
             process_blocks_on_root(root, anchor, block_state);
         });
@@ -1163,28 +1640,56 @@ std::size_t Document::render_document(const TemplateContext& context) {
         });
     }
 
-    // 4. Perform global replacement in all other document nodes, skipping cloned blocks
-    if (!context.replacements.empty()) {
-        std::vector<std::pair<std::string_view, std::string_view>> pairs;
-        pairs.reserve(context.replacements.size());
+    // 4. Perform global replacement (and formatter expressions / missing-key policy) in all
+    // other document nodes, skipping cloned blocks
+    {
+        std::vector<std::pair<std::string_view, std::string_view>> base_pairs;
+        base_pairs.reserve(context.replacements.size());
         for (const auto& [k, v] : context.replacements) {
-            if (!k.empty()) pairs.emplace_back(k, v);
+            if (!k.empty()) base_pairs.emplace_back(k, v);
         }
-        if (!pairs.empty()) {
-            for_each_document_root([&](pugi::xml_node root) {
-                for (pugi::xml_node p_node : collect_descendant_paragraphs(root)) {
-                    if (!is_inside_cloned_row(p_node, cloned_nodes)) {
-                        total_ops += Paragraph(to_handle(p_node), anchor).replace_all(pairs);
-                    }
-                }
-                // Cloned blocks are already filled with row data — global replacement
-                // in their DrawingML/VML is not performed (Second-Order Template Injection protection).
-                total_ops += replace_in_drawing_and_vml(root, pairs, &cloned_nodes, anchor.owner());
-            });
-        }
+        SubstitutionScope global_scope;
+        global_scope.globals = &context.replacements;
+        global_scope.state = &render_state;
+        for_each_document_root([&](pugi::xml_node root) {
+            for (pugi::xml_node p_node : collect_descendant_paragraphs(root)) {
+                if (is_inside_cloned_row(p_node, cloned_nodes)) continue;
+                Paragraph para(to_handle(p_node), anchor);
+                std::deque<std::string> dynamic_storage;
+                const std::string para_text = para.text();
+                std::vector<std::pair<std::string_view, std::string_view>> pairs(base_pairs.begin(),
+                                                                                 base_pairs.end());
+                collect_expression_pairs(para_text, global_scope, dynamic_storage, pairs);
+                const std::size_t replaced = para.replace_all(pairs);
+                total_ops += replaced;
+                report.replacements += replaced;
+            }
+            // Cloned blocks are already filled with row data — global replacement
+            // in their DrawingML/VML is not performed (Second-Order Template Injection protection).
+            const std::size_t drawn = replace_in_drawing_and_vml(
+                root, base_pairs, &cloned_nodes, anchor.owner(), &global_scope);
+            total_ops += drawn;
+            report.replacements += drawn;
+        });
     }
 
-    return total_ops;
+    report.operations = total_ops;
+    if (render_state.policy == MissingKeyPolicy::Strict && report.missing_keys > 0) {
+        std::string names;
+        for (std::size_t i = 0; i < report.missing_key_names.size(); ++i) {
+            if (i > 0) names += ", ";
+            names += report.missing_key_names[i];
+        }
+        m_impl->set_error(ErrorCode::MissingTemplateKey,
+                          std::format("unresolved template placeholder(s): {}", names));
+    } else {
+        m_impl->set_error(ErrorCode::Success, "");
+    }
+    return report;
+}
+
+std::size_t Document::render_document(const TemplateContext& context) {
+    return render_document_report(context).operations;
 }
 
 } // namespace ooxpress

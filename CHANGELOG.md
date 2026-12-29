@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.4-alpha] — 2026-12-29
+
+### Added
+
+- **Accessibility Pack (DOCX ready for EN 301 549 / European Accessibility Act)**:
+  - **Image alt text**: `ImageOptions::alt_text` is written to `wp:docPr/@descr` and `@title` plus `pic:cNvPr/@descr`; `ImageOptions::decorative = true` marks an image as decorative (empty `@descr` and the `adec:decorative` extension in `wp:docPr/a:extLst`), excluding it from the alt-text requirement. `ImageInfo::alt_text` / `ImageInfo::decorative` read them back.
+  - **Chart and shape alt text**: `ChartData::alt_text` is written to the chart frame `wp:docPr/@descr` and `@title` (`ChartInfo::alt_text` reads it back); `ShapeInfo::alt_text` is written to the VML `alt` / `o:title` attributes (`TextRun::shape_info()` reads it back).
+  - **Document language**: `Document::set_language("ru-RU")` writes `<w:lang w:val w:eastAsia w:bidi>` to `w:docDefaults/w:rPrDefault/w:rPr` in `word/styles.xml` and mirrors it in `word/settings.xml` `<w:themeFontLang/>`; `Document::language()` reads it back. `TextRun::set_language()` / `TextRun::language()` set the proofing language of individual runs. Tags are validated (ASCII letters, digits, hyphen; 1..64 chars); an invalid tag records `ErrorCode::InvalidArgument` and leaves the document unchanged.
+  - **Table semantics**: `Table::set_header_row(n)` marks the first `n` rows with `<w:tblHeader/>` and sets `<w:tblLook w:firstRow="1"/>` (`Table::header_row_count()` reads the leading header rows); `Table::set_alt_text(caption, description)` writes `<w:tblCaption>` and `<w:tblDescription>` in `w:tblPr` (`Table::caption()` / `Table::description()`).
+  - **Accessibility audit**: `Document::check_accessibility()` returns an `AccessibilityReport` with `AccessibilityIssue` entries (`MissingTitle`, `MissingLanguage`, `MissingAltText` for images/charts/shapes, `HeadingLevelSkipped`, `EmptyHeading`, `TableWithoutHeaderRow`); the audit is read-only and covers the body, headers/footers, footnotes, endnotes, and comments. Watermarks and text boxes are not treated as unlabeled shapes. A title still equal to the factory placeholder is reported as missing.
+- **Template engine formatters** inside braced placeholders: `{{upper key}}`, `{{lower key}}` (ASCII and Cyrillic), `{{date key "dd.MM.yyyy"}}` (inputs `YYYY-MM-DD`, `YYYY/MM/DD`, `DD.MM.YYYY`, optional time; tokens `yyyy`/`yy`/`MM`/`dd`/`HH`/`mm`/`ss`; an unparseable date is left unchanged), `{{money key "RUB"}}` (fixed 2 decimals, space-grouped thousands: `1 234.50 RUB`), `{{default key "fallback"}}`. Formatters work in global replacements, table rows, paragraph loops, headers/footers, and DrawingML/VML text; row fields shadow globals.
+- **Missing-key policy and render report**: `TemplateContext::missing_key_policy` selects `KeepLiteral` (default, backward compatible), `Empty` (unresolved braced placeholders are replaced with an empty string) or `Strict` (placeholders stay literal and unresolved keys are recorded as `ErrorCode::MissingTemplateKey`). `Document::render_document_report(context)` returns `TemplateRenderReport` (`operations`, `replacements`, `missing_keys`, `missing_key_names`, `ok()`); `render_document()` keeps its previous return value.
+- `tests/test_v014_features.cpp`: coverage for the accessibility APIs, the audit, formatters, missing-key policies, and the render report.
+
+### Fixed
+
+- Remaining absolute wall-clock thresholds in `tests/test_regressions_6.cpp` and `tests/test_regressions_2.cpp` are now scaled for Debug/ASan builds (same `kTimingScale` rule as `test_regressions_7`), so instrumented CTest runs are no longer flaky under load.
+- `Document::save()` / `save_to_memory()` comments now state that wrapper handles are invalidated only by a failed save that reached the write stage (after the snapshot is taken); earlier failures (no target path, inability to open the temporary file) leave the document and its wrappers untouched.
+
+### Changed
+
+- **Saving a document with a TOC no longer deep-copies the whole DOM**: `refresh_tables_of_contents()` now opens a TOC journal in the save snapshot that records the service bookmarks inserted into heading paragraphs, deep-copies only the original children of each rebuilt `w:sdtContent` subtree, and stores the bookmark id counter. Rollback semantics are unchanged (a failed save removes the inserted bookmarks, restores the TOC contents and the bookmark counter); a 30 000-paragraph document with a TOC saves noticeably faster with ~10 MB lower peak RSS.
+- The library sources compile clean with the extended warning set (`-Wmissing-field-initializers`, `-Wuseless-cast` under `-Werror`): aggregate members of `TextStyle`, `ErrorInfo`, `TextNodeSegment`, and `CachedRow` are explicitly default-initialized, and redundant casts in the ZIP writer callback and the money formatter were removed.
+- **CMake consumers get C++20 automatically**: `target_compile_features(ooxpress PUBLIC cxx_std_20)` makes the exported `ooxpress::ooxpress` target request `cxx_std_20` through `INTERFACE_COMPILE_FEATURES`, so `find_package` / `add_subdirectory` projects no longer fail on the headers when their default standard is older.
+- Version `0.1.4-alpha` (CMake package version `0.1.4`).
+
 ## [0.1.3-alpha] — 2026-12-29
 
 ### Fixed

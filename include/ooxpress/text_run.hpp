@@ -93,6 +93,12 @@ public:
     [[nodiscard]] std::string background() const;
     void set_background(std::string_view hex_rgb);
 
+    // Proofing/accessibility language of the run (<w:rPr><w:lang w:val="..." w:eastAsia="..." w:bidi="..."/>).
+    // The tag is validated like Document::set_language(): ASCII letters, digits, hyphen, 1..64 chars;
+    // an invalid tag leaves the run unchanged and records ErrorCode::InvalidArgument. Empty removes the element
+    [[nodiscard]] std::string language() const;
+    void set_language(std::string_view bcp47_tag);
+
     void add_break();
     void add_tab();
 

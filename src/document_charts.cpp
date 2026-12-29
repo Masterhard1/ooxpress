@@ -343,6 +343,11 @@ bool Document::add_chart(Paragraph target_paragraph, const ChartData& chart) {
     pugi::xml_node docPr = inline_node.append_child("wp:docPr");
     ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(docPr, "name") = "Chart";
+    const std::string_view chart_alt = trim_ascii_whitespace(chart.alt_text);
+    if (!chart_alt.empty()) {
+        set_attr_utf8(docPr, "descr", chart_alt);
+        set_attr_utf8(docPr, "title", chart_alt);
+    }
 
     pugi::xml_node cNv = inline_node.append_child("wp:cNvGraphicFramePr");
     pugi::xml_node locks = cNv.append_child("a:graphicFrameLocks");

@@ -264,6 +264,10 @@ void ensure_min_bookmark_id(int min_id) noexcept;
 [[nodiscard]] std::string sanitize_media_extension(std::string_view ext);
 [[nodiscard]] std::string sanitize_css_font_family(std::string_view font);
 [[nodiscard]] bool is_valid_highlight_color(std::string_view val) noexcept;
+[[nodiscard]] std::string_view trim_ascii_whitespace(std::string_view s) noexcept;
+// Validates a BCP 47 tag with the character set accepted for w:lang/@w:val: 1..64 characters
+// from [A-Za-z0-9-], starting with an ASCII letter, no leading/trailing or doubled hyphen
+[[nodiscard]] bool is_valid_language_tag(std::string_view tag) noexcept;
 [[nodiscard]] std::string current_iso8601_utc();
 [[nodiscard]] bool ascii_iequals(std::string_view a, std::string_view b) noexcept;
 // Lowercase ASCII key for case-insensitive OPC paths (ECMA-376 Part 2):

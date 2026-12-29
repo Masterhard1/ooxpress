@@ -563,6 +563,22 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     pugi::xml_node docPr = frame.append_child("wp:docPr");
     ensure_attr(docPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(docPr, "name") = m.filename.c_str();
+    // Accessibility alt text: wp:docPr/@descr (and @title) plus pic:cNvPr/@descr below.
+    // A decorative image carries an empty descr and the Microsoft adec:decorative extension,
+    // which excludes it from the alt-text requirement of Document::check_accessibility()
+    const std::string_view alt_text = trim_ascii_whitespace(options.alt_text);
+    if (options.decorative) {
+        ensure_attr(docPr, "descr") = "";
+        pugi::xml_node ext_lst = docPr.append_child("a:extLst");
+        pugi::xml_node ext_node = ext_lst.append_child("a:ext");
+        ensure_attr(ext_node, "uri") = "{C183D7F6-B498-43B3-948B-1728B52AA6E4}";
+        pugi::xml_node dec = ext_node.append_child("adec:decorative");
+        ensure_attr(dec, "xmlns:adec") = "http://schemas.microsoft.com/office/drawing/2017/decorative";
+        ensure_attr(dec, "val") = "1";
+    } else if (!alt_text.empty()) {
+        set_attr_utf8(docPr, "descr", alt_text);
+        set_attr_utf8(docPr, "title", alt_text);
+    }
 
     pugi::xml_node cNv = frame.append_child("wp:cNvGraphicFramePr");
     pugi::xml_node locks = cNv.append_child("a:graphicFrameLocks");
@@ -581,6 +597,9 @@ bool Document::add_image_from_memory(Paragraph target_paragraph,
     pugi::xml_node cNvPr = nvPicPr.append_child("pic:cNvPr");
     ensure_attr(cNvPr, "id").set_value(static_cast<unsigned long long>(uid));
     ensure_attr(cNvPr, "name") = m.filename.c_str();
+    if (!options.decorative && !alt_text.empty()) {
+        set_attr_utf8(cNvPr, "descr", alt_text);
+    }
     nvPicPr.append_child("pic:cNvPicPr");
 
     pugi::xml_node blipFill = pic.append_child("pic:blipFill");

@@ -32,19 +32,40 @@ struct TemplateImage {
     ImageOptions options{};
 };
 
+// Policy applied by render_document()/render_document_report() to a braced {{...}} placeholder
+// that has no value in the row data, global replacements, or formatters
+enum class MissingKeyPolicy {
+    KeepLiteral, // default: the placeholder stays verbatim in the document
+    Empty,       // the unresolved placeholder is replaced with an empty string
+    Strict       // like KeepLiteral, but unresolved keys are reported as ErrorCode::MissingTemplateKey
+};
+
+// Detailed result of a template render pass (see Document::render_document_report)
+struct TemplateRenderReport {
+    std::size_t operations = 0;        // same value render_document() returns (clones, substitutions, marker removals)
+    std::size_t replacements = 0;      // performed placeholder substitutions
+    std::size_t missing_keys = 0;      // occurrences of unresolved {{...}} placeholders
+    std::vector<std::string> missing_key_names; // unique unresolved keys in order of first appearance
+    [[nodiscard]] bool ok() const noexcept { return missing_keys == 0; }
+};
+
 // Full template render pass (in addition to the legacy render_template overload):
 // - replacements: global {{key}} / $key / %key / @key substitution;
 // - table_blocks: {{#block}}...{{/block}} row cloning inside tables;
 // - paragraph_blocks: {{#block}}...{{/block}} block cloning of paragraphs outside tables;
 // - conditions: {{#if key}}...{{else}}...{{/if}} block conditionals (truthiness also falls back
 //   to replacements; "!key" negates the condition);
-// - images: {{image:key}} image placeholders.
+// - images: {{image:key}} image placeholders;
+// - formatters inside braced placeholders: {{upper key}}, {{lower key}},
+//   {{date key "dd.MM.yyyy"}}, {{money key "RUB"}}, {{default key "fallback"}}
+//   (row fields are looked up first, then replacements by "key" or "{{key}}").
 struct TemplateContext {
     std::unordered_map<std::string, std::string> replacements;
     std::unordered_map<std::string, std::vector<TemplateRowData>> table_blocks;
     std::unordered_map<std::string, std::vector<TemplateRowData>> paragraph_blocks;
     std::unordered_map<std::string, bool> conditions;
     std::unordered_map<std::string, TemplateImage> images;
+    MissingKeyPolicy missing_key_policy = MissingKeyPolicy::KeepLiteral;
 };
 
 // Detects image dimensions from PNG (IHDR) or JPEG (SOF) header bytes.
@@ -234,8 +255,11 @@ public:
     // Saving is transactional with respect to in-memory state: if the archive cannot be written
     // (locked target file, disk/flush/rename failure), the mutations performed by the failed save
     // (TOC refresh, resource purge) are rolled back to the state at the moment save() was called
-    // (not to the last successful save). A failed save invalidates every existing wrapper handle
-    // (Paragraph, Table, HeaderFooter, ...) — check is_valid() or re-acquire them after a failure.
+    // (not to the last successful save). A failed save that has reached the write stage (after the
+    // snapshot is taken) invalidates every existing wrapper handle (Paragraph, Table, HeaderFooter,
+    // ...) — check is_valid() or re-acquire them after a failure. Earlier failures (empty target
+    // path with no previously opened file, inability to open the temporary file) leave the document
+    // and its wrappers untouched.
     bool save(const std::filesystem::path& file_path = {});
     bool save_to_memory(std::vector<std::byte>& out_buffer);
     bool save_to_memory(std::vector<std::uint8_t>& out_buffer);
@@ -300,6 +324,21 @@ public:
     [[nodiscard]] TextStyle default_font() const;
     void add_style(const StyleDefinition& style_def);
     [[nodiscard]] bool has_style(std::string_view style_id) const;
+
+    // Default document language (BCP 47 tag, e.g. "en-US", "ru-RU"). Written to
+    // word/styles.xml <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val=... w:eastAsia=... w:bidi=.../>
+    // and mirrored in word/settings.xml <w:themeFontLang/>. An empty tag removes the language override.
+    // A tag with invalid characters (allowed: ASCII letters, digits, hyphen; 1..64 chars) is rejected:
+    // the document is unchanged and ErrorCode::InvalidArgument is recorded
+    void set_language(std::string_view bcp47_tag);
+    [[nodiscard]] std::string language() const;
+
+    // Accessibility audit (does not modify the document): missing document title or language,
+    // images/charts/shapes without alt text (and not marked decorative), skipped heading levels
+    // (the first heading must be level 1, each next heading may increase by at most 1), heading
+    // paragraphs with empty text, tables without a header row (w:tblHeader on the first row or
+    // w:tblLook/@w:firstRow). Traverses the body, headers/footers, footnotes, endnotes, and comments
+    [[nodiscard]] AccessibilityReport check_accessibility() const;
 
     // Footnotes (word/footnotes.xml) and endnotes (word/endnotes.xml).
     // target_paragraph — any paragraph of THIS document, including paragraphs inside table cells,
@@ -408,15 +447,24 @@ public:
         const std::unordered_map<std::string, std::vector<TemplateRowData>>& table_blocks = {});
 
     // Full template pass: table and paragraph block loops, {{#if}}/{{else}}/{{/if}} conditionals,
-    // {{image:key}} image placeholders, then global replacements. Template blocks are processed
-    // inside content controls (w:sdt/w:sdtContent) as well, and an SDT is cloned/removed as a whole
-    // when it is part of a block. Cloned rows/blocks receive fresh DrawingML, bookmark, and SDT IDs
-    // and are protected from second-order expansion of global replacements.
+    // {{image:key}} image placeholders, formatter expressions ({{upper key}}, {{lower key}},
+    // {{date key "dd.MM.yyyy"}}, {{money key "RUB"}}, {{default key "fallback"}}), then global
+    // replacements. Template blocks are processed inside content controls (w:sdt/w:sdtContent)
+    // as well, and an SDT is cloned/removed as a whole when it is part of a block. Cloned
+    // rows/blocks receive fresh DrawingML, bookmark, and SDT IDs and are protected from
+    // second-order expansion of global replacements.
+    // Unresolved braced placeholders follow TemplateContext::missing_key_policy: KeepLiteral
+    // (default — stay literal in the output), Empty (replaced with an empty string), or Strict
+    // (stay literal, and the missing keys are recorded as ErrorCode::MissingTemplateKey).
     // Limitation: nested paragraph loops over the SAME collection name are not supported (the
     // inner loop re-iterates the same collection and outer-row substitution is not scoped);
-    // use distinct collection names for nested loops. Placeholders whose key is missing from a
-    // row stay literal in the output.
+    // use distinct collection names for nested loops.
     std::size_t render_document(const TemplateContext& context);
+
+    // Same pass as render_document(), returning a detailed report: total operations, number of
+    // substitutions, and unresolved placeholders (occurrence count and unique key names). The
+    // document is still modified; use report.ok() (missing_keys == 0) for a strict CI check
+    TemplateRenderReport render_document_report(const TemplateContext& context);
 
     // Paragraph support (navigation, positional insertion before/after, and removal)
     [[nodiscard]] std::vector<Paragraph> paragraphs();

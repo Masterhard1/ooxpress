@@ -9,7 +9,7 @@
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#внутреннее-устройство-и-гарантии-надежности)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Status: alpha](https://img.shields.io/badge/status-0.1.3--alpha-orange.svg)](#статус-проекта)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.4--alpha-orange.svg)](#статус-проекта)
 
 [![English](https://img.shields.io/badge/README-English-6E7681.svg)](README.md)
 ![Русский](https://img.shields.io/badge/README-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-2E75B5.svg)
@@ -22,7 +22,7 @@
 
 ## Статус проекта
 
-**`0.1.3-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
+**`0.1.4-alpha` (pre-release).** Библиотека находится на стадии alpha: публичный API может меняться до стабилизации версии `1.0.0`. История изменений ведётся в [`CHANGELOG.md`](CHANGELOG.md), известные ограничения и модель потокобезопасности описаны в разделе [«Ограничения и модель потокобезопасности»](#ограничения-и-модель-потокобезопасности).
 
 Полное описание внутренней архитектуры, структур данных и алгоритмов — в [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md).
 
@@ -109,11 +109,12 @@ int main() {
 | **Страница и разделы (`Section`)** | Форматы `A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive` и пользовательские размеры; ориентация `Portrait` / `Landscape` (явный атрибут `w:orient`, а при его отсутствии — по соотношению сторон `w > h`, как пишут сторонние генераторы); разрывы разделов (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); многоколоночная верстка; цвет фона страницы и рамки листа; интроспекция всех разделов документа (`sections()`, `last_section()`). |
 | **Колонтитулы, TOC и подложки** | Независимые колонтитулы `Default`, `FirstPage`, `EvenPages` для каждого раздела; поля `PAGE` и `NUMPAGES`; автособираемое оглавление (`TOC \o "1-N"`, с пересчетом при `save()` и учетом `Continuous`-разрывов разделов); 5 стилей титульных страниц (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML-водяные знаки (`Diagonal`, `Horizontal`) во всех разделах документа. |
 | **Типографика, стили и списки** | Управление `word/styles.xml` (`set_default_font`, пользовательские стили абзацев и символов `add_style` в порядке XSD-схемы `CT_Style`); шрифты, кегль, HEX-цвета, `ThemeColor`, жирный, курсив, подчеркивание, зачеркивание, индексы, маркер, заливка, границы, интервалы, отступы (включая отрицательные), контроль потока (`keepNext`, `keepLines`, `pageBreakBefore`), 9-уровневые списки (`set_list`, `set_multilevel_list` с нумерацией `1.`, `1.1.`, `1.1.1.`, `restart_list_numbering` через `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` с опорой на `word/numbering.xml` документа); безопасный ввод текста: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` нормализуется, управляющие символы, недопустимые в XML 1.0, удаляются на входе и при сериализации пакета, а текст со встроенным `\0` отклоняется с `ErrorCode::InvalidArgument`. |
-| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#items}}...{{/items}}`) и комбинированный `render_template`; полный проход `render_document(TemplateContext)`: условные блоки `{{#if ...}}...{{else}}...{{/if}}`, циклы по абзацам вне таблиц (`{{#name}}...{{/name}}` и `{{#each name}}...{{/each}}`), подстановка изображений `{{image:key}}`, обработка и клонирование содержимого `w:sdt`; ключи `{{key}}` и fallback-виды `$key` / `%key` / `@key`; подстановка в `DrawingML`/`VML` (`a:t`, `v:textpath`); склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях. |
+| **Шаблонизатор (Mail Merge)** | `replace_text`, пакетный `replace_all`, табличный `merge_table_rows` (`{{#items}}...{{/items}}`) и комбинированный `render_template`; полный проход `render_document(TemplateContext)`: условные блоки `{{#if ...}}...{{else}}...{{/if}}`, циклы по абзацам вне таблиц (`{{#name}}...{{/name}}` и `{{#each name}}...{{/each}}`), подстановка изображений `{{image:key}}`, обработка и клонирование содержимого `w:sdt`; ключи `{{key}}` и fallback-виды `$key` / `%key` / `@key`; подстановка в `DrawingML`/`VML` (`a:t`, `v:textpath`); склейка разорванных ранов (`coalesce_runs`); конвертация `\n` в `<w:br/>`; замена в теле, таблицах, колонтитулах, `TextBox`, подложках, сносках и комментариях; форматтеры `{{upper key}}`, `{{lower key}}`, `{{date key "dd.MM.yyyy"}}`, `{{money key "RUB"}}`, `{{default key "fallback"}}`; политика отсутствующих ключей (`KeepLiteral`, `Empty`, `Strict`) и `render_document_report()` со статистикой подстановок и неразрешённых ключей. |
 | **Ссылки, сноски и рецензирование** | Внешние и внутренние гиперссылки (`w:hyperlink`), закладки (`w:bookmarkStart`/`End`), постраничные сноски (`word/footnotes.xml`), концевые сноски (`word/endnotes.xml`), комментарии (`word/comments.xml`) и санитизация ревизий (`accept_all_revisions_and_strip_comments`) в теле, колонтитулах, сносках и концевых сносках; сноска/концевая сноска/комментарий может быть поставлена в любой абзац документа — включая абзацы внутри ячеек таблиц, текстовых полей и колонтитулов. |
 | **Tables Pro** | Управление сеткой `<w:tblGrid>`, ширина в `dxa` и процентах (`pct`), горизонтальное (`gridSpan`), вертикальное (`vMerge`) и прямоугольное (`merge_range`) слияние ячеек с проверкой выравнивания по сетке (таблица не портится при неверном диапазоне; слияния не бросают исключений даже при переполнении диапазона, а после слияния или удаления строки осиротевших `<w:vMerge/>` не остаётся — цепочки автоматически получают новое начало); вставка и удаление строк (`insert_row` при отсутствии создаёт `<w:tblGrid>`, `remove_row` всегда оставляет минимум одну строку) с автопересчетом `vMerge` по логическим колонкам; повторяющиеся шапки (`tblHeader`), высота строк, поля и границы ячеек. |
 | **Математика (OMML)** | Нативные формулы `<m:oMath>`: дроби, радикалы $n$-й степени, верхние и нижние индексы, скобки, определенные интегралы, суммы и матрицы $N \times M$; вложенные структуры произвольной глубины (дробь в радикале, степень в числителе, формула в пределах интеграла/суммы, скобки с выражениями). |
-| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); автоопределение размеров PNG/JPEG по заголовку (`detect_image_dimensions`, нулевые `width_px`/`height_px` в `ImageOptions`); плавающие изображения `wp:anchor` (`ImageOptions::floating`, режимы `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText`, привязка и смещения); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) со встроенной книгой `.xlsx` (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) и чтением данных. |
+| **Графика и диаграммы** | Вставка и извлечение `PNG`, `JPEG`, `BMP`, `GIF` (с записью сжатых форматов без повторного прогона DEFLATE); автоопределение размеров PNG/JPEG по заголовку (`detect_image_dimensions`, нулевые `width_px`/`height_px` в `ImageOptions`); плавающие изображения `wp:anchor` (`ImageOptions::floating`, режимы `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText`, привязка и смещения); векторные фигуры (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); контейнеры `TextBox` с вложенными таблицами; диаграммы DrawingML (`Bar`, `Line`, `Pie`) со встроенной книгой `.xlsx` (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) и чтением данных; alt-текст для изображений (`ImageOptions::alt_text`, `decorative`), диаграмм (`ChartData::alt_text`) и фигур (`ShapeInfo::alt_text`). |
+| **Доступность (EN 301 549 / EAA)** | Alt-текст в `wp:docPr/@descr|@title`, `pic:cNvPr/@descr` или VML `alt`/`o:title`; декоративные изображения помечаются `adec:decorative`; язык документа (`Document::set_language` → `w:lang` в `docDefaults` + `w:themeFontLang` в `settings.xml`) и `TextRun::set_language` для отдельных фрагментов; семантика таблиц (`Table::set_header_row` → `w:tblHeader` + `w:tblLook/@w:firstRow`, `Table::set_alt_text` → `w:tblCaption`/`w:tblDescription`); read-only аудит `Document::check_accessibility()`: отсутствие title/языка, отсутствие alt-текста, пропуски уровней заголовков, пустые заголовки, таблицы без строки заголовка. |
 
 </details>
 
@@ -123,20 +124,20 @@ int main() {
 * Компилятор с поддержкой **C++20** и `<format>`: `GCC 13+`, `Clang 14+` (с libstdc++ 13+ или libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
 * **CMake** `3.20` или новее
 
-Сборка версии `0.1.3-alpha` проверена на GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207 и clang-cl 19.1.5.
+Сборка версии `0.1.4-alpha` проверена на GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207 и clang-cl 19.1.5.
 
 ### Готовые сборки (Windows x64)
 
-Готовые сборки **0.1.3-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.3-alpha):
+Готовые сборки **0.1.4-alpha** для Windows x64 опубликованы в разделе [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.4-alpha):
 
 | Компилятор | Тип библиотеки | Архив |
 | :--- | :--- | :--- |
-| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.3-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-msvc-static.zip) |
-| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.3-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-msvc-shared.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-static.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-shared.zip) |
+| MSVC 14.44 (Visual Studio 2022) | статическая (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.4-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | динамическая (`ooxpress.dll` + импорт-библиотека) | [ooxpress-0.1.4-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | статическая (`libooxpress.a`) | [ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | динамическая (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-shared.zip) |
 
-Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG.
+Контрольные суммы SHA-256 — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/SHA256SUMS.txt). Внутри архивов: заголовки `include/ooxpress/`, библиотека, CMake-пакет (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README и CHANGELOG.
 
 <details>
 <summary><strong>Сборка из исходников и запуск тестов</strong></summary>
@@ -265,6 +266,24 @@ doc.render_document(ctx);
 ```
 
 Блоки `{{#if key}} ... {{else}} ... {{/if}}` и циклы работают в теле, колонтитулах, сносках и внутри `w:sdt/w:sdtContent`; если `w:sdt` входит в клонируемый блок, он клонируется целиком с новым `w:sdtPr/w:id`. Маркеры блоков и плейсхолдеры могут быть разбиты на несколько `<w:r>` — текст абзаца собирается до разбора.
+
+Выражения-форматтеры, политика отсутствующих ключей и подробный отчёт о рендеринге:
+
+```cpp
+doc.add_paragraph("{{upper client}} — {{date issue_date \"dd.MM.yyyy\"}} — {{money total \"RUB\"}}");
+ooxpress::TemplateContext ctx;
+ctx.replacements = {
+    {"client", "АО «ТехноПром»"},
+    {"issue_date", "2026-12-29"},
+    {"total", "1234567.8"}
+};
+ctx.missing_key_policy = ooxpress::MissingKeyPolicy::Empty; // KeepLiteral (по умолчанию) | Empty | Strict
+ooxpress::TemplateRenderReport report = doc.render_document_report(ctx);
+// текст абзаца: "АО «ТЕХНОПРОМ» — 29.12.2026 — 1 234 567.80 RUB"
+// report.ok(), report.replacements, report.missing_keys, report.missing_key_names
+```
+
+Поддерживаемые форматтеры: `{{upper key}}`, `{{lower key}}`, `{{date key "fmt"}}`, `{{money key "CUR"}}`, `{{default key "fallback"}}`. При `MissingKeyPolicy::Strict` неразрешённые плейсхолдеры остаются как есть, а вызов фиксирует `ErrorCode::MissingTemplateKey` со списком отсутствующих ключей.
 
 </details>
 
@@ -524,7 +543,28 @@ chart.series.push_back({.name = "План", .values = {120.0, 140.0, 165.0, 190.
 chart.series.push_back({.name = "Факт", .values = {128.0, 152.0, 178.0, 210.0}});
 // Диаграмма сохраняется со встроенной книгой word/embeddings/*.xlsx,
 // связью c:externalData и кэшированными c:strRef/c:numRef на лист Sheet1
+chart.alt_text = "Пропускная способность: план и факт";
 doc.add_chart(chart);
+
+// 4. Пакет доступности: alt-текст, язык, семантика таблиц и отчёт аудита
+ooxpress::ImageOptions img;
+img.width_px = 180.0;
+img.alt_text = "Логотип компании";
+doc.add_image("logo.png", img);
+doc.set_language("ru-RU");
+doc.set_properties({.title = "Квартальный отчёт"});
+
+auto table = doc.add_table(3, 2);
+table.set_header_row(1);                             // w:tblHeader на строке 0 + w:tblLook/@w:firstRow="1"
+table.set_alt_text("Итоги", "Выручка по кварталам"); // w:tblCaption / w:tblDescription
+
+ooxpress::AccessibilityReport audit = doc.check_accessibility();
+for (const auto& issue : audit.issues) {
+    // issue.kind: MissingTitle, MissingLanguage, MissingAltText,
+    //             HeadingLevelSkipped, EmptyHeading, TableWithoutHeaderRow
+    // issue.location: "docProps", "body", "header", "footer", "footnote", "endnote", "comment"
+    std::fprintf(stderr, "%s: %s\n", issue.location.c_str(), issue.detail.c_str());
+}
 ```
 
 </details>
@@ -690,7 +730,7 @@ ooxpress/
 │                               # test_windows_header.cpp и др.) и фаззинг-цели (tests/fuzz/)
 ├── vendor/                     # Встроенные зависимости: pugixml и miniz (у каждой свой LICENSE)
 ├── CMakeLists.txt              # Конфигурация сборки, тестов и установки пакета
-├── CHANGELOG.md                # История изменений (0.1.3-alpha)
+├── CHANGELOG.md                # История изменений (0.1.4-alpha)
 └── LICENSE                     # Текст лицензии MIT
 ```
 

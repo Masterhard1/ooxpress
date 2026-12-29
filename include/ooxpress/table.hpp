@@ -186,6 +186,19 @@ public:
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);
 
+    // Table semantics for accessibility: marks the first header_rows rows as header rows
+    // (<w:trPr><w:tblHeader/>) and sets <w:tblLook w:firstRow="1"/> (firstRow="0" and no header rows
+    // when header_rows == 0). header_rows is clamped to row_count(). header_row_count() returns
+    // the number of leading rows carrying w:tblHeader
+    void set_header_row(std::size_t header_rows = 1);
+    [[nodiscard]] std::size_t header_row_count() const noexcept;
+
+    // Accessible table name and description: <w:tblPr><w:tblCaption w:val="..."/> and
+    // <w:tblPr><w:tblDescription w:val="..."/>. Empty strings remove the corresponding attribute
+    void set_alt_text(std::string_view caption, std::string_view description = {});
+    [[nodiscard]] std::string caption() const;
+    [[nodiscard]] std::string description() const;
+
     // Number of rows and logical columns (taking w:gridSpan into account) of the table
     [[nodiscard]] size_t row_count() const noexcept;
     [[nodiscard]] size_t column_count() const noexcept;

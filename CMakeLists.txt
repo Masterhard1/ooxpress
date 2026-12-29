@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ooxpress
 
-        VERSION 0.1.3
+        VERSION 0.1.4
 
         DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
 
@@ -249,6 +249,8 @@ set(OOXPRESS_SOURCES
 
         src/document_charts.cpp
 
+        src/document_accessibility.cpp
+
         src/document_save.cpp
 
         src/detail/document_impl.hpp
@@ -276,6 +278,10 @@ add_library(ooxpress
 )
 
 add_library(ooxpress::ooxpress ALIAS ooxpress)
+
+# Consumers of the exported CMake target (find_package / add_subdirectory) must compile as C++20:
+# without this CMake leaves their default standard (e.g. C++14 on MSVC) and public headers fail
+target_compile_features(ooxpress PUBLIC cxx_std_20)
 
 
 
@@ -687,6 +693,8 @@ if(OOXPRESS_BUILD_TESTS)
             test_regressions_7
 
             test_regressions_8
+
+            test_v014_features
 
     )
 

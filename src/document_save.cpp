@@ -41,9 +41,21 @@ void Document::Impl::SaveSnapshot::rollback() noexcept {
     if (committed) return;
     committed = true;
     try {
-        if (doc_captured) {
-            copy_document(impl.m_doc, doc_snap);
-            impl.m_next_bookmark_id = next_bookmark_id_snap;
+        if (toc_journal_active) {
+            // Remove the service bookmarks inserted into heading paragraphs by the TOC refresh
+            for (pugi::xml_node bm : toc_inserted_bookmarks) {
+                if (pugi::xml_node parent = bm.parent()) parent.remove_child(bm);
+            }
+            // Restore the contents of every rebuilt TOC content control
+            for (auto& entry : toc_content_snaps) {
+                pugi::xml_node content = entry.sdt_content;
+                if (!content) continue;
+                while (pugi::xml_node c = content.first_child()) content.remove_child(c);
+                for (pugi::xml_node c = entry.children.first_child(); c; c = c.next_sibling()) {
+                    content.append_copy(c);
+                }
+            }
+            impl.m_next_bookmark_id = toc_next_bookmark_id_snap;
         }
         if (rels_captured) copy_document(impl.m_rels_doc, rels_snap);
         if (content_types_captured) copy_document(impl.m_content_types_doc, content_types_snap);

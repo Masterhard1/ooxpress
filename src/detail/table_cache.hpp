@@ -75,10 +75,10 @@ struct CachedCell {
 
 // Table row in the cache
 struct CachedRow {
-    pugi::xml_node tr;
+    pugi::xml_node tr{};
     // Row cell index sorted by start_col. Valid while cell_stamp matches
     // the current generation TableStructureCache::cell_generation
-    std::vector<CachedCell> cells;
+    std::vector<CachedCell> cells{};
     std::size_t total_cols = 0; // total logical columns in the row (sum of gridSpan)
     std::uint64_t cell_stamp = 0;
 };

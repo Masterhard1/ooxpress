@@ -265,9 +265,10 @@ void Document::Impl::refresh_tables_of_contents(SaveSnapshot* snapshot) {
         }
     }
     if (toc_sdts.empty()) return;
-    // The DOCX body is mutated below (bookmarks on headings, rebuilt TOC content): capture it
-    // lazily before the first mutation so a failed save can roll the DOM back
-    if (snapshot) snapshot->capture_doc();
+    // The DOCX body is mutated below (bookmarks on headings, rebuilt TOC content): open the
+    // TOC journal so a failed save removes the inserted bookmarks, restores each rebuilt
+    // sdtContent subtree and the bookmark id counter without copying the whole DOM
+    if (snapshot) snapshot->begin_toc_journal();
 
     struct CollectedHeading {
         int level = 1;
@@ -341,6 +342,10 @@ void Document::Impl::refresh_tables_of_contents(SaveSnapshot* snapshot) {
 
                         pugi::xml_node bm_end = child.append_child("w:bookmarkEnd");
                         ensure_attr(bm_end, "w:id").set_value(bm_id);
+                        if (snapshot) {
+                            snapshot->record_inserted_bookmark(bm_start);
+                            snapshot->record_inserted_bookmark(bm_end);
+                        }
                     }
                     pending_heading_indices.push_back(headings.size());
                     headings.push_back(CollectedHeading{
@@ -451,6 +456,8 @@ void Document::Impl::refresh_tables_of_contents(SaveSnapshot* snapshot) {
             first_is_title = true;
         }
 
+        // Copy only this content control's original children into the journal before rebuilding
+        if (snapshot) snapshot->capture_toc_content(sdtContent);
         for (pugi::xml_node c = sdtContent.first_child(); c;) {
             pugi::xml_node next = c.next_sibling();
             if (!(first_is_title && c == first_p)) {

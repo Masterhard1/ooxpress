@@ -20,15 +20,15 @@ Paragraph::Paragraph(detail::XmlNodeHandle handle, Document* doc) noexcept
 namespace {
 
 struct TextNodeSegment {
-    pugi::xml_node node; // <w:t> or a separator node (<w:br/>, <w:cr/>, <w:tab/>)
-    std::string text;
+    pugi::xml_node node{}; // <w:t> or a separator node (<w:br/>, <w:cr/>, <w:tab/>)
+    std::string text{};
     std::size_t start_offset = 0;
     std::size_t end_offset = 0;
     bool is_separator = false;
     bool modified = false;
     bool consumed_separator = false;
     bool has_special_chars = false;
-    std::string separator_replacement;
+    std::string separator_replacement{};
 };
 
 [[nodiscard]] bool has_non_text_run_children(pugi::xml_node r) noexcept {
@@ -973,6 +973,11 @@ TextRun Paragraph::add_shape(const ShapeInfo& shape) {
 
     ensure_attr(vml_shape, "id") = std::format("Shape_{}", shape_uid).c_str();
     ensure_attr(vml_shape, "o:spid") = std::format("_x0000_s{}", 1024ULL + static_cast<unsigned long long>(shape_uid)).c_str();
+    const std::string_view shape_alt = trim_ascii_whitespace(shape.alt_text);
+    if (!shape_alt.empty()) {
+        set_attr_utf8(vml_shape, "alt", shape_alt);
+        set_attr_utf8(vml_shape, "o:title", shape_alt);
+    }
 
     const std::string style = std::format("width:{};height:{}",
                                           vml_length_pt(shape.width_pt),

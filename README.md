@@ -9,7 +9,7 @@
 [![ECMA-376](https://img.shields.io/badge/OpenXML-ECMA--376-2E7D32.svg)](https://www.ecma-international.org/publications-and-standards/standards/ecma-376/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#internal-architecture--reliability-guarantees)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Status: alpha](https://img.shields.io/badge/status-0.1.3--alpha-orange.svg)](#project-status)
+[![Status: alpha](https://img.shields.io/badge/status-0.1.4--alpha-orange.svg)](#project-status)
 
 ![English](https://img.shields.io/badge/README-English-2E75B5.svg)
 [![Русский](https://img.shields.io/badge/README-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-6E7681.svg)](README.ru.md)
@@ -22,7 +22,7 @@ It requires zero external system dependencies, no COM automation, and no install
 
 ## Project Status
 
-**`0.1.3-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
+**`0.1.4-alpha` (pre-release).** The library is in alpha: the public API may change before `1.0.0` is reached. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md); known limitations and the thread-safety model are described in [Limitations & Thread-Safety](#limitations--thread-safety).
 
 A complete description of the internal architecture, data structures, and algorithms is maintained in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -109,11 +109,12 @@ How to link the library is described in [Installation](#installation); the [API 
 | **Page & Sections (`Section`)** | Presets (`A4`, `A3`, `A5`, `Letter`, `Legal`, `Executive`) and custom dimensions; `Portrait` & `Landscape` orientations (explicit `w:orient` attribute; when absent, inferred from the `w > h` aspect ratio as written by third-party generators); section breaks (`NextPage`, `Continuous`, `EvenPage`, `OddPage`); multi-column layouts; page background color and borders; full multi-section introspection (`sections()`, `last_section()`). |
 | **Headers, Footers, TOC & Watermarks** | Per-section `Default`, `FirstPage`, and `EvenPages` headers/footers; dynamic `PAGE` and `NUMPAGES` fields; native Table of Contents (`TOC \o "1-N"`, rebuilt on `save()` with correct handling of `Continuous` section breaks); 5 cover page styles (`Modern`, `Minimalist`, `Corporate`, `Elegant`, `Technical`); VML WordArt watermarks (`Diagonal`, `Horizontal`) applied to every section. |
 | **Typography, Styles & Lists** | Stylesheet management in `word/styles.xml` (`set_default_font`, custom paragraph & character styles via `add_style` following the `CT_Style` XSD sequence); fonts, point sizes, HEX colors, Office `ThemeColor`, bold, italic, underline, strikethrough, `Superscript`/`Subscript`, highlight, shading, borders, negative/positive indents, pagination locks (`keepNext`, `keepLines`, `pageBreakBefore`), and 9-level lists (`set_list`, `set_multilevel_list` with `1.`, `1.1.`, `1.1.1.` numbering, `restart_list_numbering` via `w:lvlOverride`/`w:startOverride`, `list_type`, `list_level`, `list_num_id` driven by the document's `word/numbering.xml`); safe text input: `\n` → `<w:br/>`, `\t` → `<w:tab/>`, `\r` normalized, control characters invalid in XML 1.0 stripped at input and during package serialization, and text with an embedded `\0` rejected with `ErrorCode::InvalidArgument`. |
-| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), `render_template`, and the full `render_document(TemplateContext)` pass: `{{#if ...}}...{{else}}...{{/if}}` conditionals, paragraph block loops outside tables (`{{#name}}...{{/name}}` and `{{#each name}}...{{/each}}`), `{{image:key}}` image placeholders, and `w:sdt` content controls (processed/cloned as a whole); `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments. |
+| **Template Engine (Mail Merge)** | `replace_text`, single-pass `replace_all`, table block cloning via `merge_table_rows` (`{{#items}}...{{/items}}`), `render_template`, and the full `render_document(TemplateContext)` pass: `{{#if ...}}...{{else}}...{{/if}}` conditionals, paragraph block loops outside tables (`{{#name}}...{{/name}}` and `{{#each name}}...{{/each}}`), `{{image:key}}` image placeholders, and `w:sdt` content controls (processed/cloned as a whole); `{{key}}` placeholders plus `$key` / `%key` / `@key` fallback forms; substitution inside DrawingML/VML (`a:t`, `v:textpath`); split-run coalescing (`coalesce_runs`); `\n` to `<w:br/>` expansion; replacements across body, tables, headers/footers, `TextBox`, watermarks, footnotes, and comments; formatter expressions `{{upper key}}`, `{{lower key}}`, `{{date key "dd.MM.yyyy"}}`, `{{money key "RUB"}}`, `{{default key "fallback"}}`; missing-key policy (`KeepLiteral`, `Empty`, `Strict`) and `render_document_report()` with substitution and unresolved-key statistics. |
 | **Links, Notes & Review** | External and internal hyperlinks (`w:hyperlink`), bookmarks (`w:bookmarkStart`/`End`), footnotes (`word/footnotes.xml`), endnotes (`word/endnotes.xml`), review comments (`word/comments.xml`), and revision sanitization (`accept_all_revisions_and_strip_comments`) across the body, headers/footers, footnotes, and endnotes; a footnote/endnote/comment anchor may be any paragraph of the document — including paragraphs inside table cells, text boxes, and headers/footers. |
 | **Tables Pro** | Explicit `<w:tblGrid>` management, exact (`dxa`) and percentage (`pct`) widths, horizontal (`gridSpan`), vertical (`vMerge`), and 2D rectangular (`merge_range`) cell merging with grid alignment checks (a bad range never corrupts the table; merges never throw even on out-of-range overflow, and after merging or row removal no orphaned `<w:vMerge/>` remains — broken chains automatically get a new restart); dynamic row insertion/removal (`insert_row` creates a missing `<w:tblGrid>`, `remove_row` always keeps at least one row) with logical column `vMerge` recalculation; repeating headers (`tblHeader`), row heights, cell margins, and borders. |
 | **Mathematics (OMML)** | Native `<m:oMath>` equations: fractions, $n$-th degree radicals, superscripts, subscripts, auto-scaling parentheses, definite integrals, summations, and $N \times M$ matrices; arbitrarily nested structures (fractions inside radicals, powers inside numerators, expressions inside integral/summation limits, delimiters with structured content). |
-| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); PNG/JPEG header dimension auto-detection (`detect_image_dimensions`, zero `width_px`/`height_px` in `ImageOptions`); floating `wp:anchor` images (`ImageOptions::floating`, `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText` wrap modes, anchors and offsets); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with embedded `.xlsx` workbooks (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) and data extraction. |
+| **Graphics & Charts** | `PNG`, `JPEG`, `BMP`, and `GIF` insertion and extraction (storing pre-compressed formats without redundant DEFLATE passes); PNG/JPEG header dimension auto-detection (`detect_image_dimensions`, zero `width_px`/`height_px` in `ImageOptions`); floating `wp:anchor` images (`ImageOptions::floating`, `Square`, `Tight`, `Through`, `TopAndBottom`, `BehindText`, `InFrontOfText` wrap modes, anchors and offsets); vector shapes (`Rectangle`, `RoundedRectangle`, `Ellipse`, `Line`); `TextBox` containers with nested tables; native DrawingML charts (`Bar`, `Line`, `Pie`) with embedded `.xlsx` workbooks (`word/embeddings/*.xlsx`, `c:externalData`, `c:strRef`/`c:numRef`) and data extraction; alt text for images (`ImageOptions::alt_text`, `decorative`), charts (`ChartData::alt_text`), and shapes (`ShapeInfo::alt_text`). |
+| **Accessibility (EN 301 549 / EAA)** | Alt text written to `wp:docPr/@descr|@title`, `pic:cNvPr/@descr`, or VML `alt`/`o:title`; decorative images marked with `adec:decorative`; document language (`Document::set_language` → `w:lang` in `docDefaults` + `w:themeFontLang` in `settings.xml`) and per-run `TextRun::set_language`; table semantics (`Table::set_header_row` → `w:tblHeader` + `w:tblLook/@w:firstRow`, `Table::set_alt_text` → `w:tblCaption`/`w:tblDescription`); read-only audit `Document::check_accessibility()` reporting missing title/language, missing alt text, skipped heading levels, empty headings, and tables without a header row. |
 
 </details>
 
@@ -123,20 +124,20 @@ How to link the library is described in [Installation](#installation); the [API 
 * **C++20** compiler with `<format>` support: `GCC 13+`, `Clang 14+` (with libstdc++ 13+ or libc++ 14+), `MSVC 19.29+` (Visual Studio 2022)
 * **CMake** `3.20` or newer
 
-The `0.1.3-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
+The `0.1.4-alpha` build was verified with GCC 16.2.0 (MSYS2 UCRT64), Clang 23.1.7 (MSYS2 UCRT64), MSVC 14.44.35207, and clang-cl 19.1.5.
 
 ### Prebuilt Binaries (Windows x64)
 
-Prebuilt **0.1.3-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.3-alpha) page:
+Prebuilt **0.1.4-alpha** binaries for Windows x64 are published on the [Releases](https://github.com/Masterhard1/ooxpress/releases/tag/v0.1.4-alpha) page:
 
 | Compiler | Library type | Archive |
 | :--- | :--- | :--- |
-| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.3-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-msvc-static.zip) |
-| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.3-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-msvc-shared.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-static.zip) |
-| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/ooxpress-0.1.3-alpha-windows-x64-mingw-gcc-shared.zip) |
+| MSVC 14.44 (Visual Studio 2022) | static (`ooxpress.lib`, `/MD`) | [ooxpress-0.1.4-alpha-windows-x64-msvc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-msvc-static.zip) |
+| MSVC 14.44 (Visual Studio 2022) | shared (`ooxpress.dll` + import library) | [ooxpress-0.1.4-alpha-windows-x64-msvc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-msvc-shared.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | static (`libooxpress.a`) | [ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-static.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-static.zip) |
+| GCC 16.2.0 (MSYS2 UCRT64) | shared (`libooxpress.dll` + `libooxpress.dll.a`) | [ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-shared.zip](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/ooxpress-0.1.4-alpha-windows-x64-mingw-gcc-shared.zip) |
 
-SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.3-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG.
+SHA-256 checksums — [SHA256SUMS.txt](https://github.com/Masterhard1/ooxpress/releases/download/v0.1.4-alpha/SHA256SUMS.txt). Each archive contains: public headers `include/ooxpress/`, the library, the CMake package (`ooxpressConfig.cmake`), `ooxpress.pc`, `LICENSE`, README and CHANGELOG.
 
 <details>
 <summary><strong>Build from source &amp; run the tests</strong></summary>
@@ -271,6 +272,24 @@ doc.render_document(ctx);
 ```
 
 `{{#if key}} ... {{else}} ... {{/if}}` blocks and loops work in the body, headers/footers, footnotes, and inside `w:sdt/w:sdtContent`; when an `w:sdt` is part of a cloned block, it is cloned as a whole with a fresh `w:sdtPr/w:id`. Block markers and placeholders may be split across several `<w:r>` runs — the paragraph text is assembled before parsing.
+
+Formatter expressions, missing-key policy, and a detailed render report:
+
+```cpp
+doc.add_paragraph("{{upper client}} — {{date issue_date \"dd.MM.yyyy\"}} — {{money total \"RUB\"}}");
+ooxpress::TemplateContext ctx;
+ctx.replacements = {
+    {"client", "Vector Plus LLC"},
+    {"issue_date", "2026-12-29"},
+    {"total", "1234567.8"}
+};
+ctx.missing_key_policy = ooxpress::MissingKeyPolicy::Empty; // KeepLiteral (default) | Empty | Strict
+ooxpress::TemplateRenderReport report = doc.render_document_report(ctx);
+// paragraph text: "VECTOR PLUS LLC — 29.12.2026 — 1 234 567.80 RUB"
+// report.ok(), report.replacements, report.missing_keys, report.missing_key_names
+```
+
+Supported formatters: `{{upper key}}`, `{{lower key}}`, `{{date key "fmt"}}`, `{{money key "CUR"}}`, `{{default key "fallback"}}`. Under `MissingKeyPolicy::Strict` unresolved placeholders stay literal and the call records `ErrorCode::MissingTemplateKey` with the list of missing keys.
 
 </details>
 
@@ -530,7 +549,28 @@ chart.series.push_back({.name = "Planned", .values = {120.0, 140.0, 165.0, 190.0
 chart.series.push_back({.name = "Actual",  .values = {128.0, 152.0, 178.0, 210.0}});
 // The chart is saved with an embedded workbook word/embeddings/*.xlsx,
 // a c:externalData link, and cached c:strRef/c:numRef formulas pointing at Sheet1
+chart.alt_text = "Quarterly throughput: planned vs actual";
 doc.add_chart(chart);
+
+// 4. Accessibility Pack: alt text, language, table semantics and an audit report
+ooxpress::ImageOptions img;
+img.width_px = 180.0;
+img.alt_text = "Company logo";
+doc.add_image("logo.png", img);
+doc.set_language("en-US");
+doc.set_properties({.title = "Quarterly report"});
+
+auto table = doc.add_table(3, 2);
+table.set_header_row(1);                             // w:tblHeader on row 0 + w:tblLook/@w:firstRow="1"
+table.set_alt_text("Totals", "Revenue by quarter");  // w:tblCaption / w:tblDescription
+
+ooxpress::AccessibilityReport audit = doc.check_accessibility();
+for (const auto& issue : audit.issues) {
+    // issue.kind: MissingTitle, MissingLanguage, MissingAltText,
+    //             HeadingLevelSkipped, EmptyHeading, TableWithoutHeaderRow
+    // issue.location: "docProps", "body", "header", "footer", "footnote", "endnote", "comment"
+    std::fprintf(stderr, "%s: %s\n", issue.location.c_str(), issue.detail.c_str());
+}
 ```
 
 </details>
@@ -696,7 +736,7 @@ ooxpress/
 │                               # test_windows_header.cpp, etc.), and fuzzing targets (tests/fuzz/)
 ├── vendor/                     # Vendored dependencies: pugixml & miniz (each with its LICENSE)
 ├── CMakeLists.txt              # Build, test, and install configuration
-├── CHANGELOG.md                # Change history (0.1.3-alpha)
+├── CHANGELOG.md                # Change history (0.1.4-alpha)
 └── LICENSE                     # MIT License text
 ```
 

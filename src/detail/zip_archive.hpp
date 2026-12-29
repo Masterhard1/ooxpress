@@ -328,7 +328,10 @@ class ZipWriterGuard {
         if (!vec) return 0;
         if (n == 0) return 0;
 
-        if (file_ofs > static_cast<mz_uint64>(std::numeric_limits<std::size_t>::max()) - n) {
+        // Implicit widening (32-bit size_t -> 64-bit mz_uint64): a static_cast here is a
+        // useless-cast warning on 64-bit targets where both types are the same
+        const mz_uint64 max_size = (std::numeric_limits<std::size_t>::max)();
+        if (file_ofs > max_size - n) {
             return 0;
         }
         const std::size_t ofs = static_cast<std::size_t>(file_ofs);

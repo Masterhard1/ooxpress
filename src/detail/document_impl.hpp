@@ -407,21 +407,34 @@ struct Document::Impl {
     // refresh_tables_of_contents() / purge_unused_resources() mutate the document before the
     // archive bytes are written. If the write fails (locked target file, full disk, rename
     // failure), rollback() restores the captured state instead of leaving the document
-    // half-mutated: the DOM documents are rebuilt from the snapshot and the anchor is rotated,
-    // so every outstanding wrapper handle becomes invalid (safe — same as on reload).
+    // half-mutated: mutated parts are restored from the snapshot, the anchor is rotated, so
+    // every outstanding wrapper handle becomes invalid (safe — same as on reload).
     // The snapshot is created by save()/save_to_memory() right before write_to_zip_writer() and
     // committed only after the archive is fully written.
     // Only the pieces that are actually about to be mutated are deep-copied, lazily on the first
     // mutation: a typical save (no TOC, no orphaned resources) pays O(1) instead of deep-copying
     // the whole DOM and media bytes on every save. Small metadata containers (part
-    // lists, known relationships, removed archive entries) are copied eagerly.
+    // lists, known relationships, removed archive entries) are copied eagerly. TOC refresh is
+    // journaled separately (inserted service bookmarks + only the rebuilt sdtContent subtrees),
+    // so documents with a TOC do not copy the entire body either.
     struct SaveSnapshot {
         Impl& impl;
         bool committed = false;
 
-        bool doc_captured = false;
-        int next_bookmark_id_snap = 0;
-        pugi::xml_document doc_snap;
+        // TOC refresh journal: refresh_tables_of_contents() only inserts service bookmarks into
+        // heading paragraphs and rebuilds the contents of TOC w:sdt/w:sdtContent elements.
+        // Instead of deep-copying the whole DOM on every save of a document with a TOC, the
+        // snapshot records the inserted bookmark nodes and deep-copies only each mutated
+        // sdtContent subtree. Rollback removes the inserted bookmarks, restores the copied TOC
+        // contents and the bookmark id counter.
+        bool toc_journal_active = false;
+        int toc_next_bookmark_id_snap = 0;
+        std::vector<pugi::xml_node> toc_inserted_bookmarks;
+        struct TocContentSnapshot {
+            pugi::xml_node sdt_content{};
+            pugi::xml_document children;
+        };
+        std::vector<TocContentSnapshot> toc_content_snaps;
         bool rels_captured = false;
         pugi::xml_document rels_snap;
         bool content_types_captured = false;
@@ -468,14 +481,27 @@ struct Document::Impl {
             known_rels = owner.m_known_rels;
         }
 
+        void begin_toc_journal() {
+            if (toc_journal_active) return;
+            toc_journal_active = true;
+            toc_next_bookmark_id_snap = impl.m_next_bookmark_id;
+        }
+        void record_inserted_bookmark(pugi::xml_node node) {
+            if (toc_journal_active && node) toc_inserted_bookmarks.push_back(node);
+        }
+        void capture_toc_content(pugi::xml_node sdt_content) {
+            if (!toc_journal_active || !sdt_content) return;
+            for (const auto& entry : toc_content_snaps) {
+                if (entry.sdt_content.internal_object() == sdt_content.internal_object()) return;
+            }
+            pugi::xml_document snap_doc;
+            for (pugi::xml_node c = sdt_content.first_child(); c; c = c.next_sibling()) {
+                snap_doc.append_copy(c);
+            }
+            toc_content_snaps.push_back(TocContentSnapshot{sdt_content, std::move(snap_doc)});
+        }
         // Called right before a mutation of the corresponding live state. All methods are
         // idempotent: the first call takes the copy, subsequent calls are cheap no-ops.
-        void capture_doc() {
-            if (doc_captured) return;
-            copy_document(doc_snap, impl.m_doc);
-            next_bookmark_id_snap = impl.m_next_bookmark_id;
-            doc_captured = true;
-        }
         void capture_rels() {
             if (rels_captured) return;
             copy_document(rels_snap, impl.m_rels_doc);

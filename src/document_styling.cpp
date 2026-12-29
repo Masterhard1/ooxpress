@@ -523,6 +523,84 @@ TextStyle Document::default_font() const {
     return ts;
 }
 
+void Document::set_language(std::string_view bcp47_tag) {
+    if (!m_impl) return;
+    const std::string_view tag = trim_ascii_whitespace(bcp47_tag);
+    if (!tag.empty() && !is_valid_language_tag(tag)) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "invalid BCP 47 language tag (allowed: ASCII letters, digits, hyphen; 1..64 chars)");
+        return;
+    }
+
+    // Default run properties in word/styles.xml: w:docDefaults/w:rPrDefault/w:rPr/w:lang
+    if (m_impl->m_has_styles_doc || !tag.empty()) {
+        if (!tag.empty()) m_impl->ensure_styles_initialized();
+        if (pugi::xml_node styles = find_child_by_local_name(m_impl->m_styles_doc, "styles")) {
+            pugi::xml_node docDefaults = styles.child("w:docDefaults");
+            if (!docDefaults && !tag.empty()) docDefaults = styles.prepend_child("w:docDefaults");
+            if (docDefaults) {
+                pugi::xml_node rPrDefault = tag.empty() ? docDefaults.child("w:rPrDefault")
+                                                        : ensure_child(docDefaults, "w:rPrDefault");
+                if (rPrDefault) {
+                    pugi::xml_node rPr = tag.empty() ? rPrDefault.child("w:rPr") : ensure_child(rPrDefault, "w:rPr");
+                    if (rPr) {
+                        if (tag.empty()) {
+                            rPr.remove_child("w:lang");
+                        } else {
+                            pugi::xml_node lang = ensure_child(rPr, "w:lang");
+                            set_attr_utf8(lang, "w:val", tag);
+                            set_attr_utf8(lang, "w:eastAsia", tag);
+                            set_attr_utf8(lang, "w:bidi", tag);
+                        }
+                        sort_rPr(rPr);
+                    }
+                }
+            }
+        }
+    }
+
+    // Mirror in word/settings.xml w:themeFontLang (created only when a language is set)
+    if (m_impl->m_has_settings_doc || !tag.empty()) {
+        if (!m_impl->m_has_settings_doc) {
+            m_impl->m_settings_doc.load_string(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"/>");
+            m_impl->m_has_settings_doc = true;
+        }
+        if (pugi::xml_node settings = find_child_by_local_name(m_impl->m_settings_doc, "settings")) {
+            if (tag.empty()) {
+                settings.remove_child("w:themeFontLang");
+            } else {
+                pugi::xml_node theme_lang = ensure_child(settings, "w:themeFontLang");
+                set_attr_utf8(theme_lang, "w:val", tag);
+                set_attr_utf8(theme_lang, "w:eastAsia", tag);
+                sort_settings(settings);
+            }
+        }
+    }
+    m_impl->set_error(ErrorCode::Success, "");
+}
+
+std::string Document::language() const {
+    if (!m_impl) return {};
+    if (m_impl->m_has_styles_doc) {
+        pugi::xml_node styles = find_child_by_local_name(m_impl->m_styles_doc, "styles");
+        pugi::xml_node lang = styles.child("w:docDefaults").child("w:rPrDefault").child("w:rPr").child("w:lang");
+        if (lang) {
+            const std::string_view val = lang.attribute("w:val").as_string();
+            if (!val.empty()) return std::string(val);
+        }
+    }
+    if (m_impl->m_has_settings_doc) {
+        pugi::xml_node tfl = find_child_by_local_name(m_impl->m_settings_doc, "settings").child("w:themeFontLang");
+        if (tfl) {
+            const std::string_view val = tfl.attribute("w:val").as_string();
+            if (!val.empty()) return std::string(val);
+        }
+    }
+    return {};
+}
+
 void Document::add_style(const StyleDefinition& style_def) {
     if (!m_impl || style_def.style_id.empty()) return;
     m_impl->ensure_styles_initialized();

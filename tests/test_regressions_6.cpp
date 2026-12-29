@@ -34,6 +34,14 @@ void check(bool condition, std::string_view expr, int line) noexcept {
 
 #define TEST_CHECK(cond) check((cond), #cond, __LINE__)
 
+// Absolute wall-clock thresholds are meaningful only in optimized non-instrumented builds:
+// Debug and AddressSanitizer builds are an order of magnitude slower
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
+constexpr double kTimingScale = 1.0;
+#else
+constexpr double kTimingScale = 20.0;
+#endif
+
 // Minimal valid 1x1 PNG in memory
 constexpr std::uint8_t kMinimalPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -491,7 +499,7 @@ int main() {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         TEST_CHECK(big.paragraphs().size() == std::size_t{80000});
         TEST_CHECK(big.section_count() == 1);
-        TEST_CHECK(ms < 10000.0);
+        TEST_CHECK(ms < 10000.0 * kTimingScale);
         std::printf("[INFO] A1: %d text paragraphs added in %.1f ms\n", kParagraphs, ms);
     }
     // Cache invalidation: a sectPr node handle can be passed to remove_paragraph / remove_table
@@ -1080,7 +1088,7 @@ int main() {
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         std::printf("[INFO] B2: 36000 cells filled in %.1f ms\n", ms);
-        TEST_CHECK(ms < 8000.0);
+        TEST_CHECK(ms < 8000.0 * kTimingScale);
         TEST_CHECK(t.cell(599, 59).text() == "R599C59\n");
 
         // remove_row with intersecting vertical merges: no orphans remain.

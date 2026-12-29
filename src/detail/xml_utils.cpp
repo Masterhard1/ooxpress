@@ -1034,6 +1034,31 @@ bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
     return true;
 }
 
+std::string_view trim_ascii_whitespace(std::string_view s) noexcept {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+bool is_valid_language_tag(std::string_view tag) noexcept {
+    if (tag.empty() || tag.size() > 64) return false;
+    const auto first = static_cast<unsigned char>(tag.front());
+    if (!std::isalpha(first)) return false;
+    if (tag.back() == '-') return false;
+    bool prev_hyphen = false;
+    for (const char c : tag) {
+        const auto uc = static_cast<unsigned char>(c);
+        if (uc == '-') {
+            if (prev_hyphen) return false;
+            prev_hyphen = true;
+            continue;
+        }
+        prev_hyphen = false;
+        if (!std::isalnum(uc)) return false;
+    }
+    return true;
+}
+
 std::string ascii_lower_key(std::string_view s) {
     std::string key;
     key.reserve(s.size());
