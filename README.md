@@ -151,6 +151,12 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+Additional CMake options (all default `OFF`):
+- `OOXPRESS_STRICT_WARNINGS` — treat compiler warnings as errors (`-Werror` / `/WX`);
+- `OOXPRESS_ENABLE_SANITIZERS` — build the library (and the vendored objects) with AddressSanitizer + UBSan (GCC/Clang, incl. clang-cl). With the plain MSVC toolchain the option has no effect and CMake emits a warning — use `-T ClangCL` or configure `/fsanitize=address` manually;
+- `OOXPRESS_ENABLE_LIBFUZZER` — build the `tests/fuzz/*` targets with LLVM libFuzzer (Clang only; without it the fuzz targets run as plain CTest smoke tests);
+- `BUILD_SHARED_LIBS` — build the shared library (DLL/`.so`) instead of static.
+
 </details>
 
 ### Linking with CMake (`find_package` or `add_subdirectory`)

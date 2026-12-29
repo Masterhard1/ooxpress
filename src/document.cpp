@@ -188,8 +188,11 @@ void Section::set_columns(const ColumnsConfig& config) {
     if (!is_valid()) return;
     pugi::xml_node sect = to_node(m_sect_handle);
     pugi::xml_node cols = ensure_child(sect, "w:cols");
-    ensure_attr(cols, "w:num").set_value(std::max(1, config.count));
-    ensure_attr(cols, "w:space").set_value(pt_to_twip(config.spacing_pt));
+    // Word really supports at most 45 columns (CT_Columns limits w:col to maxOccurs="45"), and
+    // w:space is an unsigned ST_TwipsMeasure: clamp count to [1, 45] and spacing to >= 0 so any
+    // finite input produces a schema-valid section (M-3)
+    ensure_attr(cols, "w:num").set_value(std::clamp(config.count, 1, 45));
+    ensure_attr(cols, "w:space").set_value(pt_to_twip(clamp_unsigned_spacing_pt(config.spacing_pt)));
     if (config.separator_line) ensure_attr(cols, "w:sep") = "1";
     else cols.remove_attribute("w:sep");
     if (config.equal_width) ensure_attr(cols, "w:equalWidth") = "1";
@@ -767,7 +770,13 @@ Paragraph Document::add_paragraph(std::string_view text, const TextStyle& style)
 
 Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string_view text, const TextStyle& style) {
     if (!m_impl) return Paragraph{};
-    if (!m_impl->m_body || !target) return add_paragraph(text, style);
+    // An invalid target is a programming error at the call site: fail loudly with InvalidArgument
+    // instead of silently appending the paragraph to the end of the body (L-1)
+    if (!m_impl->m_body || !target) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "insert_paragraph_before: target paragraph is invalid");
+        return Paragraph{};
+    }
     // target must be a direct child of body of the current document: for a paragraph from a table,
     // header/footer, or TextBox insertion is impossible (pugixml would silently return an empty node).
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
@@ -783,7 +792,13 @@ Paragraph Document::insert_paragraph_before(const Paragraph& target, std::string
 
 Paragraph Document::insert_paragraph_after(const Paragraph& target, std::string_view text, const TextStyle& style) {
     if (!m_impl) return Paragraph{};
-    if (!m_impl->m_body || !target) return add_paragraph(text, style);
+    // See insert_paragraph_before: an invalid target fails with InvalidArgument instead of
+    // silently appending the paragraph to the end of the body (L-1)
+    if (!m_impl->m_body || !target) {
+        m_impl->set_error(ErrorCode::InvalidArgument,
+                          "insert_paragraph_after: target paragraph is invalid");
+        return Paragraph{};
+    }
     // See insert_paragraph_before: target must be a direct child of body.
     if (to_node(target.raw_handle()).parent() != m_impl->m_body) {
         m_impl->set_error(ErrorCode::InvalidArgument,

@@ -11,7 +11,17 @@
 //   - TextRun image introspection supports linked (r:link) and VML (v:imagedata) images;
 //   - Document::charts()/hyperlinks() include secondary parts (headers/footers/notes/comments);
 //   - replace_all() reports embedded NUL consistently for DrawingML/VML text;
-//   - numbering.xml lookups use a cache and stay correct after modifications.
+//   - numbering.xml lookups use a cache and stay correct after modifications;
+// Report 3 fixes:
+//   - {{#each name}} ... {{/each}} paragraph loops work (close alias resolves the last open loop);
+//   - a dangling image relationship no longer blocks save() (missing media skipped at load);
+//   - set_spacing()/set_columns() clamp unsigned-twips attributes to the XSD-valid range;
+//   - add_cell() enforces the 63-column Word limit; set_grid_span() is documented low-level;
+//   - insert_paragraph_before/after() reject invalid targets with InvalidArgument;
+//   - remove_run() removes the emptied w:hyperlink; runs() skips w:del/w:moveFrom;
+//   - replace_all() sanitizes replacement values on input;
+//   - set_heading_level() accepts levels 1..9;
+//   - save() is transactional: a failed write rolls the document back (Windows lock test).
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 #include "ooxpress_miniz_prefix.h"
@@ -30,6 +40,17 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+// The transactional-save rollback test locks the target file with a no-sharing handle
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
 
 namespace {
 
@@ -150,6 +171,19 @@ pugi::xml_document parse_xml(const std::string& xml) {
     pugi::xml_document doc;
     if (!xml.empty()) doc.load_string(xml.c_str(), kParseFlags);
     return doc;
+}
+
+// First descendant element with the given (prefixed) name, breadth-first
+pugi::xml_node find_first_descendant(pugi::xml_node root, std::string_view name) {
+    if (!root) return {};
+    for (pugi::xml_node cur : root.children()) {
+        if (name == cur.name()) return cur;
+    }
+    for (pugi::xml_node cur : root.children()) {
+        pugi::xml_node found = find_first_descendant(cur, name);
+        if (found) return found;
+    }
+    return {};
 }
 
 std::string read_file(const std::filesystem::path& path) {
@@ -721,6 +755,369 @@ int main() {
         }
         TEST_CHECK(count == 1);
     }
+
+    // =========================================================================
+    // M-1: the documented {{#each name}} ... {{/each}} paragraph loop works;
+    //      {{/each}} closes the most recently opened loop ({{#each name}} and {{#name}} alike)
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        doc.add_paragraph("{{#each items}}");
+        doc.add_paragraph("Item {{val}}");
+        doc.add_paragraph("{{/each}}");
+        doc.add_paragraph("{{#items2}}");
+        doc.add_paragraph("Alt {{a}}");
+        doc.add_paragraph("{{/each}}"); // mixed close alias: {{#name}} ... {{/each}}
+
+        ooxpress::TemplateContext ctx;
+        ctx.paragraph_blocks["items"] = { {{"val", "I1"}}, {{"val", "I2"}} };
+        ctx.paragraph_blocks["items2"] = { {{"a", "A1"}} };
+        const std::size_t ops = doc.render_document(ctx);
+        TEST_CHECK(ops > 0);
+        const std::string all = doc.get_text();
+        TEST_CHECK(all.find("Item I1") != std::string::npos);
+        TEST_CHECK(all.find("Item I2") != std::string::npos);
+        TEST_CHECK(all.find("Alt A1") != std::string::npos);
+        TEST_CHECK(all.find("{{") == std::string::npos);
+        // Close-by-name matching still works ({{#name}} ... {{/name}})
+        ooxpress::Document doc2;
+        doc2.create_empty();
+        doc2.add_paragraph("{{#rows}}");
+        doc2.add_paragraph("R {{v}}");
+        doc2.add_paragraph("{{/rows}}");
+        ooxpress::TemplateContext ctx2;
+        ctx2.paragraph_blocks["rows"] = { {{"v", "1"}}, {{"v", "2"}} };
+        doc2.render_document(ctx2);
+        const std::string all2 = doc2.get_text();
+        TEST_CHECK(all2.find("R 1") != std::string::npos);
+        TEST_CHECK(all2.find("R 2") != std::string::npos);
+        TEST_CHECK(all2.find("{{") == std::string::npos);
+    }
+
+    // =========================================================================
+    // M-2: a dangling image relationship (media part missing from the archive)
+    //      opens AND saves; the round trip does not fail with MediaReadFailed
+    // =========================================================================
+    {
+        const std::string document_xml = std::format(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<w:document {}><w:body>"
+            "<w:p><w:r><w:t>Text before image</w:t></w:r></w:p>"
+            "<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"9525\" cy=\"9525\"/>"
+            "<wp:docPr id=\"1\" name=\"missing\"/>"
+            "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
+            "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"missing\"/><pic:cNvPicPr/></pic:nvPicPr>"
+            "<pic:blipFill><a:blip r:embed=\"rIdImg\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm>"
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>"
+            "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+            "<w:sectPr/></w:body></w:document>", kWordNs);
+        const std::string rels_xml = std::format(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<Relationships xmlns=\"{}\">"
+            "<Relationship Id=\"rIdImg\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
+            "Target=\"media/missing_image.png\"/>"
+            "</Relationships>", kRelNs);
+        // NOTE: word/media/missing_image.png is intentionally NOT in the archive
+        const std::vector<std::uint8_t> archive = build_docx({
+            {"[Content_Types].xml", content_types_xml()},
+            {"_rels/.rels", minimal_root_rels()},
+            {"word/document.xml", document_xml},
+            {"word/_rels/document.xml.rels", rels_xml},
+        });
+        ooxpress::Document doc;
+        TEST_CHECK(doc.open_from_memory(archive));
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::Success);
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty()); // before the fix: save() failed with MediaReadFailed
+        ooxpress::Document reopened;
+        TEST_CHECK(reopened.open_from_memory(out));
+        TEST_CHECK(reopened.paragraphs().size() == 2);
+        TEST_CHECK(reopened.get_text().find("Text before image") != std::string::npos);
+    }
+
+    // =========================================================================
+    // M-3: set_spacing() / set_columns() produce XSD-valid unsigned twips
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph p = doc.add_paragraph("s");
+        p.set_spacing(-12.0, -6.0);
+        pugi::xml_node sp = p.raw_node().child("w:pPr").child("w:spacing");
+        TEST_CHECK(static_cast<bool>(sp));
+        TEST_CHECK(std::string_view(sp.attribute("w:before").as_string()) == "0");
+        TEST_CHECK(std::string_view(sp.attribute("w:after").as_string()) == "0");
+        p.set_spacing(std::numeric_limits<double>::quiet_NaN(),
+                      std::numeric_limits<double>::quiet_NaN(), 1.0);
+        TEST_CHECK(std::string_view(sp.attribute("w:before").as_string()) == "0");
+        TEST_CHECK(std::string_view(sp.attribute("w:after").as_string()) == "0");
+        p.set_spacing(10.0, 5.0);
+        TEST_CHECK(std::string_view(sp.attribute("w:before").as_string()) == "200");
+        TEST_CHECK(std::string_view(sp.attribute("w:after").as_string()) == "100");
+
+        std::vector<ooxpress::Section> secs = doc.sections();
+        TEST_CHECK(!secs.empty());
+        if (!secs.empty()) {
+            ooxpress::Section& sec = secs.front();
+            sec.set_columns(1000, -12.0); // count clamped to Word's real maximum of 45
+            pugi::xml_node cols = sec.raw_node().child("w:cols");
+            TEST_CHECK(static_cast<bool>(cols));
+            TEST_CHECK(cols.attribute("w:num").as_int(0) == 45);
+            TEST_CHECK(std::string_view(cols.attribute("w:space").as_string()) == "0");
+            sec.set_columns(-3, 0.0);
+            TEST_CHECK(cols.attribute("w:num").as_int(0) == 1);
+            sec.set_columns(2, 24.0);
+            TEST_CHECK(cols.attribute("w:num").as_int(0) == 2);
+            TEST_CHECK(std::string_view(cols.attribute("w:space").as_string()) == "480");
+        }
+    }
+
+    // =========================================================================
+    // M-4a: add_cell() enforces the hard Word limit of 63 columns like add_table()
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Table t63 = doc.add_table(1, 63);
+        TEST_CHECK(t63.is_valid() && t63.column_count() == 63);
+        TEST_CHECK(!t63.rows()[0].add_cell("overflow").is_valid());
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
+        TEST_CHECK(t63.column_count() == 63); // the rejected call changed nothing
+        ooxpress::Table t = doc.add_table(2, 3);
+        ooxpress::TableCell extra = t.rows()[0].add_cell("extra");
+        TEST_CHECK(extra.is_valid());
+        TEST_CHECK(t.column_count() == 4);
+    }
+
+    // =========================================================================
+    // M-4b: set_grid_span() is a documented low-level setter (writes only the
+    //       cell gridSpan); add_cell() and horizontal merge keep the grid sums
+    //       equal to the table grid
+    // =========================================================================
+    {
+        auto check_grid_consistency = [](const std::string& document_xml) {
+            pugi::xml_document parsed = parse_xml(document_xml);
+            pugi::xml_node tbl = find_first_descendant(parsed, "w:tbl");
+            TEST_CHECK(static_cast<bool>(tbl));
+            if (!tbl) return;
+            std::size_t grid_cols = 0;
+            if (pugi::xml_node grid = tbl.child("w:tblGrid")) {
+                for ([[maybe_unused]] pugi::xml_node col : grid.children("w:gridCol")) ++grid_cols;
+            }
+            TEST_CHECK(grid_cols > 0);
+            for (pugi::xml_node tr : tbl.children("w:tr")) {
+                std::size_t row_cols = 0;
+                for (pugi::xml_node tc : tr.children("w:tc")) {
+                    row_cols += static_cast<std::size_t>(
+                        tc.child("w:tcPr").child("w:gridSpan").attribute("w:val").as_int(1));
+                }
+                TEST_CHECK(row_cols == grid_cols);
+            }
+        };
+
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Table t = doc.add_table(2, 3);
+        t.cell(0, 1).set_grid_span(5); // raw write: row 0 logical width becomes 7
+        TEST_CHECK(t.cell(0, 1).grid_span() == 5);
+        // add_cell() widens the table to the widest logical row and pads the other rows,
+        // restoring grid consistency (row 0 is 7 logical columns wide: tblGrid == 7)
+        ooxpress::TableCell extra = t.rows()[1].add_cell("extra");
+        TEST_CHECK(extra.is_valid());
+        TEST_CHECK(t.column_count() == 7);
+        TEST_CHECK(t.cell(1, 3).text() == "extra\n");
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        check_grid_consistency(extract_part(out, "word/document.xml"));
+
+        // Horizontal merge keeps the row sums equal to the grid (raw gridSpan write path)
+        ooxpress::Document doc2;
+        doc2.create_empty();
+        ooxpress::Table t2 = doc2.add_table(2, 3);
+        TEST_CHECK(t2.merge_cells_horizontal(0, 1, 2));
+        const std::vector<std::uint8_t> out2 = save_to_u8(doc2);
+        TEST_CHECK(!out2.empty());
+        check_grid_consistency(extract_part(out2, "word/document.xml"));
+    }
+
+    // =========================================================================
+    // L-1: insert_paragraph_before/after with an invalid target fail with
+    //      InvalidArgument instead of appending to the end of the body
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        doc.add_paragraph("A");
+        ooxpress::Paragraph bogus;
+        ooxpress::Paragraph p1 = doc.insert_paragraph_before(bogus, "X");
+        TEST_CHECK(!p1.is_valid());
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
+        TEST_CHECK(doc.paragraphs().size() == 1);
+        ooxpress::Paragraph victim = doc.add_paragraph("B");
+        TEST_CHECK(doc.remove_paragraph(victim));
+        ooxpress::Paragraph p2 = doc.insert_paragraph_after(victim, "Y");
+        TEST_CHECK(!p2.is_valid());
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
+        TEST_CHECK(doc.paragraphs().size() == 1);
+        TEST_CHECK(doc.paragraphs()[0].text() == "A");
+        const std::string body_text = doc.get_text();
+        TEST_CHECK(body_text.find("X") == std::string::npos);
+        TEST_CHECK(body_text.find("Y") == std::string::npos);
+    }
+
+    // =========================================================================
+    // L-2: removing the only run of a hyperlink removes the empty w:hyperlink
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph p = doc.add_paragraph("text ");
+        ooxpress::TextRun link = doc.add_hyperlink(p, "click", "https://example.com");
+        TEST_CHECK(link.is_valid());
+        TEST_CHECK(doc.hyperlinks().size() == 1);
+        TEST_CHECK(p.remove_run(link));
+        TEST_CHECK(doc.hyperlinks().empty()); // the dead empty link is not reported anymore
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        const std::string saved = extract_part(out, "word/document.xml");
+        TEST_CHECK(saved.find("<w:hyperlink") == std::string::npos);
+    }
+
+    // =========================================================================
+    // L-3: runs() excludes deleted (w:del) / moved-from (w:moveFrom) content,
+    //      consistent with text()
+    // =========================================================================
+    {
+        const std::string document_xml = std::format(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<w:document {}><w:body>"
+            "<w:p><w:r><w:t>keep</w:t></w:r>"
+            "<w:del><w:r><w:delText>deleted</w:delText></w:r></w:del>"
+            "<w:ins><w:r><w:t>inserted</w:t></w:r></w:ins>"
+            "<w:moveFrom><w:r><w:t>movedaway</w:t></w:r></w:moveFrom>"
+            "</w:p><w:sectPr/></w:body></w:document>", kWordNs);
+        const std::vector<std::uint8_t> archive = build_docx({
+            {"[Content_Types].xml", content_types_xml()},
+            {"_rels/.rels", minimal_root_rels()},
+            {"word/document.xml", document_xml},
+        });
+        ooxpress::Document doc;
+        TEST_CHECK(doc.open_from_memory(archive));
+        const auto paras = doc.paragraphs();
+        TEST_CHECK(paras.size() == 1);
+        if (paras.size() == 1) {
+            TEST_CHECK(paras[0].text() == "keepinserted");
+            const auto runs = paras[0].runs();
+            TEST_CHECK(runs.size() == 2);
+            if (runs.size() == 2) {
+                TEST_CHECK(runs[0].text() == "keep");
+                TEST_CHECK(runs[1].text() == "inserted");
+            }
+        }
+    }
+
+    // =========================================================================
+    // L-4: replacement values are sanitized on input (no raw control bytes /
+    //      broken UTF-8 in the DOM), NUL values are still rejected
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph p1 = doc.add_paragraph("A_B");
+        const std::string ctrl_value = std::string("bad") + '\x01' + "ctrl"; // 0x01 is not an XML 1.0 Char
+        TEST_CHECK(p1.replace_text("_B", ctrl_value) == 1);
+        TEST_CHECK(p1.text() == "Abadctrl"); // the C0 control character was dropped
+
+        ooxpress::Paragraph p2 = doc.add_paragraph("C_D");
+        const std::string broken = std::string("\xC3" "\x28" "end", 5); // invalid UTF-8
+        TEST_CHECK(p2.replace_text("_D", broken) == 1);
+        const std::string p2_text = p2.text();
+        TEST_CHECK(p2_text.find("end") != std::string::npos);
+        TEST_CHECK(p2_text.find("\xEF\xBF\xBD") != std::string::npos); // U+FFFD
+        TEST_CHECK(p2_text.find(std::string("\xC3\x28", 2)) == std::string::npos);
+
+        ooxpress::Paragraph p3 = doc.add_paragraph("E_F");
+        TEST_CHECK(p3.replace_text("_F", std::string("x\0y", 3)) == 0);
+        TEST_CHECK(p3.text() == "E_F"); // the placeholder stays in place
+        TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::InvalidArgument);
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+    }
+
+    // =========================================================================
+    // L-9: set_heading_level() accepts levels 7..9 like heading_level() reports
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph h = doc.add_paragraph("H7");
+        h.set_heading_level(7);
+        TEST_CHECK(h.heading_level() == 7);
+        h.set_heading_level(9);
+        TEST_CHECK(h.heading_level() == 9);
+        h.set_heading_level(0);
+        TEST_CHECK(h.heading_level() == 0);
+        h.set_heading_level(7);
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        const std::string styles = extract_part(out, "word/styles.xml");
+        TEST_CHECK(styles.find("Heading7") != std::string::npos);
+        ooxpress::Document reopened;
+        TEST_CHECK(reopened.open_from_memory(out));
+        const auto paras = reopened.paragraphs();
+        TEST_CHECK(paras.size() == 1);
+        if (paras.size() == 1) {
+            TEST_CHECK(paras[0].heading_level() == 7);
+        }
+    }
+
+#if defined(_WIN32)
+    // =========================================================================
+    // L-10: transactional save — a failed write (locked target file) rolls the
+    //       document back instead of leaving the purge/TOC mutations applied
+    // =========================================================================
+    {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::filesystem::path temp_dir =
+            std::filesystem::temp_directory_path() / std::format("ooxpress_reg8_tx_{}", stamp);
+        std::filesystem::create_directories(temp_dir);
+        const std::filesystem::path target = temp_dir / "locked.docx";
+
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph with_note = doc.add_paragraph("noted");
+        TEST_CHECK(doc.add_footnote(with_note, "note text") > 0);
+        // The footnote reference lives in this paragraph: removing it orphans the footnote,
+        // so the next save() would normally purge it from word/footnotes.xml
+        TEST_CHECK(doc.footnotes().size() == 1);
+        TEST_CHECK(doc.remove_paragraph(with_note));
+        TEST_CHECK(doc.footnotes().size() == 1);
+
+        // Pre-create and lock the target file (no sharing): the atomic replacement rename fails
+        HANDLE lock = CreateFileW(target.c_str(), GENERIC_READ, 0, nullptr, OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        TEST_CHECK(lock != INVALID_HANDLE_VALUE);
+        if (lock != INVALID_HANDLE_VALUE) {
+            TEST_CHECK(!doc.save(target));
+            TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::TempFileRenameFailed);
+            // Rollback: the purge that ran inside the failed save is undone
+            TEST_CHECK(doc.footnotes().size() == 1);
+            CloseHandle(lock);
+            lock = nullptr;
+        }
+        // Without the lock the save succeeds; the orphaned footnote is purged as usual
+        TEST_CHECK(doc.save(target));
+        ooxpress::Document reopened;
+        TEST_CHECK(reopened.open(target));
+        TEST_CHECK(reopened.footnotes().empty());
+        std::error_code cleanup_ec;
+        std::filesystem::remove(target, cleanup_ec);
+        std::filesystem::remove(temp_dir, cleanup_ec);
+    }
+#endif
 
     if (g_failures == 0) {
         const char* ok = "[PASS] test_regressions_8 passed successfully.\n";

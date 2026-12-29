@@ -90,9 +90,10 @@ public:
     // styleIds such as "1"), style w:outlineLvl and the w:basedOn chain
     [[nodiscard]] int heading_level() const noexcept;
     [[nodiscard]] int get_heading_level() const noexcept { return heading_level(); }
-    // Sets heading level 1..6 (level <= 0 removes the heading style and outline level). Reuses the
-    // existing styleId of the requested level from word/styles.xml (e.g. "1" in a Word document),
-    // or creates/updates the canonical "HeadingN" style when the stylesheet has no style of that level
+    // Sets heading level 1..9 (level <= 0 removes the heading style and outline level), matching
+    // the 1..9 range of heading_level(). Reuses the existing styleId of the requested level from
+    // word/styles.xml (e.g. "1" in a Word document), or creates/updates the canonical "HeadingN"
+    // style when the stylesheet has no style of that level
     void set_heading_level(int level);
 
     // Named paragraph style from word/styles.xml (<w:pStyle w:val="..."/>)
@@ -140,7 +141,8 @@ public:
     [[nodiscard]] std::vector<ShapeInfo> shapes() const;
     [[nodiscard]] std::vector<ChartInfo> charts() const;
 
-    // Spacing before and after the paragraph (in points) and the line spacing multiplier (e.g. 1.15 or 1.5)
+    // Spacing before and after the paragraph (in points) and the line spacing multiplier (e.g. 1.15 or 1.5).
+    // Negative and NaN before_pt / after_pt are clamped to 0 (w:before / w:after are unsigned twips, M-3)
     void set_spacing(double before_pt, double after_pt, double line_multiplier = 1.15);
 
     // Line spacing control (multiple, exact in points, or at-least)

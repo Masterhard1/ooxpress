@@ -57,7 +57,11 @@ public:
     [[nodiscard]] std::vector<Table> tables() const;
     Table add_table(size_t rows, size_t cols);
 
-    // Horizontal cell merge (<w:gridSpan w:val="..."/>)
+    // Low-level horizontal cell merge: writes only <w:gridSpan w:val="..."/> of this cell
+    // (clamped to 1..1024; span <= 1 removes the attribute). It does NOT extend <w:tblGrid> and
+    // does NOT pad the other rows — keep the grid consistent yourself (to widen a table use
+    // TableRow::add_cell(), which synchronizes the grid automatically). A span exceeding the
+    // table width is accepted by Word but leaves the grid sums inconsistent for strict validators
     void set_grid_span(int span);
     [[nodiscard]] int grid_span() const noexcept;
     [[nodiscard]] int get_grid_span() const noexcept { return grid_span(); }

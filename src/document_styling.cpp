@@ -139,6 +139,12 @@ int Document::Impl::resolve_style_heading_level_impl(std::string_view style_id) 
 std::string Document::Impl::ensure_heading_style_id_impl(int level) {
     level = std::clamp(level, 1, 9);
     std::string preferred = std::format("Heading{}", level);
+    // Levels 7..9 are absent from the default styles.xml written on save (it contains only
+    // Heading1..6): materialize the stylesheet first so the missing HeadingN style can be
+    // created instead of writing a dangling pStyle reference (L-9)
+    if (level > 6) {
+        ensure_styles_initialized();
+    }
     if (!m_has_styles_doc) return preferred; // the default styles.xml written on save contains Heading1..6
     pugi::xml_node styles = find_child_by_local_name(m_styles_doc, "styles");
     if (!styles) return preferred;

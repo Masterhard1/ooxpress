@@ -998,8 +998,10 @@ NaN, infinities, overflow, and clamps the result:
 
 Page geometry: `w:pgSz` and `w:pgMar` values are clamped to `[1, 100000]` pt for sizes and
 `[0, 100000]` pt for margins, header/footer, gutter (`clamp_page_measure_pt`: NaN maps to
-the lower bound). Word treats negative/out-of-range values as a corrupted file, even though
-the schema allows signed twips. Presets: A4 595.3×841.9 pt, A3 841.9×1190.5, A5 419.5×595.3,
+the lower bound). Word treats negative/out-of-range values as a corrupted file; note that
+`ST_TwipsMeasure` — the type of the `w:pgSz`/`w:pgMar` attributes — is an unsigned union
+(`ST_UnsignedDecimalNumber | ST_UniversalMeasure`), so negative values are rejected by strict
+XSD validators as well. Presets: A4 595.3×841.9 pt, A3 841.9×1190.5, A5 419.5×595.3,
 Letter 612×792, Legal 612×1008, Executive 522×756; margins Normal 72 pt, Narrow 36 pt,
 Moderate 72/54, Wide 72/144. Landscape swaps width and height and writes
 `w:orient="landscape"`.

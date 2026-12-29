@@ -237,6 +237,12 @@ inline void ensure_part_root_namespaces(pugi::xml_node root) {
     return paras;
 }
 
+// The internal style bridges resolve_style_heading_level/ensure_heading_style_id (defined in
+// document_styling.cpp) are declared in the public document.hpp together with the friend
+// declarations that grant them access to Document::m_impl: a qualified friend declaration
+// requires a prior declaration visible in the same translation unit, and a public header cannot
+// include the private implementation header (L-8)
+
 } // namespace ooxpress::detail
 
 namespace ooxpress {
@@ -396,6 +402,85 @@ struct Document::Impl {
     mutable int m_sat_endnote_hint = 1;
     mutable int m_sat_comment_hint = 1;
     bool m_different_odd_even = false;
+
+    // ==== L-10: transactional save ====
+    // Deep snapshot of every state piece refresh_tables_of_contents() / purge_unused_resources()
+    // mutate BEFORE the archive bytes are written. If the write fails (locked target file, full
+    // disk, rename failure), rollback() restores the captured state instead of leaving the
+    // document half-mutated: the DOM documents are rebuilt from the snapshot and the anchor is
+    // rotated, so every outstanding wrapper handle becomes invalid (safe — same as on reload).
+    // The snapshot is taken by save()/save_to_memory() right before write_to_zip_writer() and
+    // committed only after the archive is fully written
+    struct SaveSnapshot {
+        Impl& impl;
+        bool committed = false;
+
+        pugi::xml_document doc_snap;
+        pugi::xml_document rels_snap;
+        pugi::xml_document content_types_snap;
+        pugi::xml_document footnotes_snap;
+        pugi::xml_document endnotes_snap;
+        pugi::xml_document comments_snap;
+        pugi::xml_document footnotes_rels_snap;
+        pugi::xml_document endnotes_rels_snap;
+        pugi::xml_document comments_rels_snap;
+        // Shared .rels documents of header/footer records (orphans are pruned from them on save)
+        std::vector<std::pair<std::shared_ptr<pugi::xml_document>, pugi::xml_document>> hf_rels_snaps;
+        std::vector<HeaderFooterEntry> header_footers;
+        std::vector<EmbeddedMedia> media;
+        std::vector<EmbeddedChart> charts;
+        std::vector<PartRelationship> footnotes_rels;
+        std::vector<PartRelationship> endnotes_rels;
+        std::vector<PartRelationship> comments_rels;
+        StringSet removed_archive_files;
+        StringMap<std::string> known_rels;
+
+        // Replaces the contents of dst with a deep copy of src (whole root children: the
+        // declaration node and the root element)
+        static void copy_document(pugi::xml_document& dst, const pugi::xml_document& src) {
+            dst.reset();
+            for (pugi::xml_node c = src.first_child(); c; c = c.next_sibling()) {
+                dst.append_copy(c);
+            }
+        }
+
+        explicit SaveSnapshot(Impl& owner) : impl(owner) {
+            copy_document(doc_snap, owner.m_doc);
+            copy_document(rels_snap, owner.m_rels_doc);
+            copy_document(content_types_snap, owner.m_content_types_doc);
+            if (owner.m_has_footnotes_doc) copy_document(footnotes_snap, owner.m_footnotes_doc);
+            if (owner.m_has_endnotes_doc)  copy_document(endnotes_snap, owner.m_endnotes_doc);
+            if (owner.m_has_comments_doc)  copy_document(comments_snap, owner.m_comments_doc);
+            if (owner.m_footnotes_rels_doc) copy_document(footnotes_rels_snap, *owner.m_footnotes_rels_doc);
+            if (owner.m_endnotes_rels_doc)  copy_document(endnotes_rels_snap, *owner.m_endnotes_rels_doc);
+            if (owner.m_comments_rels_doc)  copy_document(comments_rels_snap, *owner.m_comments_rels_doc);
+            for (const auto& hf : owner.m_header_footers) {
+                if (hf.rels_doc) {
+                    pugi::xml_document snap_doc;
+                    copy_document(snap_doc, *hf.rels_doc);
+                    hf_rels_snaps.emplace_back(hf.rels_doc, std::move(snap_doc));
+                }
+            }
+            header_footers = owner.m_header_footers;
+            media = owner.m_media;
+            charts = owner.m_charts;
+            footnotes_rels = owner.m_footnotes_rels;
+            endnotes_rels = owner.m_endnotes_rels;
+            comments_rels = owner.m_comments_rels;
+            removed_archive_files = owner.m_removed_archive_files;
+            known_rels = owner.m_known_rels;
+        }
+
+        void commit() noexcept { committed = true; }
+
+        // Defined in document_save.cpp (out-of-line: restores DOM caches invalidated on mutation,
+        // which are declared later in Impl)
+        void rollback() noexcept;
+
+        ~SaveSnapshot() {
+            rollback();
+        }
+    };
 
     // Iterative collection of all used positive int IDs by element/attribute across all document parts
     void collect_used_int_ids(const char* element_name,

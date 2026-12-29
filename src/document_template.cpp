@@ -101,12 +101,51 @@ namespace {
     std::size_t count = 0;
     bool invalid_replacement = false;
 
+    // Sanitize replacement values ON INPUT (L-4), same as Paragraph::replace_all: broken UTF-8
+    // becomes U+FFFD and C0 control characters not allowed in XML 1.0 are dropped, so the raw
+    // bytes never reach the DOM. Values with an embedded NUL are skipped entirely (InvalidArgument)
+    std::vector<std::string> sanitized_storage;
+    // At most one sanitized value per pair: reserved up front, so string_views into the storage
+    // captured by clean_pairs stay valid
+    sanitized_storage.reserve(pairs.size());
+    std::vector<std::pair<std::string_view, std::string_view>> clean_pairs;
+    clean_pairs.reserve(pairs.size());
+    for (const auto& [ph, repl] : pairs) {
+        if (ph.empty()) continue;
+        if (repl.find('\0') != std::string_view::npos) {
+            invalid_replacement = true;
+            continue;
+        }
+        std::string_view value = repl;
+        bool needs_sanitize = !is_valid_utf8_xml(value);
+        if (!needs_sanitize) {
+            for (const char c : value) {
+                if (is_invalid_xml_char(c)) {
+                    needs_sanitize = true;
+                    break;
+                }
+            }
+        }
+        if (needs_sanitize) {
+            sanitized_storage.push_back(sanitize_xml_utf8(value));
+            value = sanitized_storage.back();
+        }
+        clean_pairs.emplace_back(ph, value);
+    }
+    if (clean_pairs.empty()) {
+        if (invalid_replacement && owner_doc) {
+            owner_doc->report_error(ErrorCode::InvalidArgument,
+                                    "replacement value contains embedded NUL character (\\0)");
+        }
+        return 0;
+    }
+
     for_each_descendant(root, [&](pugi::xml_node cur) {
         if (skip_rows && is_inside_cloned_row(cur, *skip_rows)) return;
         std::string_view name = cur.name();
         if (name == "a:t") {
             std::string val = cur.child_value();
-            const std::size_t c = replace_all_pairs_in_string(val, pairs, &invalid_replacement);
+            const std::size_t c = replace_all_pairs_in_string(val, clean_pairs, &invalid_replacement);
             if (c > 0) {
                 count += c;
                 cur.text().set(val.c_str());
@@ -114,7 +153,7 @@ namespace {
         } else if (name == "v:textpath") {
             if (pugi::xml_attribute attr = cur.attribute("string")) {
                 std::string val = attr.as_string();
-                const std::size_t c = replace_all_pairs_in_string(val, pairs, &invalid_replacement);
+                const std::size_t c = replace_all_pairs_in_string(val, clean_pairs, &invalid_replacement);
                 if (c > 0) {
                     count += c;
                     attr.set_value(val.c_str());
@@ -638,6 +677,9 @@ void build_block_marker_cache(pugi::xml_node start,
     std::vector<pugi::xml_node> if_opens;
     std::vector<pugi::xml_node> if_elses;
     std::unordered_map<std::string, std::vector<pugi::xml_node>> loop_stacks;
+    // Opened loops in source order: the documented close form {{/each}} carries no collection
+    // name, it closes the most recently opened loop (M-1)
+    std::vector<std::pair<std::string, pugi::xml_node>> loop_open_order;
 
     for (pugi::xml_node n = start; n; n = n.next_sibling()) {
         const void* key = n.internal_object();
@@ -669,11 +711,38 @@ void build_block_marker_cache(pugi::xml_node start,
             }
         } else if (kind == BlockMarkerKind::OpenLoop) {
             loop_stacks[name].push_back(n);
+            loop_open_order.emplace_back(name, n);
         } else if (kind == BlockMarkerKind::CloseLoop) {
-            auto stack_it = loop_stacks.find(name);
-            if (stack_it != loop_stacks.end() && !stack_it->second.empty()) {
-                const pugi::xml_node open = stack_it->second.back();
+            // Resolve which open loop this close belongs to. {{/each}} closes the most recently
+            // opened loop ({{#each name}} or {{#name}}) regardless of its collection name (M-1);
+            // {{/name}} keeps matching the per-name stack
+            std::string open_name;
+            pugi::xml_node open;
+            if (name == "each") {
+                if (!loop_open_order.empty()) {
+                    open_name = loop_open_order.back().first;
+                    open = loop_open_order.back().second;
+                    loop_open_order.pop_back();
+                    auto stack_it = loop_stacks.find(open_name);
+                    if (stack_it != loop_stacks.end() && !stack_it->second.empty() &&
+                        stack_it->second.back() == open) {
+                        stack_it->second.pop_back();
+                    }
+                }
+            } else if (auto stack_it = loop_stacks.find(name);
+                       stack_it != loop_stacks.end() && !stack_it->second.empty()) {
+                open = stack_it->second.back();
                 stack_it->second.pop_back();
+                open_name = name;
+                for (auto order_it = loop_open_order.rbegin(); order_it != loop_open_order.rend();
+                     ++order_it) {
+                    if (order_it->second == open) {
+                        loop_open_order.erase(std::next(order_it).base());
+                        break;
+                    }
+                }
+            }
+            if (open) {
                 auto open_it = cache.find(open.internal_object());
                 if (open_it != cache.end()) {
                     open_it->second.close_node = n;

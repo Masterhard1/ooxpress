@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -65,6 +66,57 @@ struct LogicalCellInfo {
         logical_col += grid_span_of(tc);
     }
     return logical_col;
+}
+
+// Appends an empty padding cell (tcPr/tcW + trailing <w:p>) to the row and returns it
+[[nodiscard]] pugi::xml_node append_empty_cell_node(pugi::xml_node tr) {
+    pugi::xml_node tc = tr.append_child("w:tc");
+    pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
+    pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
+    ensure_attr(tcW, "w:w") = "1440";
+    ensure_attr(tcW, "w:type") = "dxa";
+    tc.append_child("w:p");
+    return tc;
+}
+
+// Keeps the table grid consistent: extends <w:tblGrid> and pads every row of the table with
+// empty cells up to the widest logical row width (shared by TableRow::add_cell and the grid
+// synchronization of TableCell::set_grid_span, M-4)
+void pad_table_rows_to_grid_width(pugi::xml_node tbl) {
+    if (!tbl || std::strcmp(tbl.name(), "w:tbl") != 0) return;
+    pugi::xml_node grid = ensure_tblGrid(tbl);
+    auto grid_range = grid.children("w:gridCol");
+    size_t target_cols = static_cast<size_t>(std::distance(grid_range.begin(), grid_range.end()));
+    for (pugi::xml_node tr : tbl.children("w:tr")) {
+        target_cols = std::max(target_cols, count_row_logical_cols(tr));
+    }
+    for (pugi::xml_node tr : tbl.children("w:tr")) {
+        size_t row_cols = count_row_logical_cols(tr);
+        while (row_cols < target_cols) {
+            (void)append_empty_cell_node(tr);
+            ++row_cols;
+        }
+    }
+    auto remaining_grid = grid.children("w:gridCol");
+    size_t grid_cols = static_cast<size_t>(std::distance(remaining_grid.begin(), remaining_grid.end()));
+    while (grid_cols < target_cols) {
+        ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(1440);
+        ++grid_cols;
+    }
+}
+
+// Low-level gridSpan writer WITHOUT table-grid synchronization. Used by the internal horizontal
+// merge helpers, which keep the row logical width themselves (the absorbed cells are removed right
+// after the span is written). The public TableCell::set_grid_span() wraps it with grid
+// synchronization (M-4)
+void apply_grid_span_raw(pugi::xml_node tc, int span) {
+    pugi::xml_node tcPr = ensure_tcPr(tc);
+    if (span <= 1) {
+        tcPr.remove_child("w:gridSpan");
+    } else {
+        ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(std::clamp(span, 1, 1024));
+    }
+    sort_tcPr(tcPr);
 }
 
 // Table structure cache of the anchor owner (nullptr — wrapper without a Document, moved-from or
@@ -285,13 +337,12 @@ Table TableCell::add_table(size_t rows, size_t cols) {
 
 void TableCell::set_grid_span(int span) {
     if (!is_valid()) return;
-    pugi::xml_node tcPr = ensure_tcPr(to_node(m_handle));
-    if (span <= 1) {
-        tcPr.remove_child("w:gridSpan");
-    } else {
-        ensure_attr(ensure_child(tcPr, "w:gridSpan"), "w:val").set_value(std::clamp(span, 1, 1024));
-    }
-    sort_tcPr(tcPr);
+    // Low-level setter WITHOUT table-grid synchronization (documented behaviour, M-4): it writes
+    // only <w:gridSpan> of this cell. The internal horizontal merge relies on the raw semantics —
+    // absorbed cells are removed right after the span is written, so a synchronous grid padding
+    // here would corrupt the table. Callers that widen a table must keep the grid consistent
+    // themselves (TableRow::add_cell() does that automatically)
+    apply_grid_span_raw(to_node(m_handle), span);
     // Cell width in columns changed: cache cell indices are rebuilt lazily
     note_table_cells_changed(m_doc_anchor);
 }
@@ -517,44 +568,43 @@ TableCell TableRow::add_cell(std::string_view text, const TextStyle& style) {
     // a valid empty cell when the text is rejected
     if (report_embedded_nul(text, m_doc_anchor)) return TableCell{};
 
-    auto append_cell_node = [&](pugi::xml_node tr) -> pugi::xml_node {
-        pugi::xml_node tc = tr.append_child("w:tc");
-        pugi::xml_node tcPr = ensure_child(tc, "w:tcPr");
-        pugi::xml_node tcW = ensure_child(tcPr, "w:tcW");
-        ensure_attr(tcW, "w:w") = "1440";
-        ensure_attr(tcW, "w:type") = "dxa";
-        tc.append_child("w:p");
-        return tc;
-    };
-
     pugi::xml_node node = to_node(m_handle);
-    pugi::xml_node tc = append_cell_node(node);
+    // Enforce the hard Word limit of 63 columns like add_table() does (M-4). The prospective
+    // logical table width after the append is the max of: this row width + 1 (the new cell,
+    // gridSpan == 1), the other row widths (they do not change) and the grid columns. Check
+    // BEFORE any DOM mutation — the rejected call must not change the table
+    const bool has_parent_table = node.parent() && std::strcmp(node.parent().name(), "w:tbl") == 0;
+    size_t prospective_cols = count_row_logical_cols(node) + 1;
+    if (has_parent_table) {
+        pugi::xml_node tbl = node.parent();
+        if (pugi::xml_node grid = tbl.child("w:tblGrid")) {
+            auto grid_range = grid.children("w:gridCol");
+            const size_t grid_cols = static_cast<size_t>(std::distance(grid_range.begin(), grid_range.end()));
+            prospective_cols = std::max(prospective_cols, grid_cols);
+        }
+        for (pugi::xml_node tr : tbl.children("w:tr")) {
+            if (tr == node) continue;
+            prospective_cols = std::max(prospective_cols, count_row_logical_cols(tr));
+        }
+    }
+    if (prospective_cols > kMaxTableColumns) {
+        if (Document* doc = m_doc_anchor.owner()) {
+            doc->report_error(ErrorCode::InvalidArgument,
+                              std::format("table column count ({}) exceeds maximum allowed ({})",
+                                          prospective_cols, kMaxTableColumns));
+        }
+        return TableCell{};
+    }
+
+    pugi::xml_node tc = append_empty_cell_node(node);
     Paragraph para(to_handle(tc.child("w:p")), m_doc_anchor);
     if (!text.empty()) para.add_run(text, style);
 
     // Keep the table grid consistent: extend <w:tblGrid> and pad the other rows of the parent
     // table with empty cells up to the new logical column count (taking w:gridSpan into
     // account). Without padding the rows had different widths and strict OOXML grid checks failed
-    if (pugi::xml_node tbl = node.parent(); tbl && std::strcmp(tbl.name(), "w:tbl") == 0) {
-        pugi::xml_node grid = ensure_tblGrid(tbl);
-        auto grid_range = grid.children("w:gridCol");
-        size_t target_cols = static_cast<size_t>(std::distance(grid_range.begin(), grid_range.end()));
-        for (pugi::xml_node tr : tbl.children("w:tr")) {
-            target_cols = std::max(target_cols, count_row_logical_cols(tr));
-        }
-        for (pugi::xml_node tr : tbl.children("w:tr")) {
-            size_t row_cols = count_row_logical_cols(tr);
-            while (row_cols < target_cols) {
-                append_cell_node(tr);
-                ++row_cols;
-            }
-        }
-        auto remaining_grid = grid.children("w:gridCol");
-        size_t grid_cols = static_cast<size_t>(std::distance(remaining_grid.begin(), remaining_grid.end()));
-        while (grid_cols < target_cols) {
-            ensure_attr(grid.append_child("w:gridCol"), "w:w").set_value(1440);
-            ++grid_cols;
-        }
+    if (has_parent_table) {
+        pad_table_rows_to_grid_width(node.parent());
     }
     // A cell appeared in the row (and possibly padding cells in the others): cache cell indices
     // are rebuilt lazily
@@ -1198,7 +1248,10 @@ bool merge_cells_horizontal_in_row(pugi::xml_node tr, size_t start_col, size_t s
                 }
             }
 
-            target_cell.set_grid_span(static_cast<int>(final_grid_span));
+            // Raw gridSpan write: the absorbed cells are still in the row at this point and are
+            // removed right below, so the row logical width is temporarily enlarged — grid
+            // synchronization here would pad the other rows incorrectly (M-4)
+            apply_grid_span_raw(target_tc, static_cast<int>(final_grid_span));
             if (!to_remove.empty() && accumulated_width_pt > 0.0) {
                 target_cell.set_width(accumulated_width_pt, TableWidthType::Exact);
             }

@@ -400,17 +400,24 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 m_known_rels[rid] = rtarget;
             }
             if (rmode != "External" && rtype.ends_with("/image")) {
-                EmbeddedMedia m;
-                m.owner_part = std::string(owner_part);
-                m.rel_id = rid;
-                m.archive_path = resolved;
-                m.target_in_word = to_word_relative_target(resolved);
-                m.filename = path_to_utf8(std::filesystem::path(resolved).filename());
-                m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved).extension()));
-                m.content_type = mime_type_for_extension(m.extension);
-                m.is_lazy_in_source = true;
-                m.in_secondary_part = true;
-                m_media.push_back(std::move(m));
+                // A relationship may point to a part missing from the archive (dangling image rel).
+                // Word opens and re-saves such documents, but a lazy media entry without a source
+                // file would make every save() fail with MediaReadFailed (M-2): skip the missing
+                // part so open() and save() stay consistent — the relationship remains "dangling"
+                // exactly as in the source package
+                if (mz_zip_reader_locate_file(reader.ptr(), resolved.c_str(), nullptr, 0) >= 0) {
+                    EmbeddedMedia m;
+                    m.owner_part = std::string(owner_part);
+                    m.rel_id = rid;
+                    m.archive_path = resolved;
+                    m.target_in_word = to_word_relative_target(resolved);
+                    m.filename = path_to_utf8(std::filesystem::path(resolved).filename());
+                    m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved).extension()));
+                    m.content_type = mime_type_for_extension(m.extension);
+                    m.is_lazy_in_source = true;
+                    m.in_secondary_part = true;
+                    m_media.push_back(std::move(m));
+                }
             } else if (rmode != "External" && rtype.ends_with("/chart")) {
                 // Charts of secondary parts also survive a round-trip: without loading /chart
                 // the part is lost from m_charts, extract_chart_data is empty, and the archive is littered with
@@ -595,16 +602,21 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             if (mode == "External" && type.ends_with("/hyperlink")) {
                 m_hyperlinks.push_back({std::string(kMainDocPart), id, target, false});
             } else if (mode != "External" && type.ends_with("/image")) {
-                EmbeddedMedia m;
-                m.owner_part = std::string(kMainDocPart);
-                m.rel_id = id;
-                m.archive_path = resolved_path;
-                m.target_in_word = to_word_relative_target(resolved_path);
-                m.filename = path_to_utf8(std::filesystem::path(resolved_path).filename());
-                m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved_path).extension()));
-                m.content_type = mime_type_for_extension(m.extension);
-                m.is_lazy_in_source = true;
-                m_media.push_back(std::move(m));
+                // Dangling image relationship (the part is missing from the archive): do not
+                // register the media as a lazy part, otherwise save() would fail with
+                // MediaReadFailed on a file Word opens without complaints (M-2)
+                if (mz_zip_reader_locate_file(reader.ptr(), resolved_path.c_str(), nullptr, 0) >= 0) {
+                    EmbeddedMedia m;
+                    m.owner_part = std::string(kMainDocPart);
+                    m.rel_id = id;
+                    m.archive_path = resolved_path;
+                    m.target_in_word = to_word_relative_target(resolved_path);
+                    m.filename = path_to_utf8(std::filesystem::path(resolved_path).filename());
+                    m.extension = sanitize_media_extension(path_to_utf8(std::filesystem::path(resolved_path).extension()));
+                    m.content_type = mime_type_for_extension(m.extension);
+                    m.is_lazy_in_source = true;
+                    m_media.push_back(std::move(m));
+                }
             } else if (type.ends_with("/header") || type.ends_with("/footer")) {
                 HeaderFooterEntry hf;
                 hf.is_header = type.ends_with("/header");

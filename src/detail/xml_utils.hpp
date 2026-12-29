@@ -131,6 +131,13 @@ inline constexpr double kMaxPageGeometryPt = 100000.0;
     return std::isnan(pt) ? min_pt : std::clamp(pt, min_pt, kMaxPageGeometryPt);
 }
 
+// Clamping of a spacing value in points before writing attributes typed as unsigned
+// ST_TwipsMeasure (w:spacing/@before/@after, w:cols/@space, w:ind/@firstLine/@hanging):
+// the XSD forbids negative values, so negative and NaN inputs become 0 (M-3)
+[[nodiscard]] inline double clamp_unsigned_spacing_pt(double pt) noexcept {
+    return std::isnan(pt) ? 0.0 : std::max(pt, 0.0);
+}
+
 template <Arithmetic T>
 inline long long px_to_emu(T px) noexcept {
     return safe_scale_round(static_cast<double>(px), 9525.0, 0LL, 27'273'042'316'900LL);

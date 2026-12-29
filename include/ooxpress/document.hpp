@@ -71,13 +71,13 @@ class TableStructureCache;
 TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
 
-// Resolves the heading level (1..9, 0 = not a heading) of a paragraph style from word/styles.xml:
-// built-in styleId ("HeadingN"), style name ("heading N", case-insensitive), w:outlineLvl and
-// the w:basedOn chain. Used by Paragraph::heading_level()
+// INTERNAL — not part of the public API, do not call from user code (L-8). These style helpers
+// exist only so Paragraph can resolve/create heading styles through word/styles.xml; they are
+// NOT exported from the shared library (no OOXPRESS_API), so referencing them from outside the
+// library fails to link in shared builds. They must stay declared here (before the Document
+// class) because the friend declarations inside Document require a prior declaration, and the
+// private implementation header cannot be included from a public header
 int resolve_style_heading_level(Document* doc, std::string_view style_id) noexcept;
-// Returns an existing styleId of the requested heading level in word/styles.xml (e.g. the
-// localized/integer Word styleId "1" whose name is "heading 1"), creating the canonical
-// "HeadingN" style when no style of the level exists yet
 std::string ensure_heading_style_id(Document* doc, int level);
 } // namespace detail
 
@@ -352,7 +352,9 @@ public:
     [[nodiscard]] PageMargins page_margins() const;
 
     // Multi-column layout (columns) control. When equal_width = false the attribute
-    // w:equalWidth is removed; columns() correctly reads ST_OnOff ("1"/"true"/"on", "0"/"false"/"off")
+    // w:equalWidth is removed; columns() correctly reads ST_OnOff ("1"/"true"/"on", "0"/"false"/"off").
+    // count is clamped to [1, 45] (Word's real maximum) and negative/NaN spacing_pt to 0
+    // (w:cols/@w:space is an unsigned twips measure, M-3)
     void set_columns(int count, double spacing_pt = 36.0, bool separator_line = false);
     void set_columns(const ColumnsConfig& config);
     [[nodiscard]] ColumnsConfig columns() const;

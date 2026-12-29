@@ -2,14 +2,20 @@ name: ooxpress CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'fix/**' ]
   pull_request:
     branches: [ main, master ]
+  # Manual run from the Actions tab (release branches, ad-hoc checks)
+  workflow_dispatch:
 
 jobs:
   build-and-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # The macOS matrix entry sets continue-on-error: true — hosted macOS arm64 runners are
+    # capacity-constrained and the job may never acquire a runner (queue timeout after 15 min);
+    # such an infrastructure failure must not mark the whole commit as failed
+    continue-on-error: ${{ matrix.continue-on-error || false }}
 
     strategy:
       fail-fast: false
@@ -42,8 +48,12 @@ jobs:
             shared: ON
             strict_validation: "false"
 
+          # GitHub-hosted macOS arm64 runners are capacity-constrained ("The job was not
+          # acquired by Runner of type hosted" after a 15 min queue timeout): the macOS job is
+          # informational — its unavailability must not fail the whole run (report3 §13)
           - name: "macOS (AppleClang Release)"
             os: macos-latest
+            continue-on-error: true
             cc: clang
             cxx: clang++
             build_type: Release

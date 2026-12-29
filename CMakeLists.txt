@@ -414,6 +414,16 @@ if(OOXPRESS_ENABLE_SANITIZERS AND NOT MSVC)
     # Instrument the vendored objects too: otherwise pugixml/miniz memory errors are not checked
     target_compile_options(ooxpress_vendor PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 
+elseif(OOXPRESS_ENABLE_SANITIZERS AND MSVC)
+
+    # L-11: the option is silently ignored by plain MSVC (ASan requires clang-cl or the MSVC
+    # /fsanitize=address toolchain configured separately) — do not let the caller believe the
+    # sanitizers are active
+    message(WARNING
+        "ooxpress: OOXPRESS_ENABLE_SANITIZERS=ON has no effect with the MSVC toolchain in this "
+        "build configuration. Use clang-cl (run CMake with toolset -T ClangCL and "
+        "OOXPRESS_ENABLE_SANITIZERS=ON) or add /fsanitize=address manually.")
+
 endif()
 
 
@@ -721,6 +731,13 @@ if(OOXPRESS_BUILD_TESTS)
         add_test(NAME ${test_name} COMMAND ${test_name})
 
     endforeach()
+
+
+
+    # L-5: test_regressions_2 contains wall-clock performance-ratio checks (fill_1600 vs fill_800,
+    # remove_16000 vs remove_8000) that are sensitive to CPU contention from tests running in
+    # parallel or from concurrent builds — run it serially so the ratios stay stable
+    set_tests_properties(test_regressions_2 PROPERTIES RUN_SERIAL TRUE)
 
 
 

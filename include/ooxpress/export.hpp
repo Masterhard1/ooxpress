@@ -10,6 +10,12 @@
 #  define OOXPRESS_API
 #  define OOXPRESS_NO_EXPORT
 #else
+#  if defined(OOXPRESS_SHARED_DEFINE)
+// OOXPRESS_SHARED_DEFINE is set by the CMake package for consumers of the shared build (see
+// CMakeLists.txt) and marks the shared configuration explicitly. The API selection below stays
+// driven by OOXPRESS_EXPORTS (building the DLL exports, consumers import via dllimport) on
+// Windows and by symbol visibility on GCC/Clang — the macro itself requires no special handling
+#  endif
 #  if defined(_WIN32) || defined(__CYGWIN__)
 #    if defined(OOXPRESS_EXPORTS)
 #      define OOXPRESS_API __declspec(dllexport)

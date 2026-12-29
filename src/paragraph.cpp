@@ -472,7 +472,10 @@ std::vector<TextRun> Paragraph::runs() const {
             continue;
         }
         if (name == "w:p" || name == "w:pPr" || name == "w:rPr" ||
-            name == "w:drawing" || name == "w:pict") {
+            name == "w:drawing" || name == "w:pict" ||
+            // Deleted content (tracked changes) is invisible: text() excludes w:del/w:moveFrom,
+            // so runs() must skip them as well to stay consistent (L-3)
+            name == "w:del" || name == "w:moveFrom") {
             continue;
         }
         for (pugi::xml_node c = cur.last_child(); c; c = c.previous_sibling()) {
@@ -520,7 +523,17 @@ bool Paragraph::remove_run(const TextRun& run) {
         invalidate_table_structure_cache(document());
     }
     anchor_retire_subtree(m_doc_anchor.raw_block(), victim);
-    return parent.remove_child(victim);
+    const bool removed = parent.remove_child(victim);
+    // A w:hyperlink wrapper left without any run keeps an empty element and a dead relationship:
+    // Document::hyperlinks() would keep reporting a link with empty text forever (L-2). Remove the
+    // emptied wrapper as well — same behaviour as Word when the link text is deleted
+    if (removed && std::strcmp(parent.name(), "w:hyperlink") == 0 && !parent.first_child()) {
+        anchor_retire_subtree(m_doc_anchor.raw_block(), parent);
+        if (pugi::xml_node grand = parent.parent()) {
+            grand.remove_child(parent);
+        }
+    }
+    return removed;
 }
 
 void Paragraph::set_text(std::string_view text, const TextStyle& style) {
@@ -570,6 +583,40 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     if (!is_valid() || replacements.empty()) return 0;
     pugi::xml_node node = to_node(m_handle);
 
+    // Sanitize replacement values ON INPUT (L-4): broken UTF-8 becomes U+FFFD and C0 control
+    // characters not allowed in XML 1.0 are dropped — the same contract as TextRun::set_text.
+    // Without this the raw bytes would sit in the DOM (get_text()) until serialization cleaned them
+    bool invalid_replacement = false;
+    std::vector<std::string> sanitized_storage;
+    // At most one sanitized value per input pair: reserving up front guarantees the storage never
+    // reallocates, so the string_views captured in clean_replacements stay valid
+    sanitized_storage.reserve(replacements.size());
+    std::vector<std::pair<std::string_view, std::string_view>> clean_replacements;
+    clean_replacements.reserve(replacements.size());
+    for (const auto& [ph, repl] : replacements) {
+        if (ph.empty()) continue;
+        // A replacement value with an embedded NUL is not written (see TextRun::set_text): the placeholder
+        // stays in place, otherwise the replacement would be silently truncated at the first '\0'
+        if (repl.find('\0') != std::string_view::npos) {
+            invalid_replacement = true;
+            continue;
+        }
+        std::string_view value = repl;
+        if (!value.empty() && !is_valid_utf8_xml(value)) {
+            sanitized_storage.push_back(sanitize_xml_utf8(value));
+            value = sanitized_storage.back();
+        } else {
+            for (const char c : value) {
+                if (is_invalid_xml_char(c)) {
+                    sanitized_storage.push_back(sanitize_xml_utf8(value));
+                    value = sanitized_storage.back();
+                    break;
+                }
+            }
+        }
+        clean_replacements.emplace_back(ph, value);
+    }
+
     // Fast pre-check without mutating the DOM: if no placeholder occurs in the paragraph text,
     // exit immediately without an extra coalesce_runs()
     std::string quick_text;
@@ -577,6 +624,9 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     if (quick_text.empty()) return 0;
 
     bool any_match_possible = false;
+    // The pre-check iterates the ORIGINAL pair list (not clean_replacements): a pair skipped due
+    // to an embedded NUL must still count, otherwise the InvalidArgument report below would be
+    // skipped together with it
     for (const auto& [ph, repl] : replacements) {
         if (!ph.empty() && quick_text.find(ph) != std::string::npos) {
             any_match_possible = true;
@@ -599,15 +649,7 @@ std::size_t Paragraph::replace_all(std::span<const std::pair<std::string_view, s
     };
     std::vector<MatchEntry> all_matches;
 
-    bool invalid_replacement = false;
-    for (const auto& [ph, repl] : replacements) {
-        if (ph.empty()) continue;
-        // A replacement value with an embedded NUL is not written (see TextRun::set_text): the placeholder
-        // stays in place, otherwise the replacement would be silently truncated at the first '\0'
-        if (repl.find('\0') != std::string_view::npos) {
-            invalid_replacement = true;
-            continue;
-        }
+    for (const auto& [ph, repl] : clean_replacements) {
         std::size_t search_pos = 0;
         while (search_pos <= virtual_text.size()) {
             const std::size_t pos = virtual_text.find(ph, search_pos);
@@ -782,7 +824,9 @@ void Paragraph::set_heading_level(int level) {
         pPr.remove_child("w:pStyle");
         pPr.remove_child("w:outlineLvl");
     } else {
-        const int clamped = std::clamp(level, 1, 6);
+        // Levels 1..9 match heading_level() (Word styles "heading 7".."heading 9", outlineLvl
+        // 6..8); ensure_heading_style_id creates the missing HeadingN style for 7..9 as well (L-9)
+        const int clamped = std::clamp(level, 1, 9);
         // Reuse the existing styleId of this heading level (e.g. "1" in a Word document) or create
         // the canonical "HeadingN" style, so the pStyle reference is never dangling
         std::string heading_id = detail::ensure_heading_style_id(document(), clamped);
@@ -1083,8 +1127,10 @@ void Paragraph::set_spacing(double before_pt, double after_pt, double line_multi
     if (!is_valid()) return;
     pugi::xml_node pPr = ensure_pPr(to_node(m_handle));
     pugi::xml_node sp = ensure_child(pPr, "w:spacing");
-    ensure_attr(sp, "w:before").set_value(pt_to_twip(before_pt));
-    ensure_attr(sp, "w:after").set_value(pt_to_twip(after_pt));
+    // w:before / w:after are unsigned ST_TwipsMeasure in the XSD: negative or NaN values are
+    // clamped to 0 so the written attribute is always schema-valid (M-3)
+    ensure_attr(sp, "w:before").set_value(pt_to_twip(clamp_unsigned_spacing_pt(before_pt)));
+    ensure_attr(sp, "w:after").set_value(pt_to_twip(clamp_unsigned_spacing_pt(after_pt)));
     ensure_attr(sp, "w:line").set_value(safe_scale_round(line_multiplier, 240.0, 24LL, 31680LL));
     ensure_attr(sp, "w:lineRule") = "auto";
     sort_pPr(pPr);

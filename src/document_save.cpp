@@ -33,6 +33,49 @@ namespace ooxpress {
 
 using namespace detail;
 
+// L-10: restore the document state captured by SaveSnapshot when a save fails. The DOM documents
+// and the package part lists are rebuilt from the snapshot; tombstoned wrapper handles stay
+// invalid (retirement is one-way and safe), caches are rebuilt lazily
+void Document::Impl::SaveSnapshot::rollback() noexcept {
+    if (committed) return;
+    committed = true;
+    try {
+        copy_document(impl.m_doc, doc_snap);
+        copy_document(impl.m_rels_doc, rels_snap);
+        copy_document(impl.m_content_types_doc, content_types_snap);
+        if (impl.m_has_footnotes_doc) copy_document(impl.m_footnotes_doc, footnotes_snap);
+        if (impl.m_has_endnotes_doc)  copy_document(impl.m_endnotes_doc, endnotes_snap);
+        if (impl.m_has_comments_doc)  copy_document(impl.m_comments_doc, comments_snap);
+        if (impl.m_footnotes_rels_doc) copy_document(*impl.m_footnotes_rels_doc, footnotes_rels_snap);
+        if (impl.m_endnotes_rels_doc)  copy_document(*impl.m_endnotes_rels_doc, endnotes_rels_snap);
+        if (impl.m_comments_rels_doc)  copy_document(*impl.m_comments_rels_doc, comments_rels_snap);
+        for (auto& [live, snap_doc] : hf_rels_snaps) {
+            if (live) copy_document(*live, snap_doc);
+        }
+        impl.m_header_footers = std::move(header_footers);
+        impl.m_media = std::move(media);
+        impl.m_charts = std::move(charts);
+        impl.m_footnotes_rels = std::move(footnotes_rels);
+        impl.m_endnotes_rels = std::move(endnotes_rels);
+        impl.m_comments_rels = std::move(comments_rels);
+        impl.m_removed_archive_files = std::move(removed_archive_files);
+        impl.m_known_rels = std::move(known_rels);
+        // The restored DOM documents hold fresh node copies: every pointer into the old DOMs —
+        // m_body, the sectPr cache, all outstanding wrapper handles — must be dropped, otherwise
+        // they would reference the memory freed by copy_document() above. Rotating the anchor
+        // invalidates every existing wrapper in one step (the same reset as on reload/reopen)
+        impl.m_body = pugi::xml_node{};
+        impl.rotate_anchor();
+        impl.ensure_body_initialized();
+        impl.invalidate_dom_caches();
+    } catch (...) {
+        // Rollback allocations failed (OOM): the archive write failed as well — leave the state
+        // as is rather than throwing out of a save failure path
+    }
+    impl.m_table_cache.clear();
+    impl.invalidate_dom_caches();
+}
+
 bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label) {
     std::lock_guard<std::mutex> io_lock(m_io_mutex);
     refresh_tables_of_contents();
@@ -850,6 +893,11 @@ bool Document::save(const std::filesystem::path& file_path) {
         return false;
     }
 
+    // L-10: transactional save. write_to_zip_writer() mutates the document (TOC refresh, purge of
+    // unused resources) before the archive bytes are written; every failure path below (compression,
+    // flush, atomic rename over a locked target) rolls the document back to the pre-save state
+    Impl::SaveSnapshot save_snapshot(*m_impl);
+
     if (!m_impl->write_to_zip_writer(writer, target_u8)) {
         return false;
     }
@@ -909,6 +957,7 @@ bool Document::save(const std::filesystem::path& file_path) {
 #endif
 
     tmp_guard.released = true;
+    save_snapshot.commit();
     m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
@@ -921,6 +970,9 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
         return false;
     }
 
+    // L-10: transactional save (see Document::save)
+    Impl::SaveSnapshot save_snapshot(*m_impl);
+
     if (!m_impl->write_to_zip_writer(writer, "<memory>")) {
         out_buffer.clear();
         return false;
@@ -937,6 +989,7 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
         return false;
     }
 
+    save_snapshot.commit();
     m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
@@ -949,6 +1002,9 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
         return false;
     }
 
+    // L-10: transactional save (see Document::save)
+    Impl::SaveSnapshot save_snapshot(*m_impl);
+
     if (!m_impl->write_to_zip_writer(writer, "<memory>")) {
         out_buffer.clear();
         return false;
@@ -965,6 +1021,7 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
         return false;
     }
 
+    save_snapshot.commit();
     m_impl->set_error(ErrorCode::Success, "");
     return true;
 }
