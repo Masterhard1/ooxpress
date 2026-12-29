@@ -6,8 +6,7 @@ This document explains how `ooxpress` works internally: the in-memory document m
 load and save pipelines, garbage collection of OPC resources, caching, text and template
 processing, table geometry, security hardening, and the invariants that keep everything
 consistent. It is the companion to the user-facing [README](../README.md) and describes the
-implementation as of `0.1.2-alpha` plus the unreleased fixes recorded in
-[`CHANGELOG.md`](../CHANGELOG.md).
+implementation as of `0.1.3-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
 
 ## Table of Contents
 
