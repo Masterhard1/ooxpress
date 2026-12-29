@@ -22,6 +22,11 @@
 //   - replace_all() sanitizes replacement values on input;
 //   - set_heading_level() accepts levels 1..9;
 //   - save() is transactional: a failed write rolls the document back (Windows lock test).
+// Additional fixes:
+//   - add_style() clamps negative/NaN space_before_pt/space_after_pt to 0;
+//   - SaveSnapshot restores m_hyperlinks on rollback (no orphaned hyperlink relationship);
+//   - lazy transactional snapshot still rolls back TOC refresh and footnotes purge;
+//   - nested paragraph loops with different collection names keep working.
 #include "ooxpress/ooxpress.hpp"
 #include "pugixml.hpp"
 #include "ooxpress_miniz_prefix.h"
@@ -876,6 +881,97 @@ int main() {
     }
 
     // =========================================================================
+    // add_style() clamps negative/NaN space_before_pt/space_after_pt to 0
+    // (w:spacing/@before|@after are unsigned ST_TwipsMeasure)
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::StyleDefinition neg;
+        neg.style_id = "NegStyle";
+        neg.name = "NegStyle";
+        neg.space_before_pt = -12.0;
+        neg.space_after_pt = -6.0;
+        doc.add_style(neg);
+
+        ooxpress::StyleDefinition nan_style;
+        nan_style.style_id = "NanStyle";
+        nan_style.name = "NanStyle";
+        nan_style.space_before_pt = std::numeric_limits<double>::quiet_NaN();
+        nan_style.space_after_pt = std::numeric_limits<double>::quiet_NaN();
+        doc.add_style(nan_style);
+
+        ooxpress::StyleDefinition positive;
+        positive.style_id = "PosStyle";
+        positive.name = "PosStyle";
+        positive.space_before_pt = 12.0;
+        positive.space_after_pt = 6.0;
+        doc.add_style(positive);
+
+        const std::vector<std::uint8_t> out = save_to_u8(doc);
+        TEST_CHECK(!out.empty());
+        const std::string styles_xml = extract_part(out, "word/styles.xml");
+        TEST_CHECK(styles_xml.find("w:before=\"-\"") == std::string::npos);
+        TEST_CHECK(styles_xml.find("w:after=\"-\"") == std::string::npos);
+        pugi::xml_document parsed = parse_xml(styles_xml);
+        pugi::xml_node root;
+        for (pugi::xml_node n : parsed.children()) {
+            if (n.type() == pugi::node_element) { root = n; break; }
+        }
+        auto spacing_of = [&](std::string_view style_id) -> pugi::xml_node {
+            for (pugi::xml_node st : root.children("w:style")) {
+                if (std::string_view(st.attribute("w:styleId").as_string()) == style_id) {
+                    return st.child("w:pPr").child("w:spacing");
+                }
+            }
+            return {};
+        };
+        pugi::xml_node neg_sp = spacing_of("NegStyle");
+        TEST_CHECK(static_cast<bool>(neg_sp));
+        if (neg_sp) {
+            TEST_CHECK(std::string_view(neg_sp.attribute("w:before").as_string()) == "0");
+            TEST_CHECK(std::string_view(neg_sp.attribute("w:after").as_string()) == "0");
+        }
+        pugi::xml_node nan_sp = spacing_of("NanStyle");
+        TEST_CHECK(static_cast<bool>(nan_sp));
+        if (nan_sp) {
+            TEST_CHECK(std::string_view(nan_sp.attribute("w:before").as_string()) == "0");
+            TEST_CHECK(std::string_view(nan_sp.attribute("w:after").as_string()) == "0");
+        }
+        pugi::xml_node pos_sp = spacing_of("PosStyle");
+        TEST_CHECK(static_cast<bool>(pos_sp));
+        if (pos_sp) {
+            TEST_CHECK(std::string_view(pos_sp.attribute("w:before").as_string()) == "240");
+            TEST_CHECK(std::string_view(pos_sp.attribute("w:after").as_string()) == "120");
+        }
+    }
+
+    // =========================================================================
+    // nested paragraph loops with different collection names keep working
+    // (nested loops with the SAME name are a documented limitation)
+    // =========================================================================
+    {
+        ooxpress::Document doc;
+        doc.create_empty();
+        doc.add_paragraph("{{#each outer}}");
+        doc.add_paragraph("O={{o}}");
+        doc.add_paragraph("{{#each inner}}");
+        doc.add_paragraph("I={{i}}");
+        doc.add_paragraph("{{/each}}");
+        doc.add_paragraph("{{/each}}");
+        ooxpress::TemplateContext ctx;
+        ctx.paragraph_blocks["outer"] = { {{"o", "1"}}, {{"o", "2"}} };
+        ctx.paragraph_blocks["inner"] = { {{"i", "a"}}, {{"i", "b"}} };
+        doc.render_document(ctx);
+        const std::string all = doc.get_text();
+        TEST_CHECK(all.find("O=1") != std::string::npos);
+        TEST_CHECK(all.find("O=2") != std::string::npos);
+        TEST_CHECK(all.find("I=a") != std::string::npos);
+        TEST_CHECK(all.find("I=b") != std::string::npos);
+        TEST_CHECK(all.find("{{") == std::string::npos);
+    }
+
+    // =========================================================================
     // M-4a: add_cell() enforces the hard Word limit of 63 columns like add_table()
     // =========================================================================
     {
@@ -1113,6 +1209,103 @@ int main() {
         ooxpress::Document reopened;
         TEST_CHECK(reopened.open(target));
         TEST_CHECK(reopened.footnotes().empty());
+        std::error_code cleanup_ec;
+        std::filesystem::remove(target, cleanup_ec);
+        std::filesystem::remove(temp_dir, cleanup_ec);
+    }
+
+    // =========================================================================
+    // rollback of a failed save restores m_hyperlinks — the next
+    //        successful save must not leave an orphaned hyperlink relationship
+    // =========================================================================
+    {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::filesystem::path temp_dir =
+            std::filesystem::temp_directory_path() / std::format("ooxpress_reg8_hl_{}", stamp);
+        std::filesystem::create_directories(temp_dir);
+        const std::filesystem::path target = temp_dir / "hyperlink.docx";
+
+        {
+            ooxpress::Document seed;
+            seed.create_empty();
+            ooxpress::Paragraph p = seed.add_paragraph("old link");
+            TEST_CHECK(static_cast<bool>(seed.add_hyperlink(p, "old", "https://old.example/page")));
+            TEST_CHECK(seed.save(target));
+        }
+        {
+            ooxpress::Document doc;
+            TEST_CHECK(doc.open(target)); // loads m_hyperlinks from the package
+            bool found = false;
+            for (const auto& hl : doc.hyperlinks()) {
+                if (hl.url == "https://old.example/page") found = true;
+            }
+            TEST_CHECK(found);
+            const auto paras = doc.paragraphs();
+            TEST_CHECK(!paras.empty());
+            if (!paras.empty()) TEST_CHECK(doc.remove_paragraph(paras[0]));
+
+            HANDLE lock = CreateFileW(target.c_str(), GENERIC_READ, 0, nullptr, OPEN_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+            TEST_CHECK(lock != INVALID_HANDLE_VALUE);
+            if (lock != INVALID_HANDLE_VALUE) {
+                TEST_CHECK(!doc.save(target));
+                TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::TempFileRenameFailed);
+                CloseHandle(lock);
+            }
+            // The purge applied by the failed save was rolled back together with m_hyperlinks,
+            // so this successful save removes the stale relationship and the hyperlink entry
+            TEST_CHECK(doc.save(target));
+        }
+        std::ifstream in(target, std::ios::binary);
+        const std::string bytes_str((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<std::uint8_t> bytes(bytes_str.begin(), bytes_str.end());
+        const std::string rels = extract_part(bytes, "word/_rels/document.xml.rels");
+        TEST_CHECK(!rels.empty());
+        TEST_CHECK(rels.find("https://old.example/page") == std::string::npos);
+        TEST_CHECK(rels.find("/hyperlink") == std::string::npos);
+        ooxpress::Document reopened;
+        TEST_CHECK(reopened.open(target));
+        TEST_CHECK(reopened.hyperlinks().empty());
+        std::error_code cleanup_ec;
+        std::filesystem::remove(target, cleanup_ec);
+        std::filesystem::remove(temp_dir, cleanup_ec);
+    }
+
+    // =========================================================================
+    // lazy SaveSnapshot still rolls back TOC refresh mutations
+    // =========================================================================
+    {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::filesystem::path temp_dir =
+            std::filesystem::temp_directory_path() / std::format("ooxpress_reg8_toc_{}", stamp);
+        std::filesystem::create_directories(temp_dir);
+        const std::filesystem::path target = temp_dir / "toc.docx";
+
+        ooxpress::Document doc;
+        doc.create_empty();
+        ooxpress::Paragraph heading = doc.add_paragraph("Chapter One");
+        heading.set_heading_level(1);
+        doc.add_table_of_contents("Contents");
+        const std::string before = doc.get_text();
+        TEST_CHECK(before.find("Chapter One") != std::string::npos);
+        TEST_CHECK(before.find("{{") == std::string::npos);
+        // No refreshed TOC entry / generated bookmark before save
+        TEST_CHECK(before.find("_Tocooxpress") == std::string::npos);
+
+        HANDLE lock = CreateFileW(target.c_str(), GENERIC_READ, 0, nullptr, OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        TEST_CHECK(lock != INVALID_HANDLE_VALUE);
+        if (lock != INVALID_HANDLE_VALUE) {
+            TEST_CHECK(!doc.save(target));
+            TEST_CHECK(doc.last_error_code() == ooxpress::ErrorCode::TempFileRenameFailed);
+            // The lazy DOM snapshot restored the TOC to its pre-save placeholder state
+            TEST_CHECK(doc.get_text() == before);
+            CloseHandle(lock);
+        }
+        // A successful save refreshes the TOC as usual
+        TEST_CHECK(doc.save(target));
+        TEST_CHECK(doc.get_text().find("Chapter One") != std::string::npos);
+        TEST_CHECK(doc.get_text().find("The table of contents will be generated automatically") == std::string::npos);
         std::error_code cleanup_ec;
         std::filesystem::remove(target, cleanup_ec);
         std::filesystem::remove(temp_dir, cleanup_ec);

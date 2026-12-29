@@ -403,37 +403,52 @@ struct Document::Impl {
     mutable int m_sat_comment_hint = 1;
     bool m_different_odd_even = false;
 
-    // ==== L-10: transactional save ====
-    // Deep snapshot of every state piece refresh_tables_of_contents() / purge_unused_resources()
-    // mutate BEFORE the archive bytes are written. If the write fails (locked target file, full
-    // disk, rename failure), rollback() restores the captured state instead of leaving the
-    // document half-mutated: the DOM documents are rebuilt from the snapshot and the anchor is
-    // rotated, so every outstanding wrapper handle becomes invalid (safe — same as on reload).
-    // The snapshot is taken by save()/save_to_memory() right before write_to_zip_writer() and
-    // committed only after the archive is fully written
+    // ==== Transactional save: lazy, copy-on-write snapshots ====
+    // refresh_tables_of_contents() / purge_unused_resources() mutate the document before the
+    // archive bytes are written. If the write fails (locked target file, full disk, rename
+    // failure), rollback() restores the captured state instead of leaving the document
+    // half-mutated: the DOM documents are rebuilt from the snapshot and the anchor is rotated,
+    // so every outstanding wrapper handle becomes invalid (safe — same as on reload).
+    // The snapshot is created by save()/save_to_memory() right before write_to_zip_writer() and
+    // committed only after the archive is fully written.
+    // Only the pieces that are actually about to be mutated are deep-copied, lazily on the first
+    // mutation: a typical save (no TOC, no orphaned resources) pays O(1) instead of deep-copying
+    // the whole DOM and media bytes on every save. Small metadata containers (part
+    // lists, known relationships, removed archive entries) are copied eagerly.
     struct SaveSnapshot {
         Impl& impl;
         bool committed = false;
 
+        bool doc_captured = false;
+        int next_bookmark_id_snap = 0;
         pugi::xml_document doc_snap;
+        bool rels_captured = false;
         pugi::xml_document rels_snap;
+        bool content_types_captured = false;
         pugi::xml_document content_types_snap;
+        bool footnotes_captured = false;
         pugi::xml_document footnotes_snap;
+        bool endnotes_captured = false;
         pugi::xml_document endnotes_snap;
+        bool comments_captured = false;
         pugi::xml_document comments_snap;
-        pugi::xml_document footnotes_rels_snap;
-        pugi::xml_document endnotes_rels_snap;
-        pugi::xml_document comments_rels_snap;
-        // Shared .rels documents of header/footer records (orphans are pruned from them on save)
-        std::vector<std::pair<std::shared_ptr<pugi::xml_document>, pugi::xml_document>> hf_rels_snaps;
+        // Shared documents (secondary part .rels, header/footer parts and their .rels) captured
+        // on demand and keyed by the live document address
+        std::vector<std::pair<std::shared_ptr<pugi::xml_document>, pugi::xml_document>> shared_doc_snaps;
+        // Small metadata vectors/sets: safe to copy eagerly
         std::vector<HeaderFooterEntry> header_footers;
-        std::vector<EmbeddedMedia> media;
-        std::vector<EmbeddedChart> charts;
         std::vector<PartRelationship> footnotes_rels;
         std::vector<PartRelationship> endnotes_rels;
         std::vector<PartRelationship> comments_rels;
         StringSet removed_archive_files;
         StringMap<std::string> known_rels;
+        // Vectors with potentially large payloads (media bytes, chart XML/workbooks) — lazy
+        bool media_captured = false;
+        std::vector<EmbeddedMedia> media;
+        bool charts_captured = false;
+        std::vector<EmbeddedChart> charts;
+        bool hyperlinks_captured = false;
+        std::vector<EmbeddedHyperlink> hyperlinks;
 
         // Replaces the contents of dst with a deep copy of src (whole root children: the
         // declaration node and the root element)
@@ -445,30 +460,70 @@ struct Document::Impl {
         }
 
         explicit SaveSnapshot(Impl& owner) : impl(owner) {
-            copy_document(doc_snap, owner.m_doc);
-            copy_document(rels_snap, owner.m_rels_doc);
-            copy_document(content_types_snap, owner.m_content_types_doc);
-            if (owner.m_has_footnotes_doc) copy_document(footnotes_snap, owner.m_footnotes_doc);
-            if (owner.m_has_endnotes_doc)  copy_document(endnotes_snap, owner.m_endnotes_doc);
-            if (owner.m_has_comments_doc)  copy_document(comments_snap, owner.m_comments_doc);
-            if (owner.m_footnotes_rels_doc) copy_document(footnotes_rels_snap, *owner.m_footnotes_rels_doc);
-            if (owner.m_endnotes_rels_doc)  copy_document(endnotes_rels_snap, *owner.m_endnotes_rels_doc);
-            if (owner.m_comments_rels_doc)  copy_document(comments_rels_snap, *owner.m_comments_rels_doc);
-            for (const auto& hf : owner.m_header_footers) {
-                if (hf.rels_doc) {
-                    pugi::xml_document snap_doc;
-                    copy_document(snap_doc, *hf.rels_doc);
-                    hf_rels_snaps.emplace_back(hf.rels_doc, std::move(snap_doc));
-                }
-            }
             header_footers = owner.m_header_footers;
-            media = owner.m_media;
-            charts = owner.m_charts;
             footnotes_rels = owner.m_footnotes_rels;
             endnotes_rels = owner.m_endnotes_rels;
             comments_rels = owner.m_comments_rels;
             removed_archive_files = owner.m_removed_archive_files;
             known_rels = owner.m_known_rels;
+        }
+
+        // Called right before a mutation of the corresponding live state. All methods are
+        // idempotent: the first call takes the copy, subsequent calls are cheap no-ops.
+        void capture_doc() {
+            if (doc_captured) return;
+            copy_document(doc_snap, impl.m_doc);
+            next_bookmark_id_snap = impl.m_next_bookmark_id;
+            doc_captured = true;
+        }
+        void capture_rels() {
+            if (rels_captured) return;
+            copy_document(rels_snap, impl.m_rels_doc);
+            rels_captured = true;
+        }
+        void capture_content_types() {
+            if (content_types_captured) return;
+            copy_document(content_types_snap, impl.m_content_types_doc);
+            content_types_captured = true;
+        }
+        void capture_footnotes() {
+            if (footnotes_captured) return;
+            copy_document(footnotes_snap, impl.m_footnotes_doc);
+            footnotes_captured = true;
+        }
+        void capture_endnotes() {
+            if (endnotes_captured) return;
+            copy_document(endnotes_snap, impl.m_endnotes_doc);
+            endnotes_captured = true;
+        }
+        void capture_comments() {
+            if (comments_captured) return;
+            copy_document(comments_snap, impl.m_comments_doc);
+            comments_captured = true;
+        }
+        void capture_shared_doc(const std::shared_ptr<pugi::xml_document>& doc) {
+            if (!doc) return;
+            for (const auto& entry : shared_doc_snaps) {
+                if (entry.first.get() == doc.get()) return;
+            }
+            pugi::xml_document snap_doc;
+            copy_document(snap_doc, *doc);
+            shared_doc_snaps.emplace_back(doc, std::move(snap_doc));
+        }
+        void capture_media() {
+            if (media_captured) return;
+            media = impl.m_media;
+            media_captured = true;
+        }
+        void capture_charts() {
+            if (charts_captured) return;
+            charts = impl.m_charts;
+            charts_captured = true;
+        }
+        void capture_hyperlinks() {
+            if (hyperlinks_captured) return;
+            hyperlinks = impl.m_hyperlinks;
+            hyperlinks_captured = true;
         }
 
         void commit() noexcept { committed = true; }
@@ -713,8 +768,10 @@ struct Document::Impl {
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();
     void ensure_comments_initialized();
-    void refresh_tables_of_contents();
-    void purge_unused_resources();
+    // snapshot != nullptr only when called from write_to_zip_writer: mutations are captured
+    // lazily so a failed save can roll them back (see SaveSnapshot)
+    void refresh_tables_of_contents(SaveSnapshot* snapshot = nullptr);
+    void purge_unused_resources(SaveSnapshot* snapshot = nullptr);
     HeaderFooterEntry* find_owner_header_footer(pugi::xml_node node) noexcept;
     std::string detect_owner_part(pugi::xml_node target_node) const;
     bool register_relationship_for_node(pugi::xml_node target_node,
@@ -730,7 +787,7 @@ struct Document::Impl {
     bool remove_header_for_sect(pugi::xml_node sect, HeaderFooterType type);
     bool remove_footer_for_sect(pugi::xml_node sect, HeaderFooterType type);
     bool load_from_zip_reader(ZipReaderGuard& reader, std::string_view source_label);
-    bool write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label);
+    bool write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label, SaveSnapshot& snapshot);
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 };
 

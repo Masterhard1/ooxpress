@@ -393,15 +393,28 @@ Loading stops at the first fatal problem, sets `ErrorInfo` (`code`, `message`, `
 `ZipWriterGuard` that writes directly into the output vector via a callback (no second
 buffer). On any error the output buffer is cleared.
 
-Note: saving is not transactional with respect to in-memory state — TOC refresh and resource
-purging mutate the in-memory document before the archive is written.
+Saving is transactional with respect to in-memory state (L-10). Both `save()` and
+`save_to_memory()` construct a lazy `SaveSnapshot` before `write_to_zip_writer()` and commit it
+only after the archive is fully written, finalized and (for `save()`) atomically renamed.
+`refresh_tables_of_contents()` and `purge_unused_resources()` capture each state piece (DOM
+document, `.rels` / `[Content_Types].xml`, vector) right before its first mutation, so
+a regular save of a document without a TOC and without orphaned resources copies almost
+nothing. On any failure the captured pieces are restored to the state at the moment `save()`
+was called (not to the last successful save), the DOM is rebuilt from the snapshot and the
+anchor is rotated: every existing wrapper handle (`Paragraph`, `Table`, `HeaderFooter`, ...)
+becomes invalid (`is_valid() == false`), the same reset as on reload. The mutations of a
+successful save (TOC refresh, resource purge) stay applied in memory.
 
 ### 5.2 `write_to_zip_writer` order of operations
 
 Under `m_io_mutex`:
 
-1. `refresh_tables_of_contents()` — rebuilds TOC entries from current headings (§14).
-2. `purge_unused_resources()` — garbage-collects unreferenced parts (§6).
+1. `refresh_tables_of_contents(&snapshot)` — rebuilds TOC entries from current headings (§14);
+   captures `m_doc` (and the bookmark id counter) before mutating only when TOC SDTs exist.
+2. `purge_unused_resources(&snapshot)` — garbage-collects unreferenced parts (§6); captures
+   each mutated part lazily on the first mutation (small metadata lists — header/footer
+   records, secondary-part rel lists, `m_known_rels`, `m_removed_archive_files` — are copied
+   eagerly).
 3. Re-opens the source archive (file or memory) to copy untouched entries and lazy media.
 4. Builds a case-insensitive `written_files` set (lowercase via `ascii_lower_key`), seeded
    with `m_removed_archive_files`.
@@ -828,10 +841,12 @@ footnotes, endnotes, and comments:
      * **Marker cache:** `build_block_marker_cache` scans siblings once from a start node
        until it reaches an already cached node. It parses each `w:p` marker
        (`parse_block_marker`) and matches pairs with explicit stacks: an `if` stack for
-       `OpenIf`/`Else`/`CloseIf` and a per-name stack for `OpenLoop`/`CloseLoop`. Each
-       cached entry records `close_node` and `else_node`. This turns nested/unclosed block
-       handling from quadratic rescans into one linear pass; loop clones are parsed as a
-       contiguous region until the next original sibling.
+       `OpenIf`/`Else`/`CloseIf` and a per-name loop stack plus a source-order list of open
+       loops. `{{/each}}` (M-1) closes the most recently opened loop (`{{#each name}}` or
+       `{{#name}}`) regardless of its collection name; `{{/name}}` keeps matching the
+       per-name stack. Each cached entry records `close_node` and `else_node`. This turns
+       nested/unclosed block handling from quadratic rescans into one linear pass; loop
+       clones are parsed as a contiguous region until the next original sibling.
      * **Marker parsing** (`parse_block_marker`): uses the paragraph's original template
        text if present in `template_texts` (clones), otherwise current text. Trimmed text
        must start with `{{` and end with `}}`. `else` → Else; `#if`/`#if …` → OpenIf with
@@ -879,7 +894,10 @@ Return value is the total number of performed operations (clones, substitutions,
 
 **Limitations:** markers are paragraph-level; paragraph loops do not run inside tables;
 cloned data cannot create new markers/placeholders/images because marker detection uses
-snapshots of the original template text.
+snapshots of the original template text; nested paragraph loops over the SAME collection name
+are not supported (the inner loop re-iterates the same collection and outer-row substitution
+runs before the inner expansion, so outer-row keys are not scoped — use distinct collection
+names); a placeholder whose key is missing from a row stays literal `{{key}}` in the output.
 
 ---
 
@@ -906,9 +924,12 @@ localized/integer style ids (`"1"`) with the English name `heading N` and `outli
 `Paragraph::set_heading_level(level)`:
 
 * `level <= 0` removes `w:pStyle` and `w:outlineLvl` from `w:pPr`.
-* `level 1..6` (clamped) calls `ensure_heading_style_id(doc, level)`:
-  * if `styles.xml` is absent → returns canonical `HeadingN` (the default stylesheet
-    written on save contains Heading1..6);
+* `level 1..9` (clamped) calls `ensure_heading_style_id(doc, level)` (L-9):
+  * for `level > 6`, `ensure_styles_initialized()` materializes the default stylesheet
+    first (it contains Heading1..6), so a missing `Heading7..9` style is created instead of
+    writing a dangling `pStyle` reference;
+  * if `styles.xml` is absent and `level <= 6` → returns canonical `HeadingN` (the default
+    stylesheet written on save contains Heading1..6);
   * if `HeadingN` exists → use it;
   * otherwise search paragraph styles whose resolved heading level equals `level` (e.g.
     integer style id `"1"` in Word documents) and reuse that id;
@@ -925,8 +946,9 @@ localized/integer style ids (`"1"`) with the English name `heading N` and `outli
   `w:name` (fallback to `style_id`), optional `w:basedOn` (for character styles
   `based_on == "Normal"` is not written because a character style can only inherit from a
   character style), `w:qFormat`, `w:pPr` for paragraph styles (`w:jc`, `w:spacing` with
-  before/after in twips and `w:line = multiplier × 240` clamped to 24..31680 with
-  `w:lineRule="auto"`, sorted), and `w:rPr` produced by applying `text_style` to a
+  before/after in twips clamped to non-negative values — `ST_TwipsMeasure` is unsigned, so
+  negative and NaN inputs become 0 — and `w:line = multiplier × 240` clamped to
+  24..31680 with `w:lineRule="auto"`, sorted), and `w:rPr` produced by applying `text_style` to a
   temporary run and copying the result (an empty `TextStyle` produces no `w:rPr`). The
   heading cache is invalidated.
 * `set_default_font(family, size_pt, color_hex)` updates or creates

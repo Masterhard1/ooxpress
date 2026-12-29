@@ -644,6 +644,13 @@ int main() {
     // =========================================================================
     {
         using clock = std::chrono::steady_clock;
+        // Absolute time thresholds are meaningful only in optimized non-instrumented builds:
+        // Debug and AddressSanitizer builds are an order of magnitude slower
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
+        constexpr double kTimingScale = 1.0;
+#else
+        constexpr double kTimingScale = 20.0;
+#endif
         const auto ms_between = [](clock::time_point a) {
             return std::chrono::duration<double, std::milli>(clock::now() - a).count();
         };
@@ -663,7 +670,7 @@ int main() {
         TEST_CHECK(ops == 4000);
         TEST_CHECK(doc.paragraphs().size() == 4000);
         TEST_CHECK(doc.get_text().find("Body paragraph #3999") != std::string::npos);
-        TEST_CHECK(cond_ms < 1000.0); // old O(B^2): ~2.5 s; linear: ~10 ms
+        TEST_CHECK(cond_ms < 1000.0 * kTimingScale); // old O(B^2): ~2.5 s; linear: ~10 ms
 
         // 4000 flat paragraph loops
         ooxpress::Document loops_doc;
@@ -680,7 +687,7 @@ int main() {
         TEST_CHECK(loop_ops == 8000);
         TEST_CHECK(loops_doc.paragraphs().size() == 4000);
         TEST_CHECK(loops_doc.get_text().find("Item X") != std::string::npos);
-        TEST_CHECK(loops_ms < 1000.0);
+        TEST_CHECK(loops_ms < 1000.0 * kTimingScale);
 
         // replace_text on 64000 differently-styled runs
         ooxpress::Document runs_doc;
@@ -695,7 +702,7 @@ int main() {
         const double replace_ms = ms_between(t0);
         TEST_CHECK(replaced == 64000);
         TEST_CHECK(p.text().size() == 64000 * 5);
-        TEST_CHECK(replace_ms < 1000.0); // old O(N^2): ~3 s; linear: ~40 ms
+        TEST_CHECK(replace_ms < 1000.0 * kTimingScale); // old O(N^2): ~3 s; linear: ~40 ms
 
         // Correctness of the cursor-based segment scan: multiple matches, separators, styles
         ooxpress::Document mixed_doc;

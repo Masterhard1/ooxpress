@@ -33,33 +33,35 @@ namespace ooxpress {
 
 using namespace detail;
 
-// L-10: restore the document state captured by SaveSnapshot when a save fails. The DOM documents
-// and the package part lists are rebuilt from the snapshot; tombstoned wrapper handles stay
-// invalid (retirement is one-way and safe), caches are rebuilt lazily
+// L-10: restore the document state captured by SaveSnapshot when a save fails. Only the pieces
+// that were actually captured before their first mutation are restored; the DOM
+// documents and the package part lists are rebuilt from the snapshot; tombstoned wrapper handles
+// stay invalid (retirement is one-way and safe), caches are rebuilt lazily
 void Document::Impl::SaveSnapshot::rollback() noexcept {
     if (committed) return;
     committed = true;
     try {
-        copy_document(impl.m_doc, doc_snap);
-        copy_document(impl.m_rels_doc, rels_snap);
-        copy_document(impl.m_content_types_doc, content_types_snap);
-        if (impl.m_has_footnotes_doc) copy_document(impl.m_footnotes_doc, footnotes_snap);
-        if (impl.m_has_endnotes_doc)  copy_document(impl.m_endnotes_doc, endnotes_snap);
-        if (impl.m_has_comments_doc)  copy_document(impl.m_comments_doc, comments_snap);
-        if (impl.m_footnotes_rels_doc) copy_document(*impl.m_footnotes_rels_doc, footnotes_rels_snap);
-        if (impl.m_endnotes_rels_doc)  copy_document(*impl.m_endnotes_rels_doc, endnotes_rels_snap);
-        if (impl.m_comments_rels_doc)  copy_document(*impl.m_comments_rels_doc, comments_rels_snap);
-        for (auto& [live, snap_doc] : hf_rels_snaps) {
+        if (doc_captured) {
+            copy_document(impl.m_doc, doc_snap);
+            impl.m_next_bookmark_id = next_bookmark_id_snap;
+        }
+        if (rels_captured) copy_document(impl.m_rels_doc, rels_snap);
+        if (content_types_captured) copy_document(impl.m_content_types_doc, content_types_snap);
+        if (footnotes_captured) copy_document(impl.m_footnotes_doc, footnotes_snap);
+        if (endnotes_captured)  copy_document(impl.m_endnotes_doc, endnotes_snap);
+        if (comments_captured)  copy_document(impl.m_comments_doc, comments_snap);
+        for (auto& [live, snap_doc] : shared_doc_snaps) {
             if (live) copy_document(*live, snap_doc);
         }
         impl.m_header_footers = std::move(header_footers);
-        impl.m_media = std::move(media);
-        impl.m_charts = std::move(charts);
         impl.m_footnotes_rels = std::move(footnotes_rels);
         impl.m_endnotes_rels = std::move(endnotes_rels);
         impl.m_comments_rels = std::move(comments_rels);
         impl.m_removed_archive_files = std::move(removed_archive_files);
         impl.m_known_rels = std::move(known_rels);
+        if (media_captured) impl.m_media = std::move(media);
+        if (charts_captured) impl.m_charts = std::move(charts);
+        if (hyperlinks_captured) impl.m_hyperlinks = std::move(hyperlinks);
         // The restored DOM documents hold fresh node copies: every pointer into the old DOMs —
         // m_body, the sectPr cache, all outstanding wrapper handles — must be dropped, otherwise
         // they would reference the memory freed by copy_document() above. Rotating the anchor
@@ -76,10 +78,12 @@ void Document::Impl::SaveSnapshot::rollback() noexcept {
     impl.invalidate_dom_caches();
 }
 
-bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label) {
+bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
+                                         std::string_view target_label,
+                                         SaveSnapshot& snapshot) {
     std::lock_guard<std::mutex> io_lock(m_io_mutex);
-    refresh_tables_of_contents();
-    purge_unused_resources();
+    refresh_tables_of_contents(&snapshot);
+    purge_unused_resources(&snapshot);
 
     ZipReaderGuard source_reader;
     bool source_opened = false;
@@ -187,6 +191,9 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer, std::string_vie
             hf_root = hf_root.next_sibling();
         }
         if (hf_root && !hf_root.child("w:p") && !hf_root.child("w:tbl")) {
+            // The written header/footer part is the live shared document: capture it so a failed
+            // save does not leave the injected empty paragraph behind
+            snapshot.capture_shared_doc(entry.xml_doc);
             hf_root.append_child("w:p");
         }
 
@@ -898,7 +905,7 @@ bool Document::save(const std::filesystem::path& file_path) {
     // flush, atomic rename over a locked target) rolls the document back to the pre-save state
     Impl::SaveSnapshot save_snapshot(*m_impl);
 
-    if (!m_impl->write_to_zip_writer(writer, target_u8)) {
+    if (!m_impl->write_to_zip_writer(writer, target_u8, save_snapshot)) {
         return false;
     }
 
@@ -973,7 +980,7 @@ bool Document::save_to_memory(std::vector<std::byte>& out_buffer) {
     // L-10: transactional save (see Document::save)
     Impl::SaveSnapshot save_snapshot(*m_impl);
 
-    if (!m_impl->write_to_zip_writer(writer, "<memory>")) {
+    if (!m_impl->write_to_zip_writer(writer, "<memory>", save_snapshot)) {
         out_buffer.clear();
         return false;
     }
@@ -1005,7 +1012,7 @@ bool Document::save_to_memory(std::vector<std::uint8_t>& out_buffer) {
     // L-10: transactional save (see Document::save)
     Impl::SaveSnapshot save_snapshot(*m_impl);
 
-    if (!m_impl->write_to_zip_writer(writer, "<memory>")) {
+    if (!m_impl->write_to_zip_writer(writer, "<memory>", save_snapshot)) {
         out_buffer.clear();
         return false;
     }

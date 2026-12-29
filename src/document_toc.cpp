@@ -254,7 +254,7 @@ namespace {
 
 } // namespace
 
-void Document::Impl::refresh_tables_of_contents() {
+void Document::Impl::refresh_tables_of_contents(SaveSnapshot* snapshot) {
     if (!m_body) return;
 
     std::vector<pugi::xml_node> toc_sdts;
@@ -265,6 +265,9 @@ void Document::Impl::refresh_tables_of_contents() {
         }
     }
     if (toc_sdts.empty()) return;
+    // The DOCX body is mutated below (bookmarks on headings, rebuilt TOC content): capture it
+    // lazily before the first mutation so a failed save can roll the DOM back
+    if (snapshot) snapshot->capture_doc();
 
     struct CollectedHeading {
         int level = 1;

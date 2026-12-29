@@ -564,8 +564,10 @@ void Document::add_style(const StyleDefinition& style_def) {
         pugi::xml_node pPr = st_node.append_child("w:pPr");
         ensure_attr(ensure_child(pPr, "w:jc"), "w:val") = alignment_to_jc_val(style_def.alignment);
         pugi::xml_node sp = ensure_child(pPr, "w:spacing");
-        ensure_attr(sp, "w:before").set_value(pt_to_twip(style_def.space_before_pt));
-        ensure_attr(sp, "w:after").set_value(pt_to_twip(style_def.space_after_pt));
+        // w:spacing/@before/@after are unsigned ST_TwipsMeasure (XSD): negative and NaN values
+        // are clamped to 0 exactly like Paragraph::set_spacing()
+        ensure_attr(sp, "w:before").set_value(pt_to_twip(clamp_unsigned_spacing_pt(style_def.space_before_pt)));
+        ensure_attr(sp, "w:after").set_value(pt_to_twip(clamp_unsigned_spacing_pt(style_def.space_after_pt)));
         ensure_attr(sp, "w:line").set_value(safe_scale_round(style_def.line_spacing_multiplier, 240.0, 24LL, 31680LL));
         ensure_attr(sp, "w:lineRule") = "auto";
         sort_pPr(pPr);

@@ -51,8 +51,10 @@ void retire_document_nodes(AnchorBlock* block, const pugi::xml_document& doc) {
 
 } // namespace
 
-// Single-pass iterative garbage collector for unused OPC resources (no XPath, no O(N^2))
-void Document::Impl::purge_unused_resources() {
+// Single-pass iterative garbage collector for unused OPC resources (no XPath, no O(N^2)).
+// When snapshot != nullptr (save path), every state piece is captured lazily right before its
+// first mutation so a failed save can roll it back
+void Document::Impl::purge_unused_resources(SaveSnapshot* snapshot) {
     if (!m_body) return;
     // Unused header/footer parts are destroyed together with their tables
     m_table_cache.clear();
@@ -135,6 +137,7 @@ void Document::Impl::purge_unused_resources() {
                     : path_to_utf8(removed_hf_fs_path.parent_path()),
                 path_to_utf8(removed_hf_fs_path.filename()))));
             if (m_has_rels_doc) {
+                if (snapshot) snapshot->capture_rels();
                 remove_rel_by_id(m_rels_doc, it->rel_id);
             }
             if (m_has_content_types_doc) {
@@ -144,6 +147,7 @@ void Document::Impl::purge_unused_resources() {
                     pugi::xml_node next = o.next_sibling();
                     if (local_name(o.name()) == "Override" &&
                         ascii_iequals(part_name, o.attribute("PartName").as_string())) {
+                        if (snapshot) snapshot->capture_content_types();
                         types.remove_child(o);
                     }
                     o = next;
@@ -216,6 +220,7 @@ void Document::Impl::purge_unused_resources() {
                 // Service entries (separator/continuationSeparator/continuationNotice) are never
                 // "orphans", even when they carry a positive w:id (LibreOffice writes id="1") — C-2
                 if (id > 0 && !active_fn_ids.contains(id) && !is_service_note_entry(fn)) {
+                    if (snapshot) snapshot->capture_footnotes();
                     anchor_retire_subtree(m_active_anchor.raw_block(), fn);
                     fn_root.remove_child(fn);
                     ++removed_count;
@@ -229,6 +234,7 @@ void Document::Impl::purge_unused_resources() {
                 pugi::xml_node next = en.next_sibling("w:endnote");
                 const int id = en.attribute("w:id").as_int(0);
                 if (id > 0 && !active_en_ids.contains(id) && !is_service_note_entry(en)) {
+                    if (snapshot) snapshot->capture_endnotes();
                     anchor_retire_subtree(m_active_anchor.raw_block(), en);
                     en_root.remove_child(en);
                     ++removed_count;
@@ -242,6 +248,7 @@ void Document::Impl::purge_unused_resources() {
                 pugi::xml_node next = cm.next_sibling("w:comment");
                 const int id = cm.attribute("w:id").as_int(0);
                 if (!active_cm_ids.contains(id)) {
+                    if (snapshot) snapshot->capture_comments();
                     anchor_retire_subtree(m_active_anchor.raw_block(), cm);
                     cm_root.remove_child(cm);
                     ++removed_count;
@@ -318,6 +325,7 @@ void Document::Impl::purge_unused_resources() {
                             ((rtype.ends_with("/image") && !local_embeds.contains(rid)) ||
                              (rtype.ends_with("/chart") && !local_charts.contains(rid)) ||
                              (rtype.ends_with("/hyperlink") && !local_links.contains(rid)))) {
+                            if (snapshot) snapshot->capture_shared_doc(rels_doc);
                             rels.remove_child(r);
                         }
                     }
@@ -348,7 +356,9 @@ void Document::Impl::purge_unused_resources() {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
         if (!active_scoped_embeds.contains(scoped_key)) {
             removed_media_paths.push_back(it->archive_path);
+            if (snapshot) snapshot->capture_media();
             if (m_has_rels_doc && !it->in_secondary_part) {
+                if (snapshot) snapshot->capture_rels();
                 remove_rel_by_id(m_rels_doc, it->rel_id);
             }
             m_known_rels.erase(scoped_key);
@@ -373,7 +383,9 @@ void Document::Impl::purge_unused_resources() {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
         if (!active_scoped_charts.contains(scoped_key)) {
             removed_chart_paths.push_back(it->archive_path);
+            if (snapshot) snapshot->capture_charts();
             if (m_has_rels_doc && !it->in_secondary_part) {
+                if (snapshot) snapshot->capture_rels();
                 remove_rel_by_id(m_rels_doc, it->rel_id);
             }
             m_known_rels.erase(scoped_key);
@@ -396,6 +408,7 @@ void Document::Impl::purge_unused_resources() {
                     pugi::xml_node next = o.next_sibling();
                     if (local_name(o.name()) == "Override" &&
                         ascii_iequals(part_name, o.attribute("PartName").as_string())) {
+                        if (snapshot) snapshot->capture_content_types();
                         types.remove_child(o);
                     }
                     o = next;
@@ -408,7 +421,9 @@ void Document::Impl::purge_unused_resources() {
     for (auto it = m_hyperlinks.begin(); it != m_hyperlinks.end();) {
         const std::string scoped_key = make_scoped_rel_key(it->owner_part, it->rel_id);
         if (!active_scoped_links.contains(scoped_key)) {
+            if (snapshot) snapshot->capture_hyperlinks();
             if (m_has_rels_doc && !it->in_secondary_part) {
+                if (snapshot) snapshot->capture_rels();
                 remove_rel_by_id(m_rels_doc, it->rel_id);
             }
             m_known_rels.erase(scoped_key);

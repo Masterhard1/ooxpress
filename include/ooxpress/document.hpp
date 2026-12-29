@@ -231,6 +231,11 @@ public:
     // save() without an argument writes to the path previously opened by open(path): create_empty() and
     // open_from_memory() clear that default path (pass the path explicitly). save(new_path) does not change
     // the default path: after open("A") and save("B"), a subsequent save() overwrites A, not B.
+    // Saving is transactional with respect to in-memory state: if the archive cannot be written
+    // (locked target file, disk/flush/rename failure), the mutations performed by the failed save
+    // (TOC refresh, resource purge) are rolled back to the state at the moment save() was called
+    // (not to the last successful save). A failed save invalidates every existing wrapper handle
+    // (Paragraph, Table, HeaderFooter, ...) — check is_valid() or re-acquire them after a failure.
     bool save(const std::filesystem::path& file_path = {});
     bool save_to_memory(std::vector<std::byte>& out_buffer);
     bool save_to_memory(std::vector<std::uint8_t>& out_buffer);
@@ -406,7 +411,11 @@ public:
     // {{image:key}} image placeholders, then global replacements. Template blocks are processed
     // inside content controls (w:sdt/w:sdtContent) as well, and an SDT is cloned/removed as a whole
     // when it is part of a block. Cloned rows/blocks receive fresh DrawingML, bookmark, and SDT IDs
-    // and are protected from second-order expansion of global replacements
+    // and are protected from second-order expansion of global replacements.
+    // Limitation: nested paragraph loops over the SAME collection name are not supported (the
+    // inner loop re-iterates the same collection and outer-row substitution is not scoped);
+    // use distinct collection names for nested loops. Placeholders whose key is missing from a
+    // row stay literal in the output.
     std::size_t render_document(const TemplateContext& context);
 
     // Paragraph support (navigation, positional insertion before/after, and removal)

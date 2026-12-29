@@ -105,7 +105,7 @@ concept TagRanker = std::regular_invocable<Fn, const char*> &&
         return (scaled > 0.0) ? max_allowed : min_allowed;
     }
     const double clamped = std::clamp(scaled, static_cast<double>(min_allowed), static_cast<double>(max_allowed));
-    return static_cast<long long>(std::llround(clamped));
+    return std::llround(clamped);
 }
 
 // Conversion of ECMA-376 units of measure
