@@ -395,12 +395,14 @@ struct Document::Impl {
     int m_next_footnote_id = 1;
     int m_next_endnote_id = 1;
     int m_next_comment_id = 1;
+    int m_next_revision_id = 1;
     // Hints for the linear search of a free ID when the counter is saturated
     mutable std::size_t m_sat_docpr_hint = 100;
     mutable int m_sat_bookmark_hint = 1;
     mutable int m_sat_footnote_hint = 1;
     mutable int m_sat_endnote_hint = 1;
     mutable int m_sat_comment_hint = 1;
+    mutable int m_sat_revision_hint = 1;
     bool m_different_odd_even = false;
 
     // ==== Transactional save: lazy, copy-on-write snapshots ====

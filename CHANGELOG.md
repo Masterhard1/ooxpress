@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Tracked Changes (Revisions)**:
+  - **Authoring**: `Paragraph::add_tracked_insertion()` (`<w:ins>` with `w:author`/`w:date`/unique `w:id`), `Paragraph::add_tracked_deletion()` (`<w:del>` with `<w:delText>`), `Paragraph::replace_text_tracked()` / `Paragraph::delete_text_tracked()` (marks existing paragraph text — including text split across runs or containing line breaks/tabs — as `<w:del>` followed by `<w:ins>` with the replacement, splitting runs at match boundaries and preserving run formatting; hyperlinks, drawings, OMML formulas, and fields are treated as opaque and never modified), `TextRun::set_style_tracked()` (`<w:rPrChange>` records the previous run properties), `Paragraph::set_alignment_tracked()` / `Paragraph::set_spacing_tracked()` (`<w:pPrChange>`), and `Paragraph::delete_paragraph_tracked()` (wraps the paragraph content in `<w:del>` with `<w:delText>` and records the paragraph mark deletion in `<w:pPr><w:rPr><w:del .../></w:rPr></w:pPr>`). Author and date are supplied via `TrackedChangeOptions`; the default author is `"ooxpress"` and the default date is the current UTC time.
+  - **Inspection**: `Paragraph::revisions()` and `Document::revisions()` return `RevisionInfo` records (`id`, `kind`, `author`, `date_iso8601`, `text`, `paragraph_mark`) covering `w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`, `w:rPrChange`, `w:pPrChange`, and paragraph-mark revisions across the body, headers/footers, footnotes, endnotes, and comments.
+  - **Resolution**: `Document::accept_revision(id)` / `Document::reject_revision(id)` resolve a single revision by `w:id` (accepting keeps `<w:ins>`/`<w:moveTo>` content and removes `<w:del>`/`<w:moveFrom>`, rejecting restores deleted content by converting `<w:delText>` back to `<w:t>`, format-change accept/reject keeps or restores the recorded properties; paragraph-mark revisions merge the paragraph into the next one with the same paragraph-mark semantics as Word). `Document::accept_all_revisions()` / `Document::reject_all_revisions()` resolve every revision without touching comments. `Document::next_revision_id()` allocates unique revision ids (the counter is restored from the loaded parts on `open`).
+  - `tests/test_tracked_changes.cpp`: coverage for authoring, inspection, accept/reject (single and whole-document), paragraph-mark merge, headers/tables, save/reopen round-trip, and error paths.
+
 ## [0.1.4-alpha] — 2026-12-29
 
 ### Added

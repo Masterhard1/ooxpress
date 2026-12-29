@@ -251,6 +251,8 @@ set(OOXPRESS_SOURCES
 
         src/document_accessibility.cpp
 
+        src/document_revisions.cpp
+
         src/document_save.cpp
 
         src/detail/document_impl.hpp
@@ -695,6 +697,8 @@ if(OOXPRESS_BUILD_TESTS)
             test_regressions_8
 
             test_v014_features
+
+            test_tracked_changes
 
     )
 

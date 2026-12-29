@@ -51,6 +51,11 @@ public:
     [[nodiscard]] TextStyle get_style() const { return style(); }
     void set_style(const TextStyle& style);
 
+    // Tracked formatting change: records the current run properties in <w:rPrChange> (with
+    // w:author / w:date / unique w:id) and applies `style`. Accepting the revision keeps the new
+    // formatting, rejecting restores the recorded properties
+    void set_style_tracked(const TextStyle& style, const TrackedChangeOptions& options = {});
+
     // Named character style from word/styles.xml (<w:rStyle w:val="..."/>)
     [[nodiscard]] std::string style_id() const;
     void set_style_id(std::string_view id);

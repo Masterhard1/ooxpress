@@ -6,7 +6,7 @@ This document explains how `ooxpress` works internally: the in-memory document m
 load and save pipelines, garbage collection of OPC resources, caching, text and template
 processing, table geometry, security hardening, and the invariants that keep everything
 consistent. It is the companion to the user-facing [README](../README.md) and describes the
-implementation as of `0.1.4-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
+implementation as of `0.1.4-alpha` plus the unreleased tracked-changes work (see [`CHANGELOG.md`](../CHANGELOG.md)).
 
 ## Table of Contents
 
@@ -27,6 +27,7 @@ implementation as of `0.1.4-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
 15. [Security and Robustness](#15-security-and-robustness)
 16. [Error Handling and Thread Safety](#16-error-handling-and-thread-safety)
 17. [Invariants Checklist for Contributors](#17-invariants-checklist-for-contributors)
+18. [Tracked Changes (Revisions)](#18-tracked-changes-revisions)
 
 ---
 
@@ -63,6 +64,7 @@ ECMA-376 (WordprocessingML / DrawingML / OMML) level. It has no external depende
 | Content | `src/document_content.cpp` | Hyperlinks, bookmarks, images (insert/extract) |
 | Charts/objects | `src/document_charts.cpp` | Charts + embedded workbook, shapes, text boxes, equations, symbols |
 | Accessibility | `src/document_accessibility.cpp` | Read-only accessibility audit (`Document::check_accessibility`) |
+| Revisions | `src/document_revisions.cpp` | Tracked changes: authoring (`w:ins`/`w:del`/`w:rPrChange`/`w:pPrChange`), inspection, accept/reject |
 | Styling | `src/document_styling.cpp` | Styles, heading resolution, numbering, page color, watermarks |
 | Notes | `src/document_notes.cpp` | Footnotes, endnotes, comments, revision/comment stripping |
 | TOC/cover | `src/document_toc.cpp` | Cover page generation, TOC field creation and refresh |
@@ -1680,3 +1682,87 @@ Use this checklist whenever you change code.
 8. **Preserve round-trip data.** Unknown archive entries are passed through; relationships
    and content types must be upserted with collision-free ids; deleted parts must be added
    to `m_removed_archive_files` (lowercase) and their content-type overrides removed.
+
+---
+
+## 18. Tracked Changes (Revisions)
+
+Tracked changes live in the DOM as standard WordprocessingML revision elements; revision
+ids (`w:id`) are allocated by `Document::next_revision_id()` (the counter is restored from
+the maximum observed `w:id` over all revision elements when a document is loaded). Dates
+default to `current_iso8601_utc()` when `TrackedChangeOptions::date_iso8601` is empty and
+the author falls back to `"ooxpress"`.
+
+### 18.1 Authoring
+
+* `Paragraph::add_tracked_insertion(text, style, options)` appends
+  `<w:ins w:id w:author w:date><w:r>…</w:r></w:ins>` using the regular `TextRun::set_text`
+  / `set_style` rules (embedded NUL is rejected before any DOM mutation).
+* `Paragraph::add_tracked_deletion(text, style, options)` appends
+  `<w:del …><w:r><w:rPr>…</w:rPr><w:delText>…</w:delText></w:r></w:del>`: after writing
+  the run text every `<w:t>` inside is renamed to `<w:delText>` (keeping `xml:space`).
+  Deleted content is excluded from `Paragraph::text()` / `Document::get_text()`.
+* `Paragraph::replace_text_tracked(text, replacement, options, replacement_style)`:
+  1. Builds the paragraph virtual visible text and a map of direct `w:r` runs. A run is
+     eligible when its children are only `w:rPr` plus `w:t`, `w:br` (textWrapping or no
+     type), `w:cr`, or `w:tab`; text from any other child (hyperlinks, `w:sdt`, drawings,
+     symbols, page/column breaks, OMML formulas, fields) is recorded as an opaque span.
+  2. Searches the virtual text for exact non-overlapping occurrences of `text` (from a
+     monotonically advancing offset); occurrences that overlap an opaque span are skipped.
+  3. Applies one occurrence per pass (the map is rebuilt after each pass, so several
+     occurrences in the same run never invalidate pointers): `prefix run` (content before
+     the match in the first matched run), `<w:del>` containing one `<w:r>` per matched
+     piece with cloned `w:rPr` and `<w:delText>` text (break/tab nodes are copied),
+     `<w:ins>` with the replacement (`replacement_style` if non-empty, otherwise the first
+     matched run's `w:rPr`; omitted for an empty replacement), and `suffix run`. The
+     original matched runs are tombstoned with `anchor_retire_subtree()` and removed.
+  4. A replacement containing an embedded NUL records `InvalidArgument` and returns 0.
+  `delete_text_tracked()` is `replace_text_tracked(text, "")`.
+* `TextRun::set_style_tracked(style, options)` snapshots the current `w:rPr` children
+  (excluding an old `w:rPrChange`), applies `set_style(style)`, and appends
+  `<w:rPrChange w:id w:author w:date><w:rPr>old properties</w:rPr></w:rPrChange>` (sorted
+  last by `sort_rPr`).
+* `Paragraph::set_alignment_tracked()` / `set_spacing_tracked()` snapshot the current
+  `w:pPr` base properties (excluding `w:rPr`, `w:sectPr`, old `w:pPrChange`), apply the
+  setter, append `<w:pPrChange …><w:pPr>old properties</w:pPr></w:pPrChange>` and sort
+  `pPr`.
+* `Paragraph::delete_paragraph_tracked(options)` recursively wraps direct `w:r` runs
+  (including runs inside `w:hyperlink`, `w:smartTag`, `w:fldSimple`, `w:sdtContent`,
+  `w:ins`, `w:moveTo`, where the schema allows `w:del` inside the container) into
+  `<w:del>` elements with cloned run properties and `<w:delText>`, and records the
+  paragraph mark deletion as `<w:pPr><w:rPr><w:del w:id w:author w:date/></w:rPr></w:pPr>`
+  (the `w:rPr` child order is normalized by `sort_rPr`, which ranks `w:ins`/`w:del`/
+  `w:moveFrom`/`w:moveTo` before the run properties). Returns false if the paragraph mark
+  is already deleted.
+
+### 18.2 Inspection
+
+`Paragraph::revisions()` and `Document::revisions()` walk the DOM iteratively
+(skipping `w:txbxContent`, `w:drawing`, `w:pict` and not descending into revision elements)
+and return `RevisionInfo` for every `w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`,
+`w:rPrChange`, and `w:pPrChange`. `w:ins`/`w:del`/`w:moveFrom`/`w:moveTo` with parent
+`w:rPr` and grandparent `w:pPr` are reported with `paragraph_mark = true` and empty text;
+run-level revisions concatenate descendant `w:t`/`w:delText` text; table row/cell revision
+markers (`w:trPr`/`w:tcPr` children) are ignored. `Document::revisions()` covers the body,
+each unique header/footer part, footnotes, endnotes, and comments.
+
+### 18.3 Accept and reject
+
+`accept_revision(id)` / `reject_revision(id)` locate the first revision element with the
+given `w:id` across the same roots and apply Word semantics:
+
+| Element | Accept | Reject |
+| :--- | :--- | :--- |
+| `w:ins`, `w:moveTo` (run level) | Unwrap children (moved out with `insert_move_before`), retire and remove wrapper | Retire and remove the subtree |
+| `w:del`, `w:moveFrom` (run level) | Retire and remove the subtree | Convert every `<w:delText>` back to `<w:t>`, unwrap children, remove wrapper |
+| `w:del` in `w:pPr/w:rPr` (paragraph mark) | Remove marker and merge the paragraph into the next `w:p` (content moved after the next paragraph's `w:pPr`; the emptied paragraph is retired and removed) | Remove marker (paragraph stays) |
+| `w:ins` in `w:pPr/w:rPr` (paragraph mark) | Remove marker (paragraph break becomes permanent) | Remove marker and merge the paragraph into the next `w:p` |
+| `w:rPrChange` | Remove the element | Restore the recorded `<w:rPr>` children into the parent `w:rPr` and sort |
+| `w:pPrChange` | Remove the element | Restore the recorded base `<w:pPr>` children (keeping `w:rPr`/`w:sectPr`) and sort |
+
+Removed nodes are tombstoned so existing wrappers become invalid; unwrapped children keep
+their wrappers valid. DOM caches are invalidated after every change. `accept_all_revisions()`
+and `reject_all_revisions()` collect all current revision ids and resolve them in passes
+(up to 256) until no revision remains or a pass makes no progress; comments are untouched.
+`accept_all_revisions_and_strip_comments()` keeps its previous sanitization behavior
+(`w:ins` unwrapped, `w:del` removed, comments part deleted).

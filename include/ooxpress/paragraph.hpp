@@ -204,6 +204,48 @@ public:
 
     // Left, right, and first-line indents (in points)
     void set_indent(double left_pt, double right_pt = 0.0, double first_line_pt = 0.0);
+
+    // ---- Tracked changes (revisions) ----
+    // Append a tracked insertion: <w:ins w:id w:author w:date><w:r>...</w:r></w:ins>.
+    // The returned TextRun wraps the inserted run. Text rules are the same as for add_run()
+    // (an embedded '\0' rejects the call without creating nodes)
+    TextRun add_tracked_insertion(std::string_view text,
+                                  const TextStyle& style = {},
+                                  const TrackedChangeOptions& options = {});
+    // Append a tracked deletion: <w:del ...><w:r><w:delText>...</w:delText></w:r></w:del>.
+    // Deleted content is not part of Paragraph::text() (same as deleted content from Word)
+    TextRun add_tracked_deletion(std::string_view text,
+                                 const TextStyle& style = {},
+                                 const TrackedChangeOptions& options = {});
+
+    // Marks every exact occurrence of `text` in the paragraph's visible text as a tracked
+    // replacement: the matched content (plain text runs; matches touching hyperlinks, drawings,
+    // OMML formulas, or fields are left unchanged) moves into <w:del> with <w:delText>, followed
+    // by <w:ins> with `replacement` (no w:ins is created when replacement is empty). Matched runs
+    // are split at match boundaries; the replacement inherits the first matched run's formatting
+    // unless replacement_style is non-empty. Returns the number of replacements performed.
+    // A replacement containing '\0' is rejected with ErrorCode::InvalidArgument (returns 0)
+    std::size_t replace_text_tracked(std::string_view text,
+                                     std::string_view replacement,
+                                     const TrackedChangeOptions& options = {},
+                                     const TextStyle& replacement_style = {});
+    // Tracked deletion of every exact occurrence of `text` (replace_text_tracked(text, ""))
+    std::size_t delete_text_tracked(std::string_view text,
+                                    const TrackedChangeOptions& options = {});
+
+    // Tracked paragraph formatting changes: the previous properties are stored in <w:pPrChange>
+    void set_alignment_tracked(Alignment align, const TrackedChangeOptions& options = {});
+    void set_spacing_tracked(double before_pt, double after_pt, double line_multiplier = 1.15,
+                             const TrackedChangeOptions& options = {});
+
+    // Marks the whole paragraph as tracked-deleted: all content runs are wrapped into <w:del>
+    // with <w:delText>, and the paragraph mark receives <w:pPr><w:rPr><w:del .../></w:rPr></w:pPr>.
+    // Returns false for an invalid paragraph or when the paragraph mark is already deleted
+    bool delete_paragraph_tracked(const TrackedChangeOptions& options = {});
+
+    // Tracked changes inside this paragraph: w:ins/w:del/w:moveFrom/w:moveTo (runs and the
+    // paragraph mark in w:pPr/w:rPr), w:rPrChange and w:pPrChange
+    [[nodiscard]] std::vector<RevisionInfo> revisions() const;
 };
 
 OOXPRESS_SUPPRESS_C4251_POP

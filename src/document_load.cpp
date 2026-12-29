@@ -261,11 +261,13 @@ void Document::Impl::reset_state() {
     m_next_footnote_id = 1;
     m_next_endnote_id = 1;
     m_next_comment_id = 1;
+    m_next_revision_id = 1;
     m_sat_docpr_hint = 100;
     m_sat_bookmark_hint = 1;
     m_sat_footnote_hint = 1;
     m_sat_endnote_hint = 1;
     m_sat_comment_hint = 1;
+    m_sat_revision_hint = 1;
     m_different_odd_even = false;
 }
 
@@ -521,6 +523,9 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
             } else if (name == "wp:docPr" || name == "pic:cNvPr") {
                 const std::size_t did = cur.attribute("id").as_ullong(0);
                 advance_docpr_id_counter(m_next_docpr_id, did);
+            } else if (name == "w:ins" || name == "w:del" || name == "w:moveFrom" || name == "w:moveTo" ||
+                       name == "w:rPrChange" || name == "w:pPrChange") {
+                advance_int_id_counter(m_next_revision_id, cur.attribute("w:id").as_int(0));
             } else if (name == "w:headerReference" || name == "w:footerReference") {
                 std::string_view rid = cur.attribute("r:id").as_string();
                 if (!rid.empty()) {

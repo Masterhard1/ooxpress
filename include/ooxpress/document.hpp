@@ -200,12 +200,14 @@ public:
     // is automatically reset when the document is reopened and in ~Document())
     [[nodiscard]] detail::DocumentAnchor self_anchor() const noexcept;
 
-    // Generators of unique identifiers for graphic objects, bookmarks, footnotes, and comments
+    // Generators of unique identifiers for graphic objects, bookmarks, footnotes, comments,
+    // and tracked changes (w:id inside w:ins/w:del/w:rPrChange/w:pPrChange/...)
     [[nodiscard]] std::size_t next_docpr_id() noexcept;
     [[nodiscard]] int next_bookmark_id() noexcept;
     [[nodiscard]] int next_footnote_id() noexcept;
     [[nodiscard]] int next_endnote_id() noexcept;
     [[nodiscard]] int next_comment_id() noexcept;
+    [[nodiscard]] int next_revision_id() noexcept;
 
     // Lists (word/numbering.xml): guarantees that a list definition of the required type exists
     // and returns a numId for w:numPr. Uses an existing definition of a suitable type
@@ -363,6 +365,21 @@ public:
     // (word/comments.xml, relationships, and references to them). Traverses the document body, headers/footers,
     // footnotes, and endnotes
     void accept_all_revisions_and_strip_comments();
+
+    // ---- Tracked changes (revisions) ----
+    // All tracked changes in the document: body, headers/footers, footnotes, endnotes, comments
+    [[nodiscard]] std::vector<RevisionInfo> revisions() const;
+    // Accepts one revision by w:id: w:ins/w:moveTo content is kept and unwrapped, w:del/w:moveFrom
+    // content is removed, format changes keep the new formatting; accepting a deleted paragraph
+    // mark merges the paragraph into the next one. Returns false if the id is not found
+    bool accept_revision(int id);
+    // Rejects one revision by w:id: w:ins/w:moveTo content is removed, w:del/w:moveFrom content is
+    // restored (w:delText becomes w:t), format changes restore the previous formatting; rejecting an
+    // inserted paragraph mark merges the paragraph into the next one. Returns false if not found
+    bool reject_revision(int id);
+    // Accepts/rejects every tracked change in the document (comments are not touched)
+    void accept_all_revisions();
+    void reject_all_revisions();
 
     // Page background color control
     void set_page_color(std::string_view hex_color);

@@ -419,6 +419,32 @@ struct BookmarkInfo {
     std::string name;
 };
 
+// Author and date metadata for authoring tracked changes (revisions)
+struct TrackedChangeOptions {
+    std::string author = "ooxpress"; // w:author; empty falls back to "ooxpress"
+    std::string date_iso8601;        // w:date; empty — current UTC time (ISO 8601)
+};
+
+// Kind of a tracked change (revision)
+enum class RevisionKind {
+    Insert,               // <w:ins>: inserted runs / paragraph mark
+    Delete,               // <w:del>: deleted runs with <w:delText> / deleted paragraph mark
+    MoveFrom,             // <w:moveFrom>
+    MoveTo,               // <w:moveTo>
+    RunFormatChange,      // <w:rPrChange>
+    ParagraphFormatChange // <w:pPrChange>
+};
+
+// Description of a tracked change found by Paragraph::revisions() / Document::revisions()
+struct RevisionInfo {
+    int id = 0;                    // w:id used to accept or reject this revision
+    RevisionKind kind = RevisionKind::Insert;
+    std::string author;            // w:author
+    std::string date_iso8601;      // w:date
+    std::string text;              // affected text (w:t / w:delText); empty for format changes and marks
+    bool paragraph_mark = false;   // true for w:ins/w:del/w:moveFrom/w:moveTo inside w:pPr/w:rPr
+};
+
 // Header and footer types
 enum class HeaderFooterType {
     Default,   // Default header/footer for all pages
