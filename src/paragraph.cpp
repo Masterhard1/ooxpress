@@ -533,6 +533,7 @@ bool Paragraph::remove_run(const TextRun& run) {
             grand.remove_child(parent);
         }
     }
+    if (removed) invalidate_comment_cache(document());
     return removed;
 }
 
@@ -560,6 +561,8 @@ void Paragraph::set_text(std::string_view text, const TextStyle& style) {
             retire_child(c);
         }
     }
+    // Comment range/reference markers of the paragraph were removed together with the content
+    invalidate_comment_cache(document());
     add_run(text, style);
 }
 

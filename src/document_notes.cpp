@@ -81,7 +81,219 @@ void sanitize_revisions_and_comments_in_node(pugi::xml_node parent,
     }
 }
 
+// ---- Threaded comments helpers (word/commentsExtended.xml, w15:commentsEx) ----
+
+[[nodiscard]] pugi::xml_node find_element_doc_root(const pugi::xml_document& doc) {
+    for (pugi::xml_node n = doc.first_child(); n; n = n.next_sibling()) {
+        if (n.type() == pugi::node_element) return n;
+    }
+    return pugi::xml_node{};
+}
+
+[[nodiscard]] std::string local_attr_value(pugi::xml_node node, std::string_view local) {
+    if (!node) return {};
+    for (pugi::xml_attribute a = node.first_attribute(); a; a = a.next_attribute()) {
+        if (local_name(a.name()) == local) return a.as_string();
+    }
+    return {};
+}
+
+[[nodiscard]] bool attr_truthy(pugi::xml_attribute attr) {
+    if (!attr) return false;
+    const std::string_view v = attr.as_string();
+    return v == "1" || ascii_iequals(v, "true") || ascii_iequals(v, "on");
+}
+
+template <typename ImplT>
+[[nodiscard]] std::string generate_unique_para_id(ImplT& impl) {
+    if (!impl.m_used_para_ids_ready) {
+        auto scan = [&](pugi::xml_node root) {
+            if (!root) return;
+            for_each_descendant(root, [&](pugi::xml_node cur) {
+                for (pugi::xml_attribute a = cur.first_attribute(); a; a = a.next_attribute()) {
+                    if (local_name(a.name()) == "paraId") {
+                        const std::string_view value = a.as_string();
+                        if (!value.empty()) impl.m_used_para_ids.insert(ascii_lower_key(value));
+                        break;
+                    }
+                }
+            });
+        };
+        scan(find_element_doc_root(impl.m_comments_doc));
+        scan(find_element_doc_root(impl.m_comments_extended_doc));
+        impl.m_used_para_ids_ready = true;
+    }
+    for (int attempt = 0; attempt < 100000; ++attempt) {
+        const std::uint32_t value = impl.m_next_para_id++;
+        if (value == 0 || value == 0x7FFFFFFFU) continue;
+        const std::string hex = std::format("{:08X}", value);
+        if (impl.m_used_para_ids.insert(ascii_lower_key(hex)).second) return hex;
+    }
+    // Last resort: deterministic scan of the remaining upper range for a free value
+    for (std::uint32_t value = 0x2B000000U; value != 0; ++value) {
+        if (value == 0x7FFFFFFFU) continue;
+        const std::string hex = std::format("{:08X}", value);
+        if (impl.m_used_para_ids.insert(ascii_lower_key(hex)).second) {
+            impl.m_next_para_id = value + 1;
+            return hex;
+        }
+    }
+    return "2AFFFFFF";
+}
+
+[[nodiscard]] std::string comment_last_para_id(pugi::xml_node comment) {
+    if (!comment) return {};
+    pugi::xml_node last_p;
+    for (pugi::xml_node p : comment.children("w:p")) last_p = p;
+    if (!last_p) return {};
+    return local_attr_value(last_p, "paraId");
+}
+
+// Fallback for foreign comments that carry paraId only on an earlier paragraph
+[[nodiscard]] std::string comment_any_para_id(pugi::xml_node comment) {
+    std::string pid = comment_last_para_id(comment);
+    if (!pid.empty()) return pid;
+    for (pugi::xml_node p : comment.children("w:p")) {
+        pid = local_attr_value(p, "paraId");
+        if (!pid.empty()) break;
+    }
+    return pid;
+}
+
+template <typename ImplT>
+[[nodiscard]] std::string ensure_comment_para_id(ImplT& impl, pugi::xml_node comment) {
+    if (!comment) return {};
+    pugi::xml_node last_p;
+    for (pugi::xml_node p : comment.children("w:p")) last_p = p;
+    if (!last_p) last_p = comment.append_child("w:p");
+    for (pugi::xml_attribute a = last_p.first_attribute(); a; a = a.next_attribute()) {
+        if (local_name(a.name()) == "paraId") {
+            const std::string value = a.as_string();
+            if (!value.empty()) return value;
+        }
+    }
+    if (pugi::xml_node root = find_element_doc_root(impl.m_comments_doc)) {
+        if (!root.attribute("xmlns:w14")) {
+            root.append_attribute("xmlns:w14") = "http://schemas.microsoft.com/office/word/2010/wordml";
+        }
+    }
+    const std::string hex = generate_unique_para_id(impl);
+    last_p.append_attribute("w14:paraId") = hex.c_str();
+    if (impl.m_comment_cache.ready) {
+        const int id = comment.attribute("w:id").as_int(-1);
+        if (id >= 0) impl.m_comment_cache.para_to_comment.emplace(hex, id);
+    }
+    return hex;
+}
+
+template <typename ImplT>
+[[nodiscard]] pugi::xml_node find_comment_ex(ImplT& impl, std::string_view para_id) {
+    if (!impl.m_has_comments_extended_doc || para_id.empty()) return {};
+    impl.ensure_comment_cache();
+    const auto it = impl.m_comment_cache.ex_by_para.find(std::string(para_id));
+    return it == impl.m_comment_cache.ex_by_para.end() ? pugi::xml_node{} : it->second;
+}
+
+template <typename ImplT>
+[[nodiscard]] pugi::xml_node ensure_comment_ex(ImplT& impl, pugi::xml_node comment, std::string& out_para_id) {
+    impl.ensure_comments_extended_initialized();
+    out_para_id = ensure_comment_para_id(impl, comment);
+    if (pugi::xml_node existing = find_comment_ex(impl, out_para_id)) return existing;
+    pugi::xml_node root = find_element_doc_root(impl.m_comments_extended_doc);
+    if (!root) return {};
+    pugi::xml_node ex = root.append_child("w15:commentEx");
+    ex.append_attribute("w15:paraId") = out_para_id.c_str();
+    ex.append_attribute("w15:done") = "0";
+    if (impl.m_comment_cache.ready) {
+        impl.m_comment_cache.ex_by_para[out_para_id] = ex;
+        impl.m_comment_cache.done_of[out_para_id] = false;
+    }
+    return ex;
+}
+
+template <typename ImplT>
+[[nodiscard]] pugi::xml_node find_comment_node(ImplT& impl, int id) {
+    if (!impl.m_has_comments_doc) return {};
+    impl.ensure_comment_cache();
+    const auto it = impl.m_comment_cache.comment_by_id.find(id);
+    return it == impl.m_comment_cache.comment_by_id.end() ? pugi::xml_node{} : it->second;
+}
+
+template <typename CacheT>
+[[nodiscard]] std::string thread_root_para(const CacheT& cache, std::string para) {
+    for (int guard = 0; guard < 64 && !para.empty(); ++guard) {
+        auto it = cache.parent_of.find(para);
+        if (it == cache.parent_of.end() || it->second.empty() || it->second == para) break;
+        para = it->second;
+    }
+    return para;
+}
+
+template <typename ImplT>
+[[nodiscard]] pugi::xml_node find_reference_paragraph(ImplT& impl, int comment_id) {
+    impl.ensure_comment_cache();
+    const auto it = impl.m_comment_cache.ref_paragraph_by_comment.find(comment_id);
+    return it == impl.m_comment_cache.ref_paragraph_by_comment.end() ? pugi::xml_node{} : it->second;
+}
+
 } // namespace
+
+// Builds the comments threading index once: comment nodes by id, paraId -> comment id,
+// commentsExtended entries (paraId -> node, parent of, done), and the anchor paragraph of
+// every comment reference across the body, headers/footers, footnotes and endnotes.
+void Document::Impl::ensure_comment_cache() const {
+    if (m_comment_cache.ready) return;
+    m_comment_cache = CommentCache{};
+    if (m_has_comments_doc) {
+        if (pugi::xml_node croot = find_element_doc_root(m_comments_doc)) {
+            for (pugi::xml_node cm : croot.children("w:comment")) {
+                const int id = cm.attribute("w:id").as_int(-1);
+                if (id < 0) continue;
+                m_comment_cache.comment_by_id.emplace(id, cm);
+                const std::string pid = comment_any_para_id(cm);
+                if (!pid.empty()) m_comment_cache.para_to_comment.emplace(pid, id);
+            }
+        }
+    }
+    if (m_has_comments_extended_doc) {
+        if (pugi::xml_node eroot = find_element_doc_root(m_comments_extended_doc)) {
+            for (pugi::xml_node child : eroot.children()) {
+                if (local_name(child.name()) != "commentEx") continue;
+                const std::string para = local_attr_value(child, "paraId");
+                if (para.empty()) continue;
+                m_comment_cache.ex_by_para.emplace(para, child);
+                const std::string parent = local_attr_value(child, "paraIdParent");
+                if (!parent.empty()) m_comment_cache.parent_of[para] = parent;
+                bool done = false;
+                for (pugi::xml_attribute a = child.first_attribute(); a; a = a.next_attribute()) {
+                    if (local_name(a.name()) == "done") {
+                        done = attr_truthy(a);
+                        break;
+                    }
+                }
+                m_comment_cache.done_of[para] = done;
+            }
+        }
+    }
+    auto scan_refs = [&](pugi::xml_node root) {
+        if (!root) return;
+        for_each_descendant(root, [&](pugi::xml_node cur) {
+            if (std::strcmp(cur.name(), "w:commentReference") != 0) return;
+            const int id = cur.attribute("w:id").as_int(-1);
+            if (id < 0 || m_comment_cache.ref_paragraph_by_comment.contains(id)) return;
+            pugi::xml_node p = cur.parent();
+            while (p && std::strcmp(p.name(), "w:p") != 0) p = p.parent();
+            if (p) m_comment_cache.ref_paragraph_by_comment.emplace(id, p);
+        });
+    };
+    scan_refs(m_body);
+    for (const auto& hf : m_header_footers) {
+        if (hf.xml_doc) scan_refs(find_element_doc_root(*hf.xml_doc));
+    }
+    if (m_has_footnotes_doc) scan_refs(find_element_doc_root(m_footnotes_doc));
+    if (m_has_endnotes_doc) scan_refs(find_element_doc_root(m_endnotes_doc));
+    m_comment_cache.ready = true;
+}
 
 void Document::Impl::ensure_footnotes_initialized() {
     if (m_has_footnotes_doc && m_footnotes_doc.child("w:footnotes")) return;
@@ -143,6 +355,29 @@ void Document::Impl::ensure_comments_initialized() {
     ensure_part_root_namespaces(root);
 
     m_has_comments_doc = true;
+    if (m_comment_cache.ready) {
+        m_comment_cache.comment_by_id.clear();
+        m_comment_cache.para_to_comment.clear();
+        m_comment_cache.ref_paragraph_by_comment.clear();
+    }
+}
+
+void Document::Impl::ensure_comments_extended_initialized() {
+    if (m_has_comments_extended_doc && m_comments_extended_doc.child("w15:commentsEx")) return;
+    m_comments_extended_doc.reset();
+    pugi::xml_node decl = m_comments_extended_doc.prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+    decl.append_attribute("standalone") = "yes";
+
+    pugi::xml_node root = m_comments_extended_doc.append_child("w15:commentsEx");
+    root.append_attribute("xmlns:w15") = "http://schemas.microsoft.com/office/word/2012/wordml";
+    m_has_comments_extended_doc = true;
+    if (m_comment_cache.ready) {
+        m_comment_cache.ex_by_para.clear();
+        m_comment_cache.parent_of.clear();
+        m_comment_cache.done_of.clear();
+    }
 }
 
 int Document::add_footnote(Paragraph target_paragraph, std::string_view text, const TextStyle& style) {
@@ -283,13 +518,154 @@ int Document::add_comment(Paragraph target_paragraph,
 
     Paragraph cm_para(to_handle(cm.append_child("w:p")), self_anchor());
     cm_para.add_run(text);
+    if (m_impl->m_comment_cache.ready) {
+        m_impl->m_comment_cache.comment_by_id[id] = cm;
+        m_impl->m_comment_cache.ref_paragraph_by_comment[id] = p_node;
+    }
     return id;
+}
+
+int Document::add_comment_reply(int parent_comment_id,
+                                std::string_view text,
+                                std::string_view author,
+                                std::string_view initials,
+                                std::string_view date_iso8601) {
+    if (!m_impl || !m_impl->m_has_comments_doc) {
+        if (m_impl) m_impl->set_error(ErrorCode::InvalidArgument, "add_comment_reply: unknown parent comment");
+        return -1;
+    }
+    if (report_embedded_nul(text, m_impl->m_active_anchor)) return -1;
+    pugi::xml_node parent_cm = find_comment_node(*m_impl, parent_comment_id);
+    if (!parent_cm) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "add_comment_reply: unknown parent comment");
+        return -1;
+    }
+    // Validate the comments part BEFORE mutating the body: a failure here must not leave
+    // orphaned commentRangeStart/End/reference anchors in the anchor paragraph
+    pugi::xml_node comments_root = find_element_doc_root(m_impl->m_comments_doc);
+    if (!comments_root) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "add_comment_reply: comments part is empty");
+        return -1;
+    }
+
+    m_impl->ensure_comment_cache();
+    auto& cache = m_impl->m_comment_cache;
+    std::string parent_para = comment_last_para_id(parent_cm);
+    if (parent_para.empty()) parent_para = ensure_comment_para_id(*m_impl, parent_cm);
+    const std::string root_para = thread_root_para(cache, parent_para);
+    int root_id = parent_comment_id;
+    if (auto it = cache.para_to_comment.find(root_para); it != cache.para_to_comment.end()) {
+        root_id = it->second;
+    }
+    pugi::xml_node root_cm = (root_id == parent_comment_id) ? parent_cm : find_comment_node(*m_impl, root_id);
+    if (!root_cm) {
+        root_cm = parent_cm;
+        root_id = parent_comment_id;
+    }
+
+    // Reply anchor: same paragraph as the parent comment reference (fallback: thread root).
+    // The paragraph must still belong to a live part of this document: a removed paragraph
+    // would leave the reply anchors in a detached node and the comment would vanish on save
+    auto is_live_paragraph = [&](pugi::xml_node p) {
+        if (!p || std::strcmp(p.name(), "w:p") != 0) return false;
+        pugi::xml_node root = p.root();
+        if (root == m_impl->m_doc.root()) return true;
+        for (const auto& hf : m_impl->m_header_footers) {
+            if (hf.xml_doc && root == hf.xml_doc->root()) return true;
+        }
+        if (m_impl->m_has_footnotes_doc && root == m_impl->m_footnotes_doc.root()) return true;
+        if (m_impl->m_has_endnotes_doc && root == m_impl->m_endnotes_doc.root()) return true;
+        return false;
+    };
+    pugi::xml_node anchor_p = find_reference_paragraph(*m_impl, parent_comment_id);
+    if (!is_live_paragraph(anchor_p)) anchor_p = find_reference_paragraph(*m_impl, root_id);
+    if (!is_live_paragraph(anchor_p)) {
+        m_impl->set_error(ErrorCode::InvalidArgument, "add_comment_reply: parent comment has no anchor in the document");
+        return -1;
+    }
+
+    const int id = next_comment_id();
+    pugi::xml_node start_node = anchor_p.append_child("w:commentRangeStart");
+    ensure_attr(start_node, "w:id").set_value(id);
+    pugi::xml_node end_node = anchor_p.append_child("w:commentRangeEnd");
+    ensure_attr(end_node, "w:id").set_value(id);
+    pugi::xml_node ref_run = anchor_p.append_child("w:r");
+    ensure_attr(ref_run.append_child("w:commentReference"), "w:id").set_value(id);
+    cache.ref_paragraph_by_comment[id] = anchor_p;
+
+    pugi::xml_node cm = comments_root.append_child("w:comment");
+    ensure_attr(cm, "w:id").set_value(id);
+    set_attr_utf8(cm, "w:author", author);
+    set_attr_utf8(cm, "w:initials", initials);
+    const std::string iso_date = date_iso8601.empty() ? current_iso8601_utc() : std::string(date_iso8601);
+    set_attr_utf8(cm, "w:date", iso_date);
+    Paragraph cm_para(to_handle(cm.append_child("w:p")), self_anchor());
+    cm_para.add_run(text);
+    cache.comment_by_id[id] = cm;
+
+    m_impl->ensure_comments_extended_initialized();
+    std::string root_para_id;
+    (void)ensure_comment_ex(*m_impl, root_cm, root_para_id);
+    const std::string reply_para_id = ensure_comment_para_id(*m_impl, cm);
+    pugi::xml_node eroot = find_element_doc_root(m_impl->m_comments_extended_doc);
+    if (eroot) {
+        pugi::xml_node ex = eroot.append_child("w15:commentEx");
+        ex.append_attribute("w15:paraId") = reply_para_id.c_str();
+        ex.append_attribute("w15:paraIdParent") = root_para_id.c_str();
+        ex.append_attribute("w15:done") = "0";
+        cache.ex_by_para[reply_para_id] = ex;
+        cache.parent_of[reply_para_id] = root_para_id;
+        cache.done_of[reply_para_id] = false;
+    }
+    return id;
+}
+
+bool Document::set_comment_resolved(int comment_id, bool resolved) {
+    if (!m_impl || !m_impl->m_has_comments_doc) return false;
+    pugi::xml_node cm = find_comment_node(*m_impl, comment_id);
+    if (!cm) return false;
+    m_impl->ensure_comment_cache();
+    auto& cache = m_impl->m_comment_cache;
+    std::string para = comment_last_para_id(cm);
+    if (para.empty()) para = ensure_comment_para_id(*m_impl, cm);
+    const std::string root_para = thread_root_para(cache, para);
+    pugi::xml_node root_cm = cm;
+    int root_id = comment_id;
+    if (auto it = cache.para_to_comment.find(root_para); it != cache.para_to_comment.end()) {
+        root_id = it->second;
+    }
+    if (root_id != comment_id) {
+        if (pugi::xml_node found = find_comment_node(*m_impl, root_id)) root_cm = found;
+    }
+
+    std::string root_para_id;
+    pugi::xml_node ex = ensure_comment_ex(*m_impl, root_cm, root_para_id);
+    if (!ex) return false;
+    ensure_attr(ex, "w15:done").set_value(resolved ? "1" : "0");
+    cache.done_of[root_para_id] = resolved;
+    return true;
+}
+
+bool Document::is_comment_resolved(int comment_id) const {
+    if (!m_impl || !m_impl->m_has_comments_doc) return false;
+    const pugi::xml_node cm = find_comment_node(*m_impl, comment_id);
+    if (!cm) return false;
+    m_impl->ensure_comment_cache();
+    const auto& cache = m_impl->m_comment_cache;
+    const std::string para = comment_any_para_id(cm);
+    const std::string root_para = thread_root_para(cache, para);
+    if (auto it = cache.done_of.find(root_para); it != cache.done_of.end()) return it->second;
+    return false;
 }
 
 std::vector<CommentInfo> Document::comments() const {
     std::vector<CommentInfo> res;
     if (!m_impl || !m_impl->m_has_comments_doc) return res;
-    for (pugi::xml_node cm : m_impl->m_comments_doc.child("w:comments").children("w:comment")) {
+    m_impl->ensure_comment_cache();
+    const auto& cache = m_impl->m_comment_cache;
+    pugi::xml_node root = find_element_doc_root(m_impl->m_comments_doc);
+    if (!root) return res;
+    for (pugi::xml_node cm : root.children("w:comment")) {
         CommentInfo info;
         info.id = cm.attribute("w:id").as_int(0);
         info.author = cm.attribute("w:author").as_string();
@@ -298,6 +674,19 @@ std::vector<CommentInfo> Document::comments() const {
         for (pugi::xml_node p : cm.children("w:p")) {
             if (!info.text.empty()) info.text += '\n';
             info.text += Paragraph(to_handle(p), self_anchor()).text();
+        }
+        const std::string para = comment_any_para_id(cm);
+        if (!para.empty()) {
+            if (auto parent_it = cache.parent_of.find(para); parent_it != cache.parent_of.end()) {
+                if (auto id_it = cache.para_to_comment.find(parent_it->second);
+                    id_it != cache.para_to_comment.end()) {
+                    info.parent_id = id_it->second;
+                }
+            }
+            const std::string root_para = thread_root_para(cache, para);
+            if (auto done_it = cache.done_of.find(root_para); done_it != cache.done_of.end()) {
+                info.resolved = done_it->second;
+            }
         }
         res.push_back(std::move(info));
     }
@@ -340,17 +729,26 @@ void Document::accept_all_revisions_and_strip_comments() {
     }
     m_impl->m_comments_doc.reset();
     m_impl->m_has_comments_doc = false;
+    m_impl->m_comments_extended_doc.reset();
+    m_impl->m_has_comments_extended_doc = false;
+    m_impl->invalidate_comment_cache();
+    m_impl->m_used_para_ids.clear();
+    m_impl->m_used_para_ids_ready = false;
     m_impl->m_comments_rels.clear();
     m_impl->m_comments_rels_doc.reset();
     m_impl->m_removed_archive_files.insert("word/comments.xml");
     m_impl->m_removed_archive_files.insert("word/_rels/comments.xml.rels");
+    m_impl->m_removed_archive_files.insert("word/commentsExtended.xml");
+    m_impl->m_removed_archive_files.insert("word/commentsIds.xml");
+    m_impl->m_removed_archive_files.insert("word/commentsExtensible.xml");
 
     if (m_impl->m_has_rels_doc) {
         pugi::xml_node rels = find_child_by_local_name(m_impl->m_rels_doc, "Relationships");
         for (pugi::xml_node r = rels.first_child(); r;) {
             pugi::xml_node next = r.next_sibling();
             std::string_view type = r.attribute("Type").as_string();
-            if (type.ends_with("/comments")) {
+            if (type.ends_with("/comments") || type.ends_with("/commentsExtended") ||
+                type.ends_with("/commentsIds") || type.ends_with("/commentsExtensible")) {
                 rels.remove_child(r);
             }
             r = next;
@@ -360,7 +758,11 @@ void Document::accept_all_revisions_and_strip_comments() {
         pugi::xml_node types = find_child_by_local_name(m_impl->m_content_types_doc, "Types");
         for (pugi::xml_node o = types.first_child(); o;) {
             pugi::xml_node next = o.next_sibling();
-            if (ascii_iequals(o.attribute("PartName").as_string(), "/word/comments.xml")) {
+            const std::string_view part_name = o.attribute("PartName").as_string();
+            if (ascii_iequals(part_name, "/word/comments.xml") ||
+                ascii_iequals(part_name, "/word/commentsExtended.xml") ||
+                ascii_iequals(part_name, "/word/commentsIds.xml") ||
+                ascii_iequals(part_name, "/word/commentsExtensible.xml")) {
                 types.remove_child(o);
             }
             o = next;

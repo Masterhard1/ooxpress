@@ -49,13 +49,38 @@ struct TemplateRenderReport {
     [[nodiscard]] bool ok() const noexcept { return missing_keys == 0; }
 };
 
+// Hierarchical record for nested paragraph loops. `fields` provide {{key}} values in the
+// record scope; `children` maps a collection name to records iterated by a loop of that
+// name opened inside this record — including a loop that repeats the enclosing collection
+// name ({{#items}} ... {{#items}} ... {{/items}} ... {{/items}}).
+struct TemplateRecord {
+    std::unordered_map<std::string, std::string> fields;
+    std::unordered_map<std::string, std::vector<TemplateRecord>> children;
+};
+
+// Sub-template descriptor for the {{include:key}} placeholder: either a .docx path or an
+// in-memory package (`data` takes precedence when non-empty).
+struct TemplateSubDocument {
+    std::string path;
+    std::vector<std::uint8_t> data;
+};
+
 // Full template render pass (in addition to the legacy render_template overload):
 // - replacements: global {{key}} / $key / %key / @key substitution;
 // - table_blocks: {{#block}}...{{/block}} row cloning inside tables;
 // - paragraph_blocks: {{#block}}...{{/block}} block cloning of paragraphs outside tables;
-// - conditions: {{#if key}}...{{else}}...{{/if}} block conditionals (truthiness also falls back
-//   to replacements; "!key" negates the condition);
+// - nested_blocks: hierarchical collections for nested loops (including loops repeating the
+//   same collection name; see TemplateRecord); records of a loop scope shadow outer scopes
+//   and global replacements;
+// - conditions: {{#if key}}...{{else}}...{{/if}} conditionals at paragraph level and inline
+//   inside a paragraph ("Text {{#if vip}}...{{/if}} text", nestable); truthiness also falls
+//   back to the nearest loop row and replacements; "!key" / "not key" negates;
 // - images: {{image:key}} image placeholders;
+// - markdown_fragments / html_fragments: paragraph-level {{markdown:key}} / {{html:key}}
+//   placeholders replaced by the parsed fragment as native Word blocks (not re-expanded as
+//   template text);
+// - sub_templates: paragraph-level {{include:key}} replaced by the body of another DOCX
+//   rendered with the same context (recursion depth and include cycles are bounded);
 // - formatters inside braced placeholders: {{upper key}}, {{lower key}},
 //   {{date key "dd.MM.yyyy"}}, {{money key "RUB"}}, {{default key "fallback"}}
 //   (row fields are looked up first, then replacements by "key" or "{{key}}").
@@ -63,8 +88,12 @@ struct TemplateContext {
     std::unordered_map<std::string, std::string> replacements;
     std::unordered_map<std::string, std::vector<TemplateRowData>> table_blocks;
     std::unordered_map<std::string, std::vector<TemplateRowData>> paragraph_blocks;
+    std::unordered_map<std::string, std::vector<TemplateRecord>> nested_blocks;
     std::unordered_map<std::string, bool> conditions;
     std::unordered_map<std::string, TemplateImage> images;
+    std::unordered_map<std::string, std::string> markdown_fragments;
+    std::unordered_map<std::string, std::string> html_fragments;
+    std::unordered_map<std::string, TemplateSubDocument> sub_templates;
     MissingKeyPolicy missing_key_policy = MissingKeyPolicy::KeepLiteral;
 };
 
@@ -91,6 +120,13 @@ namespace detail {
 class TableStructureCache;
 TableStructureCache* table_structure_cache(Document* doc) noexcept;
 void invalidate_table_structure_cache(Document* doc) noexcept;
+// Drops the cached comment anchor paragraph handles of `doc` after body/table DOM removals
+// (not part of the public API)
+void invalidate_comment_cache(Document* doc) noexcept;
+
+// Internal helper used by document assembly (append/clone/split), template fragment
+// insertion, and compare; not part of the public API
+struct DocumentToolkit;
 
 // INTERNAL — not part of the public API, do not call from user code (L-8). These style helpers
 // exist only so Paragraph can resolve/create heading styles through word/styles.xml; they are
@@ -176,8 +212,10 @@ class OOXPRESS_API Document {
     // and cache invalidation on DOM mutations outside these methods
     friend detail::TableStructureCache* detail::table_structure_cache(Document*) noexcept;
     friend void detail::invalidate_table_structure_cache(Document*) noexcept;
+    friend void detail::invalidate_comment_cache(Document*) noexcept;
     friend int detail::resolve_style_heading_level(Document*, std::string_view) noexcept;
     friend std::string detail::ensure_heading_style_id(Document*, int);
+    friend struct detail::DocumentToolkit;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
@@ -360,6 +398,19 @@ public:
                     std::string_view author = "ooxpress",
                     std::string_view initials = "DL",
                     std::string_view date_iso8601 = "");
+    // Adds a reply to an existing comment thread. The reply is anchored next to the parent
+    // comment reference and linked through word/commentsExtended.xml (w15:paraIdParent).
+    // Returns the new comment id or -1 (unknown parent / invalid text / parent comment has no
+    // live anchor paragraph in the document -> InvalidArgument)
+    int add_comment_reply(int parent_comment_id,
+                          std::string_view text,
+                          std::string_view author = "ooxpress",
+                          std::string_view initials = "DL",
+                          std::string_view date_iso8601 = "");
+    // Marks a comment thread as resolved/unresolved (w15:commentEx/@w15:done in
+    // word/commentsExtended.xml). Returns false for an unknown comment id
+    bool set_comment_resolved(int comment_id, bool resolved = true);
+    [[nodiscard]] bool is_comment_resolved(int comment_id) const;
     [[nodiscard]] std::vector<CommentInfo> comments() const;
     // Accepts all revisions (<w:ins> is kept, <w:del> is removed) and completely deletes comments
     // (word/comments.xml, relationships, and references to them). Traverses the document body, headers/footers,
@@ -482,6 +533,72 @@ public:
     // substitutions, and unresolved placeholders (occurrence count and unique key names). The
     // document is still modified; use report.ok() (missing_keys == 0) for a strict CI check
     TemplateRenderReport render_document_report(const TemplateContext& context);
+
+    // ---- Document assembly ----
+    // Appends the body content of `other` to the end of this document. Copied blocks keep their
+    // formatting: missing styles are imported, list definitions are copied with remapped
+    // numId/abstractNumId, and images, charts, and external hyperlinks referenced by the
+    // appended blocks get fresh relationships and part names. Footnotes, endnotes, comments,
+    // and headers/footers of the source are not copied; their anchors are removed from the
+    // copied content. References whose relationship is not imported (an AppendOptions flag is
+    // disabled, or the source has no such relationship) are dropped from the copied content.
+    // Bookmark ranges and internal hyperlink anchors are remapped consistently across blocks.
+    // The source's trailing section properties are not copied.
+    bool append_document(const Document& other, const AppendOptions& options = {});
+    bool append_document(const std::filesystem::path& file_path, const AppendOptions& options = {});
+
+    // Splits the document by sections (w:sectPr, including inline section breaks) and returns
+    // one document per section. Each part contains the blocks of its section, the section
+    // properties (page size, orientation, margins, columns), imported styles/numbering/media,
+    // and the document properties. Header/footer references are not duplicated into the parts.
+    [[nodiscard]] std::vector<Document> split_by_sections() const;
+
+    // Deep, self-contained copy of the body content, styles, numbering, media, charts,
+    // hyperlinks, section properties, and document properties (headers/footers, notes,
+    // comments, and tracked-change/comment metadata are not cloned).
+    [[nodiscard]] Document clone() const;
+
+    // Compares original and modified documents and returns a new document built from
+    // `modified` whose body carries tracked changes (w:ins / w:del / w:rPrChange / w:pPrChange
+    // with author/date from CompareOptions::tracked) describing the differences. Accepting all
+    // revisions in the result yields the content of `modified` (trailing removed paragraphs
+    // and inserted or deleted tables are removed as well); rejecting all restores `original`.
+    // Equal blocks are kept; formatting-only differences between equal blocks are tracked as
+    // w:pPrChange (paragraph properties: alignment, spacing, style, list/numbering properties)
+    // and, for plain-text paragraphs, w:rPrChange on the modified runs (character formatting);
+    // equal tables are compared cell by cell for the same paragraph/run formatting changes.
+    // Changed paragraphs are paired and diffed at word level when their paragraph layout
+    // matches (property subtrees such as styles, alignment and run formatting are allowed;
+    // hyperlinks, fields, drawings, bookmarks and comment anchors fall back to block
+    // replacement); tables with the same row/cell structure are compared cell by cell,
+    // structural table changes mark every row with a row-level revision. The result carries
+    // the full package state of `modified` (headers/footers, footnotes/endnotes, comments,
+    // styles, numbering, media, charts, properties); run formatting changes inside non-plain
+    // paragraphs (hyperlinks, fields, drawings) and the paragraph-mark w:pPr/w:rPr are not
+    // tracked.
+    [[nodiscard]] static Document compare(const Document& original,
+                                          const Document& modified,
+                                          const CompareOptions& options = {});
+
+    // ---- Markdown / HTML import and export ----
+    // Converts a Markdown fragment (headings, paragraphs, bold/italic/strike/code,
+    // links, bulleted/numbered nested lists, GFM tables, fenced code blocks,
+    // blockquotes, horizontal rules) into native Word content appended to the body.
+    // Returns the number of created block elements (paragraphs and tables).
+    std::size_t append_markdown(std::string_view markdown, const MarkupOptions& options = {});
+    // Same for an HTML fragment (h1..h6, p, strong/b, em/i, u, s/del, code, pre, a href,
+    // ul/ol/li, table/tr/th/td, blockquote, hr, br, HTML entities).
+    std::size_t append_html(std::string_view html, const MarkupOptions& options = {});
+    // Clears the body and builds the document from Markdown (Markdown -> styled DOCX)
+    void set_markdown(std::string_view markdown, const MarkupOptions& options = {});
+
+    // Structured export of the document body (headings, lists, tables, links, inline
+    // formatting). Markdown returns a GFM fragment, HTML a full document or a fragment
+    // (ExportOptions::html_full_document), JSON a structure with title, blocks, headings,
+    // links, and tables.
+    [[nodiscard]] std::string to_markdown(const ExportOptions& options = {}) const;
+    [[nodiscard]] std::string to_html(const ExportOptions& options = {}) const;
+    [[nodiscard]] std::string to_json(const ExportOptions& options = {}) const;
 
     // Paragraph support (navigation, positional insertion before/after, and removal)
     [[nodiscard]] std::vector<Paragraph> paragraphs();

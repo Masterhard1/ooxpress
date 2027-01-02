@@ -174,105 +174,27 @@ void copy_run_properties(pugi::xml_node dst_run, pugi::xml_node src_run) {
     if (pugi::xml_node rPr = src_run.child("w:rPr")) dst_run.append_copy(rPr);
 }
 
-// Applies one tracked replacement of the virtual range [ms, me) in a paragraph.
-// Returns false when no eligible run intersects the range.
-[[nodiscard]] bool apply_single_tracked_replacement(const std::vector<TrackedRunInfo>& runs,
-                                                    std::size_t ms,
-                                                    std::size_t me,
-                                                    std::string_view replacement,
-                                                    const TrackedChangeOptions& options,
-                                                    const TextStyle& replacement_style,
-                                                    Document* doc,
-                                                    AnchorBlock* anchor_block,
-                                                    const DocumentAnchor& anchor) {
-    std::vector<const TrackedRunInfo*> affected;
-    for (const auto& ri : runs) {
-        if (!ri.eligible) continue;
-        if (ri.end > ms && ri.start < me && ri.end > ri.start) affected.push_back(&ri);
-    }
-    if (affected.empty()) return false;
-    const TrackedRunInfo* first = affected.front();
-    const TrackedRunInfo* last = affected.back();
-    pugi::xml_node parent = first->run.parent();
-    if (!parent) return false;
-
-    // Prefix: content of the first run before the match
-    if (first->start < ms) {
-        pugi::xml_node prefix = parent.insert_child_before("w:r", first->run);
-        copy_run_properties(prefix, first->run);
-        for (const auto& atom : first->atoms) {
-            if (atom.start >= ms) break;
-            if (atom.is_text) {
-                const std::size_t take = std::min(atom.end, ms) - atom.start;
-                if (take > 0) append_text_element(prefix, "w:t", std::string_view(atom.text).substr(0, take));
-            } else if (atom.end <= ms) {
-                prefix.append_copy(atom.node);
+// Appends the part [from, to) of a run's virtual text to `target_run` (as w:t text slices and
+// copied w:br/w:cr/w:tab atoms; deleted content uses w:delText).
+void append_run_range(pugi::xml_node target_run,
+                      const TrackedRunInfo& ri,
+                      std::size_t from,
+                      std::size_t to,
+                      bool deleted) {
+    if (to <= from) return;
+    for (const auto& atom : ri.atoms) {
+        if (atom.end <= from || atom.start >= to) continue;
+        if (atom.is_text) {
+            const std::size_t s0 = std::max(from, atom.start) - atom.start;
+            const std::size_t s1 = std::min(to, atom.end) - atom.start;
+            if (s1 > s0) {
+                append_text_element(target_run, deleted ? "w:delText" : "w:t",
+                                    std::string_view(atom.text).substr(s0, s1 - s0));
             }
+        } else if (atom.start >= from && atom.end <= to) {
+            target_run.append_copy(atom.node);
         }
     }
-
-    // Deleted content: one <w:del> containing a run per matched piece (formatting preserved)
-    pugi::xml_node del = parent.insert_child_before("w:del", first->run);
-    init_revision_element(del, next_revision_id_for(doc), options);
-    for (const TrackedRunInfo* ri : affected) {
-        const std::size_t os = std::max(ms, ri->start);
-        const std::size_t oe = std::min(me, ri->end);
-        pugi::xml_node del_run = del.append_child("w:r");
-        copy_run_properties(del_run, ri->run);
-        for (const auto& atom : ri->atoms) {
-            if (atom.end <= os || atom.start >= oe) continue;
-            if (atom.is_text) {
-                const std::size_t s0 = std::max(os, atom.start) - atom.start;
-                const std::size_t s1 = std::min(oe, atom.end) - atom.start;
-                if (s1 > s0) {
-                    append_text_element(del_run, "w:delText", std::string_view(atom.text).substr(s0, s1 - s0));
-                }
-            } else if (atom.start >= os && atom.end <= oe) {
-                del_run.append_copy(atom.node);
-            }
-        }
-    }
-
-    // Replacement: a tracked insertion after the deletion
-    if (!replacement.empty()) {
-        pugi::xml_node ins = parent.insert_child_before("w:ins", first->run);
-        init_revision_element(ins, next_revision_id_for(doc), options);
-        pugi::xml_node ins_run = ins.append_child("w:r");
-        TextRun wrapped(to_handle(ins_run), anchor);
-        if (is_empty_text_style(replacement_style)) {
-            copy_run_properties(ins_run, first->run);
-            wrapped.set_text(replacement);
-        } else {
-            wrapped.set_text(replacement);
-            wrapped.set_style(replacement_style);
-        }
-    }
-
-    // Suffix: content of the last run after the match
-    if (last->end > me) {
-        pugi::xml_node suffix = parent.insert_child_before("w:r", first->run);
-        copy_run_properties(suffix, last->run);
-        for (const auto& atom : last->atoms) {
-            if (atom.end <= me) continue;
-            if (atom.is_text) {
-                const std::size_t skip = (atom.start < me) ? (me - atom.start) : 0;
-                if (skip < atom.text.size()) {
-                    append_text_element(suffix, "w:t", std::string_view(atom.text).substr(skip));
-                }
-            } else if (atom.start >= me) {
-                suffix.append_copy(atom.node);
-            }
-        }
-    }
-
-    // Remove the original matched runs (wrappers on them become invalid)
-    for (const TrackedRunInfo* ri : affected) {
-        if (ri->run.parent() == parent) {
-            anchor_retire_subtree(anchor_block, ri->run);
-            parent.remove_child(ri->run);
-        }
-    }
-    return true;
 }
 
 // Converts all <w:t> descendants of a subtree into <w:delText> (deleted content)
@@ -327,7 +249,7 @@ void collect_revision_infos(pugi::xml_node current,
         if (name == "w:ins" || name == "w:del" || name == "w:moveFrom" || name == "w:moveTo") {
             pugi::xml_node parent = c.parent();
             const std::string_view pname = parent ? parent.name() : std::string_view{};
-            if (pname == "w:trPr" || pname == "w:tcPr") continue; // row/cell changes are not handled
+            if (pname == "w:tcPr") continue; // cell-level changes are not handled
             const std::string_view gname =
                 (parent && parent.parent()) ? parent.parent().name() : std::string_view{};
             paragraph_mark = (pname == "w:rPr" && gname == "w:pPr");
@@ -361,7 +283,10 @@ void collect_revision_infos(pugi::xml_node current,
                 info.text = std::move(text);
             }
             out.push_back(std::move(info));
-            continue; // revision elements are not expected to contain nested tracked changes
+            // Content revisions may contain nested revisions (e.g. deleting a paragraph whose
+            // runs are inside an existing w:ins): report them as well so every id is visible
+            // and resolvable. Property-change snapshots are not traversed.
+            if (name == "w:rPrChange" || name == "w:pPrChange") continue;
         }
         collect_revision_infos(c, out, depth + 1);
     }
@@ -375,10 +300,12 @@ void collect_revision_infos(pugi::xml_node current,
         if (name == "w:ins" || name == "w:del" || name == "w:moveFrom" || name == "w:moveTo") {
             pugi::xml_node parent = c.parent();
             const std::string_view pname = parent ? parent.name() : std::string_view{};
-            if (pname == "w:trPr" || pname == "w:tcPr") continue;
+            if (pname == "w:tcPr") continue;
             if (pugi::xml_attribute id_attr = c.attribute("w:id"); id_attr && id_attr.as_int(0) == id) {
                 return c;
             }
+            // Look for nested revisions inside content wrappers
+            if (pugi::xml_node found = find_revision_node(c, id, depth + 1)) return found;
             continue;
         }
         if (name == "w:rPrChange" || name == "w:pPrChange") {
@@ -392,14 +319,78 @@ void collect_revision_infos(pugi::xml_node current,
     return {};
 }
 
+// Whether the paragraph has no content besides property subtrees and elements that are
+// discarded together with the paragraph mark (the revision wrapper being resolved)
+[[nodiscard]] bool paragraph_has_only_discarded_content(pugi::xml_node p, const char* discard_wrapper) {
+    auto check = [&](auto&& self, pugi::xml_node node) -> bool {
+        for (pugi::xml_node c : node.children()) {
+            if (c.type() != pugi::node_element) continue;
+            const std::string_view name = c.name();
+            if (name == discard_wrapper || name == "w:pPr") continue;
+            if (name == "w:hyperlink" || name == "w:smartTag" || name == "w:sdt" ||
+                name == "w:sdtContent" || name == "w:fldSimple") {
+                if (!self(self, c)) return false;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    };
+    pugi::xml_node pPr = p.child("w:pPr");
+    if (pPr && pPr.child("w:sectPr")) return false; // inline section break must survive
+    pugi::xml_node parent = p.parent();
+    if (parent && std::strcmp(parent.name(), "w:tc") == 0) {
+        // a table cell must contain at least one paragraph
+        bool has_other_paragraph = false;
+        for (pugi::xml_node sib = parent.first_child(); sib; sib = sib.next_sibling()) {
+            if (sib != p && std::strcmp(sib.name(), "w:p") == 0) {
+                has_other_paragraph = true;
+                break;
+            }
+        }
+        if (!has_other_paragraph) return false;
+    }
+    return check(check, p);
+}
+
+// Pointers of revision elements still pending in a whole-document resolution pass. Removed
+// subtrees erase their entries before pugixml frees the nodes, so a pending pointer is never
+// dereferenced after its node was merged away, dropped with a row/table or discarded together
+// with a revision wrapper.
+struct PendingRevisions {
+    std::unordered_set<const void*> ptrs;
+    void erase_subtree(pugi::xml_node root) noexcept {
+        if (!root || ptrs.empty()) return;
+        std::vector<pugi::xml_node> stack;
+        stack.push_back(root);
+        while (!stack.empty()) {
+            pugi::xml_node cur = stack.back();
+            stack.pop_back();
+            if (cur.type() == pugi::node_element) ptrs.erase(cur.internal_object());
+            for (pugi::xml_node c = cur.first_child(); c; c = c.next_sibling()) stack.push_back(c);
+        }
+    }
+};
+
 // Merges the content of paragraph p (all children except w:pPr) into the following w:p
-// and removes p. Used when a paragraph mark revision is accepted/rejected.
-void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
+// and removes p. Used when a paragraph mark revision is accepted/rejected. When there is no
+// following paragraph, the paragraph is removed if only the discarded revision wrapper remains
+// (accepting the deletion / rejecting the insertion of a trailing paragraph must not leave an
+// empty paragraph behind).
+void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block, const char* discard_wrapper = nullptr,
+                               PendingRevisions* pending = nullptr) {
     pugi::xml_node next = p.next_sibling();
     while (next && (next.type() != pugi::node_element || std::strcmp(next.name(), "w:p") != 0)) {
         next = next.next_sibling();
     }
-    if (!next) return;
+    if (!next) {
+        if (discard_wrapper && paragraph_has_only_discarded_content(p, discard_wrapper)) {
+            if (pending) pending->erase_subtree(p);
+            anchor_retire_subtree(anchor_block, p);
+            if (pugi::xml_node parent = p.parent()) parent.remove_child(p);
+        }
+        return;
+    }
     pugi::xml_node next_pPr = next.child("w:pPr");
     pugi::xml_node insert_before = next_pPr ? next_pPr.next_sibling() : next.first_child();
     std::vector<pugi::xml_node> content;
@@ -414,23 +405,57 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
         }
     }
     pugi::xml_node parent = p.parent();
+    if (pending) pending->erase_subtree(p);
     anchor_retire_subtree(anchor_block, p);
     if (parent) parent.remove_child(p);
 }
 
-// Accepts or rejects one revision element by w:id semantics
-[[nodiscard]] bool apply_revision(pugi::xml_node el, bool accept, AnchorBlock* block) {
+// Accepts or rejects one revision element by w:id semantics. `pending` (optional) is notified
+// before any subtree is removed so a whole-document pass can skip freed pending nodes.
+[[nodiscard]] bool apply_revision(pugi::xml_node el, bool accept, AnchorBlock* block,
+                                  PendingRevisions* pending = nullptr) {
     if (!el) return false;
     pugi::xml_node parent = el.parent();
     if (!parent) return false;
     const std::string_view name = el.name();
+    auto erase_pending = [&](pugi::xml_node subtree) noexcept {
+        if (pending) pending->erase_subtree(subtree);
+    };
 
     if (name == "w:ins" || name == "w:del" || name == "w:moveFrom" || name == "w:moveTo") {
         const std::string_view pname = parent.name();
         const std::string_view gname = parent.parent() ? parent.parent().name() : std::string_view{};
-        const bool is_paragraph_mark = (pname == "w:rPr" && gname == "w:pPr");
         const bool insert_like = (name == "w:ins" || name == "w:moveTo");
+        const bool is_row_mark = (pname == "w:trPr" && gname == "w:tr");
+        if (is_row_mark) {
+            pugi::xml_node tr = parent.parent();
+            pugi::xml_node tbl = tr.parent();
+            // Accepting an inserted row or rejecting a deleted row keeps the row; otherwise the
+            // whole row is removed. A table left without rows is removed as well (an empty
+            // w:tbl shell is not valid table content)
+            const bool remove_row = accept ? !insert_like : insert_like;
+            if (!remove_row) {
+                erase_pending(el);
+                anchor_retire_subtree(block, el);
+                parent.remove_child(el);
+                return true;
+            }
+            erase_pending(el);
+            anchor_retire_subtree(block, el);
+            parent.remove_child(el);
+            erase_pending(tr);
+            anchor_retire_subtree(block, tr);
+            if (tbl) tbl.remove_child(tr);
+            if (tbl && tbl.parent() && !tbl.child("w:tr")) {
+                erase_pending(tbl);
+                anchor_retire_subtree(block, tbl);
+                tbl.parent().remove_child(tbl);
+            }
+            return true;
+        }
+        const bool is_paragraph_mark = (pname == "w:rPr" && gname == "w:pPr");
         if (is_paragraph_mark) {
+            erase_pending(el);
             anchor_retire_subtree(block, el);
             parent.remove_child(el);
             // Accepting a deleted paragraph mark or rejecting an inserted mark joins the
@@ -441,7 +466,8 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
                 if (p && std::string_view(p.name()) == "w:pPr") {
                     pugi::xml_node para = p.parent();
                     if (para && std::string_view(para.name()) == "w:p") {
-                        merge_paragraph_with_next(para, block);
+                        const char* discard_wrapper = (accept && name == "w:del") ? "w:del" : "w:ins";
+                        merge_paragraph_with_next(para, block, discard_wrapper, pending);
                     }
                 }
             }
@@ -457,9 +483,11 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
                 parent.insert_move_before(grand, el);
                 grand = next;
             }
+            erase_pending(el);
             anchor_retire_subtree(block, el);
             parent.remove_child(el);
         } else {
+            erase_pending(el);
             anchor_retire_subtree(block, el);
             parent.remove_child(el);
         }
@@ -469,9 +497,11 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
     if (name == "w:rPrChange") {
         if (std::string_view(parent.name()) != "w:rPr") return false;
         if (accept) {
+            erase_pending(el);
             parent.remove_child(el);
             if (!parent.first_child() && parent.parent() && std::string_view(parent.parent().name()) == "w:r") {
                 pugi::xml_node run = parent.parent();
+                erase_pending(parent);
                 run.remove_child(parent);
             }
             return true;
@@ -481,7 +511,10 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
         if (pugi::xml_node old = el.child("w:rPr")) {
             for (pugi::xml_node c : old.children()) snap_root.append_copy(c);
         }
-        while (pugi::xml_node c = parent.first_child()) parent.remove_child(c);
+        while (pugi::xml_node c = parent.first_child()) {
+            erase_pending(c);
+            parent.remove_child(c);
+        }
         for (pugi::xml_node c : snap_root.children()) parent.append_copy(c);
         sort_rPr(parent);
         return true;
@@ -490,6 +523,7 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
     if (name == "w:pPrChange") {
         if (std::string_view(parent.name()) != "w:pPr") return false;
         if (accept) {
+            erase_pending(el);
             parent.remove_child(el);
             return true;
         }
@@ -504,12 +538,70 @@ void merge_paragraph_with_next(pugi::xml_node p, AnchorBlock* anchor_block) {
             if (n == "w:rPr" || n == "w:sectPr") continue;
             to_remove.push_back(c);
         }
-        for (pugi::xml_node c : to_remove) parent.remove_child(c);
+        for (pugi::xml_node c : to_remove) {
+            erase_pending(c);
+            parent.remove_child(c);
+        }
         for (pugi::xml_node c : snap_root.children()) parent.append_copy(c);
         sort_pPr(parent);
         return true;
     }
     return false;
+}
+
+// Collects every revision element of a subtree in pre-order (also nested inside other revision
+// wrappers: an outer wrapper is resolved first, the inner one stays pending and is resolved in
+// the same pass). Text boxes/drawings are skipped and cell-level (w:tcPr) markers ignored, the
+// same scope as revisions().
+void collect_revision_nodes(pugi::xml_node root,
+                            std::vector<pugi::xml_node>& out,
+                            PendingRevisions& pending) {
+    struct Frame {
+        pugi::xml_node node;
+        std::size_t depth = 0;
+    };
+    std::vector<Frame> stack;
+    for (pugi::xml_node c = root.last_child(); c; c = c.previous_sibling()) {
+        if (c.type() == pugi::node_element) stack.push_back(Frame{c, 0});
+    }
+    while (!stack.empty()) {
+        const Frame f = stack.back();
+        stack.pop_back();
+        const pugi::xml_node cur = f.node;
+        const std::string_view name = cur.name();
+        if (name == "w:txbxContent" || name == "w:drawing" || name == "w:pict") continue;
+        bool is_revision = false;
+        if (name == "w:ins" || name == "w:del" || name == "w:moveFrom" || name == "w:moveTo") {
+            const pugi::xml_node par = cur.parent();
+            const std::string_view pname = par ? par.name() : std::string_view{};
+            if (pname != "w:tcPr") is_revision = true;
+        } else if (name == "w:rPrChange" || name == "w:pPrChange") {
+            is_revision = true;
+        }
+        if (is_revision) {
+            out.push_back(cur);
+            pending.ptrs.insert(cur.internal_object());
+        }
+        if (f.depth >= kMaxDomDepth || !cur.first_child()) continue;
+        for (pugi::xml_node c = cur.last_child(); c; c = c.previous_sibling()) {
+            if (c.type() == pugi::node_element) stack.push_back(Frame{c, f.depth + 1});
+        }
+    }
+}
+
+// Resolves every revision of the given roots in one pass (no per-revision re-scan of the
+// document, no pass limit). Nodes removed by an earlier resolution (merged paragraph, removed
+// row/table, discarded wrapper) erase their pending descendants, so only live nodes are visited.
+void resolve_all_revisions_in_roots(const std::vector<pugi::xml_node>& roots, bool accept, AnchorBlock* block) {
+    std::vector<pugi::xml_node> pending_nodes;
+    PendingRevisions pending;
+    for (pugi::xml_node root : roots) {
+        if (root) collect_revision_nodes(root, pending_nodes, pending);
+    }
+    for (pugi::xml_node node : pending_nodes) {
+        if (!pending.ptrs.contains(node.internal_object())) continue;
+        (void)apply_revision(node, accept, block, &pending);
+    }
 }
 
 } // namespace
@@ -621,15 +713,26 @@ std::size_t Paragraph::replace_text_tracked(std::string_view text,
     if (report_embedded_nul(replacement, m_doc_anchor)) return 0;
     Document* doc = document();
     AnchorBlock* const anchor_block = m_doc_anchor.raw_block();
-    std::size_t count = 0;
-    std::size_t search_from = 0;
-    for (;;) {
-        pugi::xml_node p = to_node(m_handle);
-        std::string vtext;
-        std::vector<TrackedRunInfo> runs;
-        std::vector<std::pair<std::size_t, std::size_t>> opaque;
-        build_direct_run_map(p, vtext, runs, opaque);
+    pugi::xml_node p = to_node(m_handle);
 
+    // One pass over the paragraph: all non-overlapping matches are collected on the initial
+    // run map and applied in the same pass. Rebuilding the map after every match made the call
+    // quadratic in the number of matches in one paragraph.
+    std::string vtext;
+    std::vector<TrackedRunInfo> runs;
+    std::vector<std::pair<std::size_t, std::size_t>> opaque;
+    build_direct_run_map(p, vtext, runs, opaque);
+
+    struct BatchMatch {
+        std::size_t start = 0;
+        std::size_t end = 0;
+        pugi::xml_node del{};
+        pugi::xml_node ins{};
+        bool created = false;
+    };
+    std::vector<BatchMatch> matches;
+    std::size_t search_from = 0;
+    while (search_from <= vtext.size()) {
         bool found = false;
         std::size_t ms = 0;
         std::size_t me = 0;
@@ -653,13 +756,79 @@ std::size_t Paragraph::replace_text_tracked(std::string_view text,
             pos = hit + 1;
         }
         if (!found) break;
-
-        if (!apply_single_tracked_replacement(runs, ms, me, replacement, options,
-                                              replacement_style, doc, anchor_block, m_doc_anchor)) {
-            break;
+        bool has_eligible = false;
+        for (const TrackedRunInfo& ri : runs) {
+            if (ri.eligible && ri.end > ms && ri.start < me && ri.end > ri.start) {
+                has_eligible = true;
+                break;
+            }
         }
-        ++count;
-        search_from = replacement.empty() ? ms : ms + replacement.size();
+        if (!has_eligible) break;
+        matches.push_back(BatchMatch{ms, me, {}, {}, false});
+        search_from = me;
+    }
+    if (matches.empty()) return 0;
+
+    auto make_ins_run = [&](pugi::xml_node ins, const TrackedRunInfo& first_run) {
+        pugi::xml_node ins_run = ins.append_child("w:r");
+        TextRun wrapped(to_handle(ins_run), m_doc_anchor);
+        if (is_empty_text_style(replacement_style)) {
+            copy_run_properties(ins_run, first_run.run);
+            wrapped.set_text(replacement);
+        } else {
+            wrapped.set_text(replacement);
+            wrapped.set_style(replacement_style);
+        }
+    };
+
+    std::size_t count = 0;
+    std::size_t match_cursor = 0;
+    for (const TrackedRunInfo& ri : runs) {
+        if (!ri.eligible || ri.end <= ri.start) continue;
+        while (match_cursor < matches.size() && matches[match_cursor].end <= ri.start) ++match_cursor;
+        if (match_cursor >= matches.size()) break;
+        if (matches[match_cursor].start >= ri.end) continue;
+
+        pugi::xml_node parent = ri.run.parent();
+        if (!parent) continue;
+        std::size_t cursor = ri.start;
+        bool touched = false;
+        for (std::size_t j = match_cursor; j < matches.size() && matches[j].start < ri.end; ++j) {
+            BatchMatch& m = matches[j];
+            if (m.end <= ri.start) continue;
+            const std::size_t ms = std::max(m.start, ri.start);
+            const std::size_t me = std::min(m.end, ri.end);
+            if (me <= ms) continue;
+            touched = true;
+            if (cursor < ms) {
+                pugi::xml_node untouched = parent.insert_child_before("w:r", ri.run);
+                copy_run_properties(untouched, ri.run);
+                append_run_range(untouched, ri, cursor, ms, false);
+            }
+            if (!m.created) {
+                m.del = parent.insert_child_before("w:del", ri.run);
+                init_revision_element(m.del, next_revision_id_for(doc), options);
+                if (!replacement.empty()) {
+                    m.ins = parent.insert_child_before("w:ins", ri.run);
+                    init_revision_element(m.ins, next_revision_id_for(doc), options);
+                    make_ins_run(m.ins, ri);
+                }
+                m.created = true;
+                ++count;
+            }
+            pugi::xml_node del_run = m.del.append_child("w:r");
+            copy_run_properties(del_run, ri.run);
+            append_run_range(del_run, ri, ms, me, true);
+            cursor = me;
+        }
+        if (!touched) continue;
+        if (cursor < ri.end) {
+            pugi::xml_node suffix = parent.insert_child_before("w:r", ri.run);
+            copy_run_properties(suffix, ri.run);
+            append_run_range(suffix, ri, cursor, ri.end, false);
+        }
+        anchor_retire_subtree(anchor_block, ri.run);
+        parent.remove_child(ri.run);
     }
     return count;
 }
@@ -781,33 +950,34 @@ std::vector<RevisionInfo> Paragraph::revisions() const {
 // Public API: Document inspection and resolution
 // ============================================================================
 
+std::vector<pugi::xml_node> Document::Impl::revision_roots() const {
+    std::vector<pugi::xml_node> roots;
+    if (m_body) roots.push_back(m_body);
+    StringSet seen_parts;
+    for (const auto& hf : m_header_footers) {
+        if (!hf.xml_doc) continue;
+        if (!seen_parts.insert(hf.archive_path).second) continue;
+        pugi::xml_node root = find_child_by_local_name(*hf.xml_doc, "hdr");
+        if (!root) root = find_child_by_local_name(*hf.xml_doc, "ftr");
+        if (!root) root = first_element_child(*hf.xml_doc);
+        if (root) roots.push_back(root);
+    }
+    if (m_has_footnotes_doc) {
+        if (pugi::xml_node r = find_child_by_local_name(m_footnotes_doc, "footnotes")) roots.push_back(r);
+    }
+    if (m_has_endnotes_doc) {
+        if (pugi::xml_node r = find_child_by_local_name(m_endnotes_doc, "endnotes")) roots.push_back(r);
+    }
+    if (m_has_comments_doc) {
+        if (pugi::xml_node r = find_child_by_local_name(m_comments_doc, "comments")) roots.push_back(r);
+    }
+    return roots;
+}
+
 std::vector<RevisionInfo> Document::revisions() const {
     std::vector<RevisionInfo> res;
     if (!m_impl) return res;
-    auto collect_roots = [&]() {
-        std::vector<pugi::xml_node> roots;
-        if (m_impl->m_body) roots.push_back(m_impl->m_body);
-        StringSet seen_parts;
-        for (const auto& hf : m_impl->m_header_footers) {
-            if (!hf.xml_doc) continue;
-            if (!seen_parts.insert(hf.archive_path).second) continue;
-            pugi::xml_node root = find_child_by_local_name(*hf.xml_doc, "hdr");
-            if (!root) root = find_child_by_local_name(*hf.xml_doc, "ftr");
-            if (!root) root = first_element_child(*hf.xml_doc);
-            if (root) roots.push_back(root);
-        }
-        if (m_impl->m_has_footnotes_doc) {
-            if (pugi::xml_node r = find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes")) roots.push_back(r);
-        }
-        if (m_impl->m_has_endnotes_doc) {
-            if (pugi::xml_node r = find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes")) roots.push_back(r);
-        }
-        if (m_impl->m_has_comments_doc) {
-            if (pugi::xml_node r = find_child_by_local_name(m_impl->m_comments_doc, "comments")) roots.push_back(r);
-        }
-        return roots;
-    };
-    for (pugi::xml_node root : collect_roots()) {
+    for (pugi::xml_node root : m_impl->revision_roots()) {
         collect_revision_infos(root, res);
     }
     return res;
@@ -815,32 +985,14 @@ std::vector<RevisionInfo> Document::revisions() const {
 
 bool Document::accept_revision(int id) {
     if (!m_impl) return false;
-    const std::vector<pugi::xml_node> roots = [&]() {
-        std::vector<pugi::xml_node> r;
-        if (m_impl->m_body) r.push_back(m_impl->m_body);
-        StringSet seen_parts;
-        for (const auto& hf : m_impl->m_header_footers) {
-            if (!hf.xml_doc) continue;
-            if (!seen_parts.insert(hf.archive_path).second) continue;
-            pugi::xml_node root = find_child_by_local_name(*hf.xml_doc, "hdr");
-            if (!root) root = find_child_by_local_name(*hf.xml_doc, "ftr");
-            if (!root) root = first_element_child(*hf.xml_doc);
-            if (root) r.push_back(root);
-        }
-        if (m_impl->m_has_footnotes_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes")) r.push_back(x);
-        }
-        if (m_impl->m_has_endnotes_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes")) r.push_back(x);
-        }
-        if (m_impl->m_has_comments_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_comments_doc, "comments")) r.push_back(x);
-        }
-        return r;
-    }();
+    const std::vector<pugi::xml_node> roots = m_impl->revision_roots();
     AnchorBlock* const block = m_impl->m_active_anchor.raw_block();
     for (pugi::xml_node root : roots) {
         if (pugi::xml_node node = find_revision_node(root, id)) {
+            if (m_impl->m_has_comments_doc &&
+                root == find_child_by_local_name(m_impl->m_comments_doc, "comments")) {
+                m_impl->invalidate_comment_cache();
+            }
             const bool ok = apply_revision(node, true, block);
             if (ok) m_impl->invalidate_dom_caches();
             return ok;
@@ -851,32 +1003,14 @@ bool Document::accept_revision(int id) {
 
 bool Document::reject_revision(int id) {
     if (!m_impl) return false;
-    const std::vector<pugi::xml_node> roots = [&]() {
-        std::vector<pugi::xml_node> r;
-        if (m_impl->m_body) r.push_back(m_impl->m_body);
-        StringSet seen_parts;
-        for (const auto& hf : m_impl->m_header_footers) {
-            if (!hf.xml_doc) continue;
-            if (!seen_parts.insert(hf.archive_path).second) continue;
-            pugi::xml_node root = find_child_by_local_name(*hf.xml_doc, "hdr");
-            if (!root) root = find_child_by_local_name(*hf.xml_doc, "ftr");
-            if (!root) root = first_element_child(*hf.xml_doc);
-            if (root) r.push_back(root);
-        }
-        if (m_impl->m_has_footnotes_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_footnotes_doc, "footnotes")) r.push_back(x);
-        }
-        if (m_impl->m_has_endnotes_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_endnotes_doc, "endnotes")) r.push_back(x);
-        }
-        if (m_impl->m_has_comments_doc) {
-            if (pugi::xml_node x = find_child_by_local_name(m_impl->m_comments_doc, "comments")) r.push_back(x);
-        }
-        return r;
-    }();
+    const std::vector<pugi::xml_node> roots = m_impl->revision_roots();
     AnchorBlock* const block = m_impl->m_active_anchor.raw_block();
     for (pugi::xml_node root : roots) {
         if (pugi::xml_node node = find_revision_node(root, id)) {
+            if (m_impl->m_has_comments_doc &&
+                root == find_child_by_local_name(m_impl->m_comments_doc, "comments")) {
+                m_impl->invalidate_comment_cache();
+            }
             const bool ok = apply_revision(node, false, block);
             if (ok) m_impl->invalidate_dom_caches();
             return ok;
@@ -887,29 +1021,15 @@ bool Document::reject_revision(int id) {
 
 void Document::accept_all_revisions() {
     if (!m_impl) return;
-    for (int pass = 0; pass < 256; ++pass) {
-        const std::vector<RevisionInfo> all = revisions();
-        if (all.empty()) break;
-        bool progressed = false;
-        for (const auto& rev : all) {
-            if (accept_revision(rev.id)) progressed = true;
-        }
-        if (!progressed) break;
-    }
+    if (m_impl->m_has_comments_doc) m_impl->invalidate_comment_cache();
+    resolve_all_revisions_in_roots(m_impl->revision_roots(), true, m_impl->m_active_anchor.raw_block());
     m_impl->invalidate_dom_caches();
 }
 
 void Document::reject_all_revisions() {
     if (!m_impl) return;
-    for (int pass = 0; pass < 256; ++pass) {
-        const std::vector<RevisionInfo> all = revisions();
-        if (all.empty()) break;
-        bool progressed = false;
-        for (const auto& rev : all) {
-            if (reject_revision(rev.id)) progressed = true;
-        }
-        if (!progressed) break;
-    }
+    if (m_impl->m_has_comments_doc) m_impl->invalidate_comment_cache();
+    resolve_all_revisions_in_roots(m_impl->revision_roots(), false, m_impl->m_active_anchor.raw_block());
     m_impl->invalidate_dom_caches();
 }
 

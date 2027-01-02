@@ -309,6 +309,32 @@ struct Document::Impl {
     bool m_has_comments_doc = false;
     std::shared_ptr<pugi::xml_document> m_comments_rels_doc;
 
+    // Threaded comments metadata (word/commentsExtended.xml, w15:commentsEx):
+    // w15:paraId references the last paragraph of a comment (w14:paraId), w15:paraIdParent
+    // links a reply to its thread root, w15:done marks a resolved thread
+    pugi::xml_document m_comments_extended_doc;
+    bool m_has_comments_extended_doc = false;
+    std::uint32_t m_next_para_id = 0x2A000000U;
+    // Lowercase w14:paraId values known to the comments/commentsExtended parts: built once on
+    // first use so ID generation is O(1) instead of rescanning both DOMs for every new ID
+    mutable StringSet m_used_para_ids;
+    mutable bool m_used_para_ids_ready = false;
+    // Threading index of the comments parts (node handles + maps), built lazily once and kept
+    // up to date incrementally by the comment APIs, so a reply/resolve/lookup does not rescan
+    // all comments and the body (previously O(C) per reply -> O(C^2) for C threads)
+    struct CommentCache {
+        bool ready = false;
+        std::unordered_map<std::string, int> para_to_comment;
+        std::unordered_map<std::string, std::string> parent_of;
+        std::unordered_map<std::string, bool> done_of;
+        std::unordered_map<int, pugi::xml_node> comment_by_id;
+        std::unordered_map<std::string, pugi::xml_node> ex_by_para;
+        std::unordered_map<int, pugi::xml_node> ref_paragraph_by_comment;
+    };
+    mutable CommentCache m_comment_cache;
+    void ensure_comment_cache() const;
+    void invalidate_comment_cache() const noexcept { m_comment_cache = CommentCache{}; }
+
     pugi::xml_document m_core_props_doc;
     bool m_has_core_props_doc = false;
 
@@ -351,6 +377,11 @@ struct Document::Impl {
         std::string workbook_archive_path;
         std::string workbook_target;
         std::vector<std::uint8_t> workbook_data;
+        // Original chart relationships part content loaded from the source package (kept on
+        // in-place saves so additional chart relationships are not lost); empty for charts
+        // created by add_chart() or imported into another package, where save() generates a
+        // minimal .rels from the workbook fields above
+        std::string rels_xml;
     };
 
     struct EmbeddedHyperlink {
@@ -447,6 +478,8 @@ struct Document::Impl {
         pugi::xml_document endnotes_snap;
         bool comments_captured = false;
         pugi::xml_document comments_snap;
+        bool comments_extended_captured = false;
+        pugi::xml_document comments_extended_snap;
         // Shared documents (secondary part .rels, header/footer parts and their .rels) captured
         // on demand and keyed by the live document address
         std::vector<std::pair<std::shared_ptr<pugi::xml_document>, pugi::xml_document>> shared_doc_snaps;
@@ -528,6 +561,11 @@ struct Document::Impl {
             if (comments_captured) return;
             copy_document(comments_snap, impl.m_comments_doc);
             comments_captured = true;
+        }
+        void capture_comments_extended() {
+            if (comments_extended_captured) return;
+            copy_document(comments_extended_snap, impl.m_comments_extended_doc);
+            comments_extended_captured = true;
         }
         void capture_shared_doc(const std::shared_ptr<pugi::xml_document>& doc) {
             if (!doc) return;
@@ -773,6 +811,9 @@ struct Document::Impl {
     void invalidate_dom_caches() noexcept {
         invalidate_sect_pr_cache();
         m_table_cache.clear();
+        // Comment anchor paragraphs live in the body DOM: any structural body change may have
+        // removed them, so cached pugi::xml_node handles must not survive it
+        invalidate_comment_cache();
     }
 
     void reset_state();
@@ -793,9 +834,13 @@ struct Document::Impl {
     int ensure_list_definition_ex(bool numbered, bool multilevel);
     // Materializes word/numbering.xml with ooxpress's default definitions (bullet + decimal) when absent
     void ensure_numbering_doc_initialized();
+    // Body, unique header/footer parts, footnotes, endnotes and comments roots in the order
+    // used by revisions()/accept_revision()/reject_revision()/accept_all_revisions()
+    [[nodiscard]] std::vector<pugi::xml_node> revision_roots() const;
     void ensure_footnotes_initialized();
     void ensure_endnotes_initialized();
     void ensure_comments_initialized();
+    void ensure_comments_extended_initialized();
     // snapshot != nullptr only when called from write_to_zip_writer: mutations are captured
     // lazily so a failed save can roll them back (see SaveSnapshot)
     void refresh_tables_of_contents(SaveSnapshot* snapshot = nullptr);
@@ -818,5 +863,84 @@ struct Document::Impl {
     bool write_to_zip_writer(ZipWriterGuard& writer, std::string_view target_label, SaveSnapshot& snapshot);
     void set_error(ErrorCode code, std::string_view msg, std::string_view target = "", int sys_code = 0) const;
 };
+
+namespace detail {
+
+// Shared state of one copy pass (document_assembly.cpp): bookmark name/id maps, relationship
+// map and the sets of identifiers already used in the destination package. Kept per copy call
+// (or per compare() pass) so identifiers stay unique and cross-block references (bookmark
+// ranges, internal hyperlink anchors) are remapped consistently.
+struct CopyState {
+    StringSet used_bookmark_names;
+    StringSet used_rel_ids;
+    StringSet used_media_paths;
+    StringSet used_chart_paths;
+    StringSet used_workbook_paths;
+    std::unordered_map<std::string, std::string> bookmark_name_map; // source name -> dst name
+    std::unordered_map<std::string, int> bookmark_id_map;           // source id -> dst id
+    std::unordered_map<std::string, std::string> rel_map;           // source rId -> dst rId
+    std::unordered_map<int, int> num_remap;                         // source numId -> dst numId
+    // Numbering definitions of the source indexed once and the next free ids of the destination
+    // tracked incrementally: importing many unique lists (restart/multilevel per paragraph) no
+    // longer rescans both word/numbering.xml trees for every copied block
+    bool src_numbering_indexed = false;
+    std::unordered_map<int, pugi::xml_node> src_abs_by_id;
+    std::unordered_map<int, pugi::xml_node> src_num_by_id;
+    bool dst_numbering_ready = false;
+    int dst_max_abs_id = 0;
+    int dst_max_num_id = 0;
+    pugi::xml_node dst_first_num{};
+    bool prepared = false;
+};
+
+// Internal assembly helpers (document_assembly.cpp). Friend of Document, so the static
+// methods can reach Document::Impl. Not part of the public API.
+struct DocumentToolkit {
+    // Copies every body block of `src` (except the trailing w:sectPr) before `position` in
+    // `dst` (a direct child of dst body; a null node appends before dst's trailing sectPr).
+    // Styles, numbering, media, charts, and hyperlinks referenced by the copied blocks are
+    // imported according to `options`. Returns the number of copied block elements.
+    static std::size_t copy_body_into(Document& dst,
+                                      const Document& src,
+                                      pugi::xml_node position,
+                                      const AppendOptions& options);
+    // Same for an explicit list of block nodes of `src`
+    static std::size_t copy_nodes_into(Document& dst,
+                                       const Document& src,
+                                       const std::vector<pugi::xml_node>& blocks,
+                                       pugi::xml_node position,
+                                       const AppendOptions& options);
+    // Same as copy_body_into with default options; returns the number of copied blocks.
+    static std::size_t insert_document_before(Document& dst, pugi::xml_node position, const Document& src);
+
+    // Deep copy of the complete document state (body, headers/footers, footnotes/endnotes,
+    // comments + commentsExtended, styles, numbering, media, charts, hyperlinks, rels,
+    // content types, properties, settings and ID counters). Unlike clone() the auxiliary
+    // parts are preserved; used by compare() so the result carries the package state of
+    // `modified` (the copy has no bound source path; lazy media is materialized).
+    [[nodiscard]] static Document full_clone(const Document& src);
+
+    // Reusable copy session (used by compare(): many deleted blocks are copied into one
+    // destination document without rescanning it for every block):
+    //  - prepare_copy_state imports styles once and scans the destination identifiers once;
+    //  - register_copy_bookmarks reserves unique destination names for the bookmarks of a block
+    //    (called for all source blocks before copying so cross-block anchors are remapped);
+    //  - copy_block_into copies one block using the shared state (numbering is imported on demand).
+    static void prepare_copy_state(Document& dst, const Document& src, CopyState& state,
+                                   const AppendOptions& options);
+    static void register_copy_bookmarks(CopyState& state, pugi::xml_node block);
+    static std::size_t copy_block_into(Document& dst, const Document& src, pugi::xml_node block,
+                                       pugi::xml_node position, CopyState& state,
+                                       const AppendOptions& options);
+
+    // Assembly steps (public inside the internal helper so the compare implementation can reuse them)
+    static void import_styles(Document& dst, const Document& src, CopyState& state,
+                              const AppendOptions& options);
+    static void import_numbering(Document& dst, const Document& src,
+                                 const std::vector<pugi::xml_node>& blocks,
+                                 CopyState& state);
+};
+
+} // namespace detail
 
 } // namespace ooxpress

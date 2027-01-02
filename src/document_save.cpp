@@ -62,6 +62,7 @@ void Document::Impl::SaveSnapshot::rollback() noexcept {
         if (footnotes_captured) copy_document(impl.m_footnotes_doc, footnotes_snap);
         if (endnotes_captured)  copy_document(impl.m_endnotes_doc, endnotes_snap);
         if (comments_captured)  copy_document(impl.m_comments_doc, comments_snap);
+        if (comments_extended_captured) copy_document(impl.m_comments_extended_doc, comments_extended_snap);
         for (auto& [live, snap_doc] : shared_doc_snaps) {
             if (live) copy_document(*live, snap_doc);
         }
@@ -108,7 +109,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
 
     auto source_has_file = [&](const char* archive_entry) noexcept -> bool {
         if (!source_opened) return false;
-        return mz_zip_reader_locate_file(source_reader.ptr(), archive_entry, nullptr, 0) >= 0;
+        return source_reader.locate_file(archive_entry) >= 0;
     };
 
     // Names of already written/forbidden OPC parts. Part names are case-insensitive (ECMA-376
@@ -268,20 +269,21 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
             }
             written_files.insert(ascii_lower_key(c.workbook_archive_path));
         }
-        if (!c.workbook_rel_id.empty() && !c.workbook_target.empty()) {
+        if ((!c.workbook_rel_id.empty() && !c.workbook_target.empty()) || !c.rels_xml.empty()) {
             const std::filesystem::path chart_path(c.archive_path);
             const std::string chart_rels_path = std::format(
                 "{}/_rels/{}.rels",
                 path_to_utf8(chart_path.parent_path()),
                 path_to_utf8(chart_path.filename()));
             if (!written_files.contains(ascii_lower_key(chart_rels_path))) {
-                const std::string chart_rels =
+                const std::string generated_rels =
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
                     "<Relationship Id=\"" + c.workbook_rel_id +
                     "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/package\" "
                     "Target=\"" + escape_xml(c.workbook_target) + "\"/>"
                     "</Relationships>";
+                const std::string& chart_rels = c.rels_xml.empty() ? generated_rels : c.rels_xml;
                 if (!mz_zip_writer_add_mem(writer.ptr(), chart_rels_path.c_str(),
                                            chart_rels.data(), chart_rels.size(), kZipCompression)) {
                     set_error(ErrorCode::ZipCompressionFailed,
@@ -327,6 +329,15 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
         if (!write_secondary_part_rels("word/_rels/comments.xml.rels", m_comments_rels_doc, m_comments_rels)) {
             return false;
         }
+    }
+
+    if (m_has_comments_doc && m_has_comments_extended_doc) {
+        std::string cx_xml = serialize_xml_doc(m_comments_extended_doc, 1024, pretty);
+        if (!mz_zip_writer_add_mem(writer.ptr(), "word/commentsExtended.xml", cx_xml.data(), cx_xml.size(), kZipCompression)) {
+            set_error(ErrorCode::ZipCompressionFailed, "failed to compress word/commentsExtended.xml", target_label);
+            return false;
+        }
+        written_files.insert(ascii_lower_key("word/commentsExtended.xml"));
     }
 
     // docProps/core.xml
@@ -444,7 +455,7 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
         pugi::xml_document root_rels_doc;
         bool have_root_rels = false;
         if (source_opened) {
-            const int rrels_idx = mz_zip_reader_locate_file(source_reader.ptr(), "_rels/.rels", nullptr, 0);
+            const int rrels_idx = source_reader.locate_file("_rels/.rels");
             if (rrels_idx >= 0) {
                 std::size_t rrels_sz = 0;
                 ErrorCode rrels_err = ErrorCode::Success;
@@ -715,6 +726,11 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
     if (m_has_comments_doc && !has_rel_by_type_suffix("/comments")) {
         add_doc_rel_unique("rIdComments", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments", "comments.xml");
     }
+    if (m_has_comments_doc && m_has_comments_extended_doc && !has_rel_by_type_suffix("/commentsExtended")) {
+        add_doc_rel_unique("rIdCommentsExtended",
+                           "http://schemas.microsoft.com/office/2011/relationships/commentsExtended",
+                           "commentsExtended.xml");
+    }
 
     for (const auto& entry : m_header_footers) {
         const char* type = entry.is_header
@@ -831,6 +847,9 @@ bool Document::Impl::write_to_zip_writer(ZipWriterGuard& writer,
     }
     if (m_has_comments_doc) {
         upsert_over("/word/comments.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml");
+    }
+    if (m_has_comments_doc && m_has_comments_extended_doc) {
+        upsert_over("/word/commentsExtended.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml");
     }
     upsert_over("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
     upsert_over("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml");

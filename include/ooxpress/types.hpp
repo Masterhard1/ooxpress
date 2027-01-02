@@ -64,13 +64,15 @@ struct NoteInfo {
     bool is_endnote = false;
 };
 
-// Review comment information (word/comments.xml)
+// Review comment information (word/comments.xml and word/commentsExtended.xml)
 struct CommentInfo {
     int id = 0;
     std::string author;
     std::string initials;
     std::string date_iso8601;
     std::string text;
+    int parent_id = -1;    // id of the thread root for a reply; -1 for a top-level comment
+    bool resolved = false; // the comment thread is marked resolved (w15:commentEx/@w15:done)
 };
 
 enum class Alignment {
@@ -586,6 +588,50 @@ struct ShapeInfo {
     double stroke_weight_pt = 1.5;
     std::string text;                        // Text inside the shape
     std::string alt_text;                    // VML alt / o:title attribute (accessibility)
+};
+
+// Options for converting Markdown/HTML fragments into native Word content
+// (Document::append_markdown / append_html / set_markdown)
+struct MarkupOptions {
+    bool headings = true;          // # .. ###### (Markdown) / h1..h6 (HTML) -> Heading 1..6
+    bool inline_formatting = true; // bold, italic, strikethrough, inline code, links
+    bool lists = true;             // bulleted and numbered lists (with nesting)
+    bool tables = true;            // GFM pipe tables / HTML tables
+    bool links = true;             // links -> w:hyperlink
+    bool code_blocks = true;       // fenced code blocks / <pre> -> monospace shaded paragraphs
+    bool blockquotes = true;       // > quotes / <blockquote> -> indented italic paragraphs
+    bool horizontal_rules = true;  // --- / <hr> -> paragraph with a bottom border
+    std::string monospace_font = "Consolas";
+    double code_font_size_pt = 9.5;
+    std::string code_background_hex = "F2F2F2";
+    std::string link_color_hex = "0563C1";
+    std::string quote_color_hex = "595959";
+    std::string table_header_background_hex = "D9E2F3";
+};
+
+// Options for Document::to_markdown / to_html / to_json
+struct ExportOptions {
+    bool tables = true;
+    bool lists = true;
+    bool links = true;
+    bool inline_formatting = true;
+    int heading_offset = 0;          // added to heading levels (clamped to 1..6)
+    bool html_full_document = true;  // false: HTML body fragment only
+    bool json_pretty = true;         // pretty-printed JSON with 2-space indentation
+};
+
+// Options for Document::compare
+struct CompareOptions {
+    TrackedChangeOptions tracked{}; // author/date metadata for generated w:ins / w:del revisions
+};
+
+// Options for Document::append_document / clone
+struct AppendOptions {
+    bool styles = true;      // copy missing style definitions into the target stylesheet
+    bool numbering = true;   // copy list definitions (numId/abstractNumId remapped)
+    bool media = true;       // copy images referenced by the appended blocks
+    bool charts = true;      // copy charts referenced by the appended blocks
+    bool hyperlinks = true;  // copy external hyperlink relationships
 };
 
 // Result of Document::check_accessibility(): one detected accessibility problem

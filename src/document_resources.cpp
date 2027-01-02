@@ -261,6 +261,41 @@ void Document::Impl::purge_unused_resources(SaveSnapshot* snapshot) {
     // Repeat to a fixpoint: removing a footnote may orphan a reference inside it
     for (int prune_pass = 0; prune_pass < 8 && prune_orphaned_notes_and_comments() > 0; ++prune_pass) {}
 
+    // Drop commentsExtended entries of pruned comments (their w14:paraId no longer exists)
+    if (m_has_comments_extended_doc && m_has_comments_doc) {
+        StringSet live_para_ids;
+        for_each_descendant(m_comments_doc, [&](pugi::xml_node cur) {
+            if (std::strcmp(cur.name(), "w:p") != 0) return;
+            for (pugi::xml_attribute a = cur.first_attribute(); a; a = a.next_attribute()) {
+                if (local_name(a.name()) == "paraId") {
+                    live_para_ids.insert(ascii_lower_key(a.as_string()));
+                    break;
+                }
+            }
+        });
+        if (pugi::xml_node ex_root = find_child_by_local_name(m_comments_extended_doc, "commentsEx")) {
+            for (pugi::xml_node ex = ex_root.first_child(); ex;) {
+                pugi::xml_node next = ex.next_sibling();
+                if (local_name(ex.name()) == "commentEx") {
+                    std::string para;
+                    for (pugi::xml_attribute a = ex.first_attribute(); a; a = a.next_attribute()) {
+                        if (local_name(a.name()) == "paraId") {
+                            para = a.as_string();
+                            break;
+                        }
+                    }
+                    if (para.empty() || !live_para_ids.contains(ascii_lower_key(para))) {
+                        if (snapshot) snapshot->capture_comments_extended();
+                        ex_root.remove_child(ex);
+                    }
+                }
+                ex = next;
+            }
+        }
+    }
+    // Comment nodes / commentEx entries may have been removed above: drop cached node handles
+    invalidate_comment_cache();
+
     // 4. Collect active relationships of secondary parts and clean their part_rels + loaded rels_doc
     auto scan_secondary_part = [&](std::string_view part_path,
                                    const pugi::xml_node& root,

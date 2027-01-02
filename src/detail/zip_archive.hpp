@@ -309,6 +309,40 @@ public:
 
     [[nodiscard]] bool is_open() const noexcept { return m_initialized; }
     [[nodiscard]] mz_zip_archive* ptr() noexcept { return &m_zip; }
+
+    // Case-insensitive lookup of an archive entry (OPC part names are compared
+    // case-insensitively in ASCII, ECMA-376 Part 2). Exact-case matches use the fast miniz
+    // lookup; a miss falls back to a linear scan comparing entry names with ASCII case folding.
+    // Returns the entry index or -1.
+    [[nodiscard]] int locate_file(std::string_view archive_path) noexcept {
+        if (!m_initialized || archive_path.empty()) return -1;
+        const std::string exact(archive_path);
+        const int idx = mz_zip_reader_locate_file(&m_zip, exact.c_str(), nullptr, 0);
+        if (idx >= 0) return idx;
+        const mz_uint count = mz_zip_reader_get_num_files(&m_zip);
+        for (mz_uint i = 0; i < count; ++i) {
+            mz_zip_archive_file_stat stat{};
+            if (!mz_zip_reader_file_stat(&m_zip, i, &stat)) continue;
+            if (path_ascii_iequals(stat.m_filename, archive_path)) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+private:
+    [[nodiscard]] static bool path_ascii_iequals(const char* entry_name, std::string_view wanted) noexcept {
+        std::size_t i = 0;
+        for (; entry_name[i] != '\0'; ++i) {
+            if (i >= wanted.size()) return false;
+            const auto fold = [](unsigned char c) noexcept {
+                return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + 32) : c;
+            };
+            if (fold(static_cast<unsigned char>(entry_name[i])) !=
+                fold(static_cast<unsigned char>(wanted[i]))) {
+                return false;
+            }
+        }
+        return i == wanted.size();
+    }
 };
 
 class ZipWriterGuard {

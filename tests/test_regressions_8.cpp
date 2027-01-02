@@ -31,6 +31,7 @@
 #include "pugixml.hpp"
 #include "ooxpress_miniz_prefix.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -548,21 +549,32 @@ int main() {
             TEST_CHECK(ms < 400.0 * kSanitizerScale); // quadratic rescan took ~1.8 s
         }
         {
-            ooxpress::Document doc;
-            doc.create_empty();
-            for (int i = 0; i < 1500; ++i) doc.add_paragraph("{{#if flag}}");
-            doc.add_paragraph("kept");
-            for (int i = 0; i < 1500; ++i) doc.add_paragraph("{{/if}}");
-            ooxpress::TemplateContext ctx;
-            ctx.conditions["flag"] = true;
-            const auto t0 = Clock::now();
-            const std::size_t ops = doc.render_document(ctx);
-            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-            TEST_CHECK(ops >= 1500);
-            const auto paras = doc.paragraphs();
-            TEST_CHECK(paras.size() == 1);
-            if (!paras.empty()) TEST_CHECK(paras[0].text() == "kept");
-            TEST_CHECK(ms < 300.0 * kSanitizerScale); // quadratic rescan took ~0.7 s
+            // Matched conditional blocks: compare the render time at two sizes. Linear growth
+            // gives a ratio of ~3, the old quadratic rescan ~9; a relative ratio stays stable
+            // under CPU contention where an absolute millisecond threshold is not.
+            auto measure_matched = [&](int n, bool verify) -> double {
+                ooxpress::Document doc;
+                doc.create_empty();
+                for (int i = 0; i < n; ++i) doc.add_paragraph("{{#if flag}}");
+                doc.add_paragraph("kept");
+                for (int i = 0; i < n; ++i) doc.add_paragraph("{{/if}}");
+                ooxpress::TemplateContext ctx;
+                ctx.conditions["flag"] = true;
+                const auto t0 = Clock::now();
+                const std::size_t ops = doc.render_document(ctx);
+                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                if (verify) {
+                    TEST_CHECK(ops >= static_cast<std::size_t>(n));
+                    const auto paras = doc.paragraphs();
+                    TEST_CHECK(paras.size() == 1);
+                    if (!paras.empty()) TEST_CHECK(paras[0].text() == "kept");
+                }
+                return ms;
+            };
+            const double small = std::min(measure_matched(1000, false), measure_matched(1000, true));
+            const double large = std::min(measure_matched(3000, false), measure_matched(3000, true));
+            TEST_CHECK(small > 0.0);
+            if (small > 0.0) TEST_CHECK(large < small * 6.5); // linear ~3x; old quadratic ~9x
         }
     }
 

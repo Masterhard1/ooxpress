@@ -347,6 +347,10 @@ void detail::invalidate_table_structure_cache(Document* doc) noexcept {
     if (doc && doc->m_impl) doc->m_impl->m_table_cache.clear();
 }
 
+void detail::invalidate_comment_cache(Document* doc) noexcept {
+    if (doc && doc->m_impl) doc->m_impl->invalidate_comment_cache();
+}
+
 std::size_t Document::next_docpr_id() noexcept {
     if (!m_impl) return 0;
     if (m_impl->m_next_docpr_id <= kMaxDocPrId) {
@@ -572,6 +576,8 @@ void Document::clear() {
     }
     // All tables of the document body have been removed (sectPr is preserved — the sectPr cache is not touched)
     m_impl->m_table_cache.clear();
+    // Comment anchors pointed into the removed paragraphs: drop their cached node handles
+    m_impl->invalidate_comment_cache();
 }
 
 void Document::add_page_break() {

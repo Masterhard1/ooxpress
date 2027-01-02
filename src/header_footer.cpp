@@ -31,6 +31,7 @@ void HeaderFooter::clear() {
     }
     // Tables of the header/footer (HeaderFooter::tables()) are destroyed together with the content
     detail::invalidate_table_structure_cache(document());
+    detail::invalidate_comment_cache(document());
 }
 
 std::vector<Paragraph> HeaderFooter::paragraphs() const {

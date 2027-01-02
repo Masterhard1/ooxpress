@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ooxpress
 
-        VERSION 0.1.4
+        VERSION 0.1.5
 
         DESCRIPTION "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
 
@@ -252,6 +252,14 @@ set(OOXPRESS_SOURCES
         src/document_accessibility.cpp
 
         src/document_revisions.cpp
+
+        src/document_assembly.cpp
+
+        src/document_markup.cpp
+
+        src/document_export.cpp
+
+        src/document_compare.cpp
 
         src/document_save.cpp
 
@@ -700,6 +708,12 @@ if(OOXPRESS_BUILD_TESTS)
 
             test_tracked_changes
 
+            test_toolkit_v2
+
+            test_regressions_9
+
+            test_regressions_10
+
     )
 
 
@@ -750,6 +764,9 @@ if(OOXPRESS_BUILD_TESTS)
     # remove_16000 vs remove_8000) that are sensitive to CPU contention from tests running in
     # parallel or from concurrent builds — run it serially so the ratios stay stable
     set_tests_properties(test_regressions_2 PROPERTIES RUN_SERIAL TRUE)
+    # test_regressions_8 also contains timing-sensitive template checks — keep it out of parallel
+    # CTest runs as well
+    set_tests_properties(test_regressions_8 PROPERTIES RUN_SERIAL TRUE)
 
 
 

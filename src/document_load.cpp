@@ -247,6 +247,12 @@ void Document::Impl::reset_state() {
     m_has_endnotes_doc = false;
     m_comments_doc.reset();
     m_has_comments_doc = false;
+    m_comments_extended_doc.reset();
+    m_has_comments_extended_doc = false;
+    m_next_para_id = 0x2A000000U;
+    m_used_para_ids.clear();
+    m_used_para_ids_ready = false;
+    invalidate_comment_cache();
     m_core_props_doc.reset();
     m_has_core_props_doc = false;
     m_app_props_doc.reset();
@@ -281,7 +287,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     }
 
     auto extract_xml_part = [&](const char* archive_path, pugi::xml_document& target_doc, bool mandatory) -> bool {
-        int idx = mz_zip_reader_locate_file(reader.ptr(), archive_path, nullptr, 0);
+        int idx = reader.locate_file(archive_path);
         if (idx < 0) {
             if (mandatory) {
                 set_error(ErrorCode::MissingDocumentXml,
@@ -334,12 +340,61 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     ensure_namespaces();
 
     auto try_load_optional_xml = [&](const char* path, pugi::xml_document& doc_out, bool& flag_out) -> bool {
-        int idx = mz_zip_reader_locate_file(reader.ptr(), path, nullptr, 0);
+        int idx = reader.locate_file(path);
         if (idx < 0) return true;
         if (!extract_xml_part(path, doc_out, /*mandatory=*/false)) {
             return false;
         }
         flag_out = true;
+        return true;
+    };
+
+    // Loads the chart's own relationships part (word/charts/_rels/chartN.xml.rels) and the
+    // embedded workbook (word/embeddings/*.xlsx) it points to. The in-memory chart record needs
+    // both to survive paths that build a new package without the source archive (clone, append,
+    // compare, split), otherwise Word reports the resulting document as corrupted.
+    auto load_chart_workbook = [&](EmbeddedChart& ch) -> bool {
+        const std::filesystem::path chart_path(ch.archive_path);
+        const std::string base_dir = chart_path.parent_path().empty()
+            ? std::string("word/charts")
+            : path_to_utf8(chart_path.parent_path());
+        const std::string rels_path = std::format("{}/_rels/{}.rels", base_dir,
+                                                  path_to_utf8(chart_path.filename()));
+        if (reader.locate_file(rels_path) < 0) return true;
+        pugi::xml_document rels_doc;
+        if (!extract_xml_part(rels_path.c_str(), rels_doc, /*mandatory=*/false)) return false;
+        ch.rels_xml = serialize_xml_doc(rels_doc, 1024, false);
+        pugi::xml_node rels_root = find_child_by_local_name(rels_doc, "Relationships");
+        for (pugi::xml_node r : rels_root.children()) {
+            if (local_name(r.name()) != "Relationship") continue;
+            const std::string rtype = r.attribute("Type").as_string();
+            const std::string rmode = r.attribute("TargetMode").as_string();
+            if (rmode == "External" || !rtype.ends_with("/package")) continue;
+            const std::string rtarget = r.attribute("Target").as_string();
+            std::string resolved;
+            if (!resolve_safe_opc_target(rtarget, base_dir, resolved)) {
+                set_error(ErrorCode::SecurityViolation,
+                          std::format("unsafe target path in chart relationships {}: {}", rels_path, rtarget),
+                          source_label);
+                return false;
+            }
+            const int wb_idx = reader.locate_file(resolved);
+            if (wb_idx < 0) continue;
+            std::size_t wb_sz = 0;
+            ErrorCode wb_err = ErrorCode::Success;
+            std::string wb_err_msg;
+            ExtractedPartBuffer wb_buf = reader.extract_part_safe(wb_idx, m_security_limits, wb_sz, wb_err, wb_err_msg);
+            if (!wb_buf) {
+                set_error(wb_err, wb_err_msg, source_label);
+                return false;
+            }
+            ch.workbook_rel_id = r.attribute("Id").as_string();
+            ch.workbook_archive_path = resolved;
+            ch.workbook_target = rtarget;
+            const auto* wb_ptr = static_cast<const std::uint8_t*>(wb_buf.get());
+            ch.workbook_data.assign(wb_ptr, wb_ptr + wb_sz);
+            return true;
+        }
         return true;
     };
 
@@ -350,6 +405,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
     if (!try_load_optional_xml("word/footnotes.xml", m_footnotes_doc, m_has_footnotes_doc)) return false;
     if (!try_load_optional_xml("word/endnotes.xml", m_endnotes_doc, m_has_endnotes_doc)) return false;
     if (!try_load_optional_xml("word/comments.xml", m_comments_doc, m_has_comments_doc)) return false;
+    if (!try_load_optional_xml("word/commentsExtended.xml", m_comments_extended_doc, m_has_comments_extended_doc)) return false;
     if (!try_load_optional_xml("docProps/core.xml", m_core_props_doc, m_has_core_props_doc)) return false;
     if (!try_load_optional_xml("docProps/app.xml", m_app_props_doc, m_has_app_props_doc)) return false;
 
@@ -366,7 +422,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
         const std::string rels_path = std::format(
             "{}/_rels/{}.rels", base_dir, path_to_utf8(part_fs_path.filename()));
 
-        int idx = mz_zip_reader_locate_file(reader.ptr(), rels_path.c_str(), nullptr, 0);
+        int idx = reader.locate_file(rels_path);
         if (idx < 0) return true;
         auto doc_ptr = std::make_shared<pugi::xml_document>();
         if (!extract_xml_part(rels_path.c_str(), *doc_ptr, /*mandatory=*/false)) {
@@ -407,7 +463,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 // file would make every save() fail with MediaReadFailed (M-2): skip the missing
                 // part so open() and save() stay consistent — the relationship remains "dangling"
                 // exactly as in the source package
-                if (mz_zip_reader_locate_file(reader.ptr(), resolved.c_str(), nullptr, 0) >= 0) {
+                if (reader.locate_file(resolved) >= 0) {
                     EmbeddedMedia m;
                     m.owner_part = std::string(owner_part);
                     m.rel_id = rid;
@@ -430,7 +486,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 ch.archive_path = resolved;
                 ch.target_in_word = to_word_relative_target(resolved);
                 ch.in_secondary_part = true;
-                int ch_idx = mz_zip_reader_locate_file(reader.ptr(), ch.archive_path.c_str(), nullptr, 0);
+                int ch_idx = reader.locate_file(ch.archive_path);
                 if (ch_idx >= 0) {
                     std::size_t ch_sz = 0;
                     ErrorCode err = ErrorCode::Success;
@@ -449,6 +505,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                     ch.parsed = parse_chart_xml(ch.xml_content);
                     ch.parsed.width_px = ch.width_px;
                     ch.parsed.height_px = ch.height_px;
+                    if (!load_chart_workbook(ch)) return false;
                     m_charts.push_back(std::move(ch));
                 }
             }
@@ -610,7 +667,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 // Dangling image relationship (the part is missing from the archive): do not
                 // register the media as a lazy part, otherwise save() would fail with
                 // MediaReadFailed on a file Word opens without complaints (M-2)
-                if (mz_zip_reader_locate_file(reader.ptr(), resolved_path.c_str(), nullptr, 0) >= 0) {
+                if (reader.locate_file(resolved_path) >= 0) {
                     EmbeddedMedia m;
                     m.owner_part = std::string(kMainDocPart);
                     m.rel_id = id;
@@ -651,7 +708,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                     m_header_footers.push_back(std::move(hf));
                 } else {
                     hf.xml_doc = std::make_shared<pugi::xml_document>();
-                    int hf_idx = mz_zip_reader_locate_file(reader.ptr(), hf.archive_path.c_str(), nullptr, 0);
+                    int hf_idx = reader.locate_file(hf.archive_path);
                     if (hf_idx >= 0) {
                         if (!extract_xml_part(hf.archive_path.c_str(), *hf.xml_doc, /*mandatory=*/false)) {
                             return false;
@@ -669,7 +726,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                 ch.rel_id = id;
                 ch.archive_path = resolved_path;
                 ch.target_in_word = to_word_relative_target(resolved_path);
-                int ch_idx = mz_zip_reader_locate_file(reader.ptr(), ch.archive_path.c_str(), nullptr, 0);
+                int ch_idx = reader.locate_file(ch.archive_path);
                 if (ch_idx >= 0) {
                     std::size_t ch_sz = 0;
                     ErrorCode err = ErrorCode::Success;
@@ -692,6 +749,7 @@ bool Document::Impl::load_from_zip_reader(ZipReaderGuard& reader, std::string_vi
                     ch.parsed = parse_chart_xml(ch.xml_content);
                     ch.parsed.width_px = ch.width_px;
                     ch.parsed.height_px = ch.height_px;
+                    if (!load_chart_workbook(ch)) return false;
                     m_charts.push_back(std::move(ch));
                 }
             }

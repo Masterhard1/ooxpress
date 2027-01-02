@@ -260,6 +260,7 @@ void TableCell::set_text(std::string_view text, const TextStyle& style) {
         }
         c = next;
     }
+    detail::invalidate_comment_cache(document());
     add_paragraph(text, style);
 }
 
@@ -855,6 +856,8 @@ bool Table::remove_row(size_t index) {
     if (!node.child("w:tr")) {
         insert_row(0);
     }
+    // Paragraphs of the removed row may have been comment anchors
+    detail::invalidate_comment_cache(document());
     return true;
 }
 
@@ -1323,6 +1326,7 @@ bool merge_cells_horizontal_in_row(pugi::xml_node tr, size_t start_col, size_t s
             }
             // The row cell composition changed: the cache cell index is rebuilt lazily
             note_table_cells_changed(anchor);
+            detail::invalidate_comment_cache(anchor.owner());
             return true;
         }
     }

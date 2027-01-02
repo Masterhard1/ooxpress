@@ -681,7 +681,7 @@ std::vector<std::uint8_t> Document::extract_image_data(std::string_view rel_id_o
     }
 
     if (opened) {
-        int idx = mz_zip_reader_locate_file(reader.ptr(), resolved_archive_path.c_str(), nullptr, 0);
+        int idx = reader.locate_file(resolved_archive_path);
         if (idx >= 0) {
             size_t sz = 0;
             ErrorCode err = ErrorCode::Success;

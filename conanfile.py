@@ -7,7 +7,7 @@ import os
 
 class OoxpressConan(ConanFile):
     name = "ooxpress"
-    version = "0.1.4-alpha"
+    version = "0.1.5-alpha"
     description = "High-performance, self-contained, Zero-External C++20 library for ECMA-376 (.docx) documents"
     license = "MIT"
     url = "https://github.com/Masterhard1/ooxpress"

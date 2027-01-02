@@ -6,7 +6,7 @@ This document explains how `ooxpress` works internally: the in-memory document m
 load and save pipelines, garbage collection of OPC resources, caching, text and template
 processing, table geometry, security hardening, and the invariants that keep everything
 consistent. It is the companion to the user-facing [README](../README.md) and describes the
-implementation as of `0.1.4-alpha` plus the unreleased tracked-changes work (see [`CHANGELOG.md`](../CHANGELOG.md)).
+implementation as of `0.1.5-alpha` (see [`CHANGELOG.md`](../CHANGELOG.md)).
 
 ## Table of Contents
 
@@ -28,6 +28,7 @@ implementation as of `0.1.4-alpha` plus the unreleased tracked-changes work (see
 16. [Error Handling and Thread Safety](#16-error-handling-and-thread-safety)
 17. [Invariants Checklist for Contributors](#17-invariants-checklist-for-contributors)
 18. [Tracked Changes (Revisions)](#18-tracked-changes-revisions)
+19. [Toolkit: Template 2.0, Assembly, Markup, Export, Comments 2.0, Compare](#19-toolkit-template-20-assembly-markup-export-comments-20-compare)
 
 ---
 
@@ -65,6 +66,10 @@ ECMA-376 (WordprocessingML / DrawingML / OMML) level. It has no external depende
 | Charts/objects | `src/document_charts.cpp` | Charts + embedded workbook, shapes, text boxes, equations, symbols |
 | Accessibility | `src/document_accessibility.cpp` | Read-only accessibility audit (`Document::check_accessibility`) |
 | Revisions | `src/document_revisions.cpp` | Tracked changes: authoring (`w:ins`/`w:del`/`w:rPrChange`/`w:pPrChange`), inspection, accept/reject |
+| Assembly | `src/document_assembly.cpp` | `DocumentToolkit`: append/clone/split by sections, style/numbering import, resource remapping |
+| Markup import | `src/document_markup.cpp` | Markdown and HTML parsers -> block model -> styled native Word content |
+| Export | `src/document_export.cpp` | `to_markdown`, `to_html`, `to_json` |
+| Compare | `src/document_compare.cpp` | `Document::compare`: block LCS, word-level paragraph diff, table cell diff |
 | Styling | `src/document_styling.cpp` | Styles, heading resolution, numbering, page color, watermarks |
 | Notes | `src/document_notes.cpp` | Footnotes, endnotes, comments, revision/comment stripping |
 | TOC/cover | `src/document_toc.cpp` | Cover page generation, TOC field creation and refresh |
@@ -281,7 +286,15 @@ first-match search. Deep-recursion helpers (e.g. template block processing) pass
 
 1. Entry count: `mz_zip_reader_get_num_files` must not exceed `max_archive_entries`
    (default 10 000) — otherwise `DecompressionLimitExceeded`.
-2. For each entry (`extract_part_safe`):
+2. Part lookup (`ZipReaderGuard::locate_file`): OPC compares part names case-insensitively
+   (ECMA-376 Part 2), so every load lookup first tries the exact name (fast miniz search) and,
+   on a miss, scans the archive entries with ASCII case folding. This applies to all parts
+   (`word/document.xml`, styles/settings/numbering, footnotes/endnotes/comments,
+   commentsExtended, headers/footers, `.rels`, media/charts, `[Content_Types].xml`) and to
+   the source-entry checks when saving (`source_has_file`). Recomputed part paths in the
+   output always use canonical lowercase names, and `written_files` (lowercase keys) prevents
+   a case-variant source entry from being copied twice.
+3. For each entry (`extract_part_safe`):
    * archive file name must pass `is_safe_opc_path` (no `\`, `:`, NUL, leading `//`,
      `.`/`..` segments) — otherwise `SecurityViolation`;
    * compressed size must not exceed the archive size;
@@ -340,11 +353,17 @@ For each relationship:
   * `/chart` → `EmbeddedChart`; the chart XML is read and sanitized if invalid UTF-8, then
     parsed once via `parse_chart_xml`. The display size is read from the referencing
     `wp:extent` (found by scanning the body for `c:chart` with that `r:id`, then locating
-    the enclosing `w:r` and using `TextRun::chart_info()`).
+    the enclosing `w:r` and using `TextRun::chart_info()`). The chart's own relationships
+    part (`word/charts/_rels/chartN.xml.rels`) is also read: a `/package` relationship
+    pointing to the embedded workbook (`word/embeddings/*.xlsx`) records
+    `workbook_rel_id`, `workbook_archive_path`, `workbook_target` and loads the workbook
+    bytes into `workbook_data`. Charts loaded from a file or memory therefore keep their
+    `.rels` and workbook when copied by `clone()`, `append_document()`, `compare()` or
+    `split_by_sections()` into a new package without the source archive.
 * **Secondary parts** (footnotes, endnotes, comments, headers, footers): their rels are
   scanned with the same rules. Image relationships become lazy `EmbeddedMedia` records
   with `owner_part` set and `in_secondary_part = true`; chart relationships load chart XML
-  eagerly into `m_charts`.
+  (and their own `.rels` + embedded workbook, as above) eagerly into `m_charts`.
 
 ### 4.5 One-pass scanning, settings and properties
 
@@ -770,8 +789,10 @@ then calls `replace_in_drawing_and_vml` on each root (see §9.2).
 | :--- | :--- | :--- |
 | `{{key}}`, `$key`, `%key`, `@key` | Any text, including DrawingML `<a:t>` and VML `v:textpath/@string` | Global or row-field substitution |
 | `{{#block}} ... {{/block}}` | Table rows (`w:tr`) | Row block: the rows containing the tags (inclusive) are cloned per data record |
-| `{{#if expr}}` / `{{else}}` / `{{/if}}` | Paragraph-level (whole paragraph text is the marker) | Conditional block of sibling paragraphs |
-| `{{#name}} ... {{/name}}` or `{{#each name}} ... {{/each}}` | Paragraph-level, outside tables | Paragraph block loop over `paragraph_blocks[name]` |
+| `{{#if expr}}` / `{{else}}` / `{{/if}}` | Paragraph-level (whole paragraph text is the marker) or inline inside a paragraph (`A {{#if x}}...{{/if}} B`, nestable) | Conditional block of sibling paragraphs or an inline text branch |
+| `{{#name}} ... {{/name}}` or `{{#each name}} ... {{/each}}` | Paragraph-level, outside tables | Paragraph block loop; nested loops may repeat the same collection name (scoped lookup through `TemplateRecord::children`, `nested_blocks`, `paragraph_blocks`) |
+| `{{markdown:key}}`, `{{html:key}}` | Whole paragraph | Markdown/HTML fragment converted to native blocks (`TemplateContext::markdown_fragments` / `html_fragments`) |
+| `{{include:key}}` | Whole paragraph | DOCX sub-template inserted in place (`TemplateContext::sub_templates`), rendered with the same context |
 | `{{image:key}}` | Paragraph text | Image placeholder, replaced by an inline image from `TemplateContext::images` |
 | `{{upper key}}`, `{{lower key}}` | Any text | Case conversion (ASCII and the Cyrillic block U+0400..U+04FF; other code points unchanged) |
 | `{{date key "fmt"}}` | Any text | Date formatting. Accepted inputs: `YYYY-MM-DD`, `YYYY/MM/DD`, `DD.MM.YYYY`, optionally followed by a space or `T` and `HH:MM[:SS]`. Format tokens: `yyyy`/`YYYY`, `yy`/`YY`, `MM`/`M` (month), `dd`/`DD`/`d`/`D`, `HH`/`H`, `mm`/`m` (minutes), `ss`/`s`; other characters are copied. An unparseable value is left unchanged |
@@ -790,8 +811,9 @@ after the pass). `{{default ...}}` never counts as missing.
 
 Markers may be split across multiple `<w:r>` runs; detection uses `Paragraph::text()` on
 the original template text. Block markers must be the entire paragraph text (trimmed).
-Inline conditionals inside a single paragraph (`A {{#if x}}...{{/if}} B`) are not
-supported.
+Inline conditionals (`A {{#if x}}...{{else}}...{{/if}} B`) are supported and nestable;
+their tags and branch ranges are computed over the paragraph's visible text and erased
+segments by segment, preserving the run formatting of the kept text (see §19.1).
 
 ### 9.2 Single-pass string replacement and anti-second-order-injection
 
@@ -932,13 +954,15 @@ performed), `missing_keys` (occurrences of unresolved braced placeholders) and
 `missing_key_names` (unique unresolved keys in order of first appearance); `ok()` is
 `missing_keys == 0`.
 
-**Limitations:** markers are paragraph-level; paragraph loops do not run inside tables;
-cloned data cannot create new markers/placeholders/images because marker detection uses
-snapshots of the original template text; nested paragraph loops over the SAME collection name
-are not supported (the inner loop re-iterates the same collection and outer-row substitution
-runs before the inner expansion, so outer-row keys are not scoped — use distinct collection
-names); a placeholder whose key is missing stays literal `{{key}}` in the output under the
-default `KeepLiteral` policy (or is replaced with an empty string under `Empty`).
+**Limitations:** block markers are paragraph-level; paragraph loops do not run inside
+tables; cloned data cannot create new markers/placeholders/images because marker detection
+uses snapshots of the original template text; nested loops may reuse the same collection
+name — the inner loop resolves the nearest scope collection (`TemplateRecord::children`),
+then top-level `nested_blocks`, then flat `paragraph_blocks` (see §19.2); a placeholder
+whose key is missing stays literal `{{key}}` in the output under the default
+`KeepLiteral` policy (or is replaced with an empty string under `Empty`). Fragment and
+sub-template placeholders must occupy the whole paragraph and are expanded after the
+global replacement pass (§19.3).
 
 ---
 
@@ -1577,7 +1601,9 @@ ordinary body blocks.
   characters/drive letters (`SecurityViolation`, load fails).
 * Part names in OPC are case-insensitive; `written_files`, `m_removed_archive_files`,
   `defaults_by_ext`, `overrides_by_part` all use lowercase keys (`ascii_lower_key`) so
-  case-variant duplicates cannot leak removed parts or create duplicate ZIP entries.
+  case-variant duplicates cannot leak removed parts or create duplicate ZIP entries. Loading
+  uses the same rule through `ZipReaderGuard::locate_file()` (exact name first, then an ASCII
+  case-folded scan).
 * Header/footer part path .rels derivation uses the actual part directory.
 
 ### 15.3 Text and XML integrity
@@ -1709,13 +1735,18 @@ the author falls back to `"ooxpress"`.
      symbols, page/column breaks, OMML formulas, fields) is recorded as an opaque span.
   2. Searches the virtual text for exact non-overlapping occurrences of `text` (from a
      monotonically advancing offset); occurrences that overlap an opaque span are skipped.
-  3. Applies one occurrence per pass (the map is rebuilt after each pass, so several
-     occurrences in the same run never invalidate pointers): `prefix run` (content before
-     the match in the first matched run), `<w:del>` containing one `<w:r>` per matched
-     piece with cloned `w:rPr` and `<w:delText>` text (break/tab nodes are copied),
-     `<w:ins>` with the replacement (`replacement_style` if non-empty, otherwise the first
-     matched run's `w:rPr`; omitted for an empty replacement), and `suffix run`. The
-     original matched runs are tombstoned with `anchor_retire_subtree()` and removed.
+     All matches are collected on the initial run map before any DOM change, and the map is
+     never rebuilt per match: the cost is linear in the paragraph size instead of quadratic
+     in the number of matches in one paragraph.
+  3. Applies all matches in one pass over the original runs. Every affected eligible run is
+     split along the match boundaries into untouched pieces (runs with cloned `w:rPr`) and
+     matched pieces: one `<w:del>` per match collects one `<w:r>` per matched run piece
+     (cloned `w:rPr`, `<w:delText>` text, copied break/tab nodes), followed by one `<w:ins>`
+     with the replacement (`replacement_style` if non-empty, otherwise the `w:rPr` of the
+     first run touched by the match; omitted for an empty replacement). The original
+     affected runs are tombstoned with `anchor_retire_subtree()` and removed after their
+     pieces are emitted; runs with no match stay untouched. The return value is the number
+     of matches.
   4. A replacement containing an embedded NUL records `InvalidArgument` and returns 0.
   `delete_text_tracked()` is `replace_text_tracked(text, "")`.
 * `TextRun::set_style_tracked(style, options)` snapshots the current `w:rPr` children
@@ -1738,13 +1769,19 @@ the author falls back to `"ooxpress"`.
 ### 18.2 Inspection
 
 `Paragraph::revisions()` and `Document::revisions()` walk the DOM iteratively
-(skipping `w:txbxContent`, `w:drawing`, `w:pict` and not descending into revision elements)
-and return `RevisionInfo` for every `w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`,
-`w:rPrChange`, and `w:pPrChange`. `w:ins`/`w:del`/`w:moveFrom`/`w:moveTo` with parent
+(skipping `w:txbxContent`, `w:drawing`, `w:pict`) and return `RevisionInfo` for every
+`w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`, `w:rPrChange`, and `w:pPrChange`. Content
+revision wrappers are traversed so nested revisions (for example a `w:del` created by
+deleting a paragraph whose runs were already inside `w:ins`) are reported with their own
+ids; property-change snapshots (`w:rPrChange`/`w:pPrChange`) are not traversed.
+`find_revision_node()` looks into nested content revisions as well, so
+`accept_revision(id)`/`reject_revision(id)` can resolve a nested id directly. `w:ins`/`w:del`/`w:moveFrom`/`w:moveTo` with parent
 `w:rPr` and grandparent `w:pPr` are reported with `paragraph_mark = true` and empty text;
-run-level revisions concatenate descendant `w:t`/`w:delText` text; table row/cell revision
-markers (`w:trPr`/`w:tcPr` children) are ignored. `Document::revisions()` covers the body,
-each unique header/footer part, footnotes, endnotes, and comments.
+run-level revisions concatenate descendant `w:t`/`w:delText` text; row-level revision
+markers (`w:trPr/w:ins`, `w:trPr/w:del`, created by `compare()` for inserted/deleted tables)
+are reported as `Insert`/`Delete` with empty text (not a paragraph mark); cell-level markers
+(`w:tcPr` children) are still ignored. `Document::revisions()` covers the body, each unique
+header/footer part, footnotes, endnotes, and comments.
 
 ### 18.3 Accept and reject
 
@@ -1755,14 +1792,331 @@ given `w:id` across the same roots and apply Word semantics:
 | :--- | :--- | :--- |
 | `w:ins`, `w:moveTo` (run level) | Unwrap children (moved out with `insert_move_before`), retire and remove wrapper | Retire and remove the subtree |
 | `w:del`, `w:moveFrom` (run level) | Retire and remove the subtree | Convert every `<w:delText>` back to `<w:t>`, unwrap children, remove wrapper |
-| `w:del` in `w:pPr/w:rPr` (paragraph mark) | Remove marker and merge the paragraph into the next `w:p` (content moved after the next paragraph's `w:pPr`; the emptied paragraph is retired and removed) | Remove marker (paragraph stays) |
-| `w:ins` in `w:pPr/w:rPr` (paragraph mark) | Remove marker (paragraph break becomes permanent) | Remove marker and merge the paragraph into the next `w:p` |
+| `w:ins` in `w:trPr` (table row) | Remove marker (row stays) | Retire and remove the whole row; a table left without rows is removed as well |
+| `w:del` in `w:trPr` (table row) | Retire and remove the whole row; a table left without rows is removed as well | Remove marker (row stays) |
+| `w:del` in `w:pPr/w:rPr` (paragraph mark) | Remove marker and merge the paragraph into the next `w:p` (content moved after the next paragraph's `w:pPr`; the emptied paragraph is retired and removed). Without a next `w:p`, the paragraph is removed when only the discarded `w:del` wrappers/containers remain and it has no `w:sectPr` (and another paragraph in a table cell) | Remove marker (paragraph stays) |
+| `w:ins` in `w:pPr/w:rPr` (paragraph mark) | Remove marker (paragraph break becomes permanent) | Remove marker and merge the paragraph into the next `w:p`; without a next `w:p`, the paragraph is removed when only the discarded `w:ins` wrappers/containers remain |
 | `w:rPrChange` | Remove the element | Restore the recorded `<w:rPr>` children into the parent `w:rPr` and sort |
 | `w:pPrChange` | Remove the element | Restore the recorded base `<w:pPr>` children (keeping `w:rPr`/`w:sectPr`) and sort |
 
 Removed nodes are tombstoned so existing wrappers become invalid; unwrapped children keep
 their wrappers valid. DOM caches are invalidated after every change. `accept_all_revisions()`
-and `reject_all_revisions()` collect all current revision ids and resolve them in passes
-(up to 256) until no revision remains or a pass makes no progress; comments are untouched.
+and `reject_all_revisions()` resolve the whole document in one pre-order pass
+(`collect_revision_nodes` + `resolve_all_revisions_in_roots`): revision elements (including
+nested ones) are collected once across `Document::Impl::revision_roots()`, every removed
+subtree erases its pending entries from `PendingRevisions::ptrs` before pugixml frees the
+nodes (merged paragraphs, removed table rows/tables, discarded wrappers), and each live
+revision is applied once — no per-revision document rescan and no pass limit. Revisions in the
+comments part invalidate the comment threading cache; comments themselves are untouched.
 `accept_all_revisions_and_strip_comments()` keeps its previous sanitization behavior
 (`w:ins` unwrapped, `w:del` removed, comments part deleted).
+
+
+---
+
+## 19. Toolkit: Template 2.0, Assembly, Markup, Export, Comments 2.0, Compare
+
+### 19.1 Inline conditionals
+
+`process_inline_conditions_in_paragraph()` operates on a paragraph's visible text
+(`Paragraph::text()`):
+
+1. Braced tokens `{{#if expr}}`, `{{else}}`, `{{/if}}` are collected with their absolute
+   offsets (`tokenize_inline_markers`). Other tokens are ignored.
+2. A recursive parser (`parse_inline_if_nodes`, depth limit 64) builds `InlineIfNode`s
+   with open/else/close spans and nested children; unmatched `{{#if}}` stays literal.
+3. Each node is evaluated with `evaluate_template_condition(expr, context, scope)`: the
+   trimmed expression checks `context.conditions` first, then the loop scope chain
+   (nearest row field with truthiness `""`/`0`/`false`/`no`/`off`/`null` = false), then
+   `context.replacements`; a leading `!` or `not ` negates.
+4. The kept branch is recursed into; erase ranges are recorded for the markers, the
+   rejected branch and the `{{else}}` marker.
+5. `erase_paragraph_text_ranges()` merges the ranges and removes the covered characters
+   from `w:t`/`m:t` text segments (and `w:br`/`w:cr`/`w:tab` separators) without
+   re-coalescing runs; emptied runs (and emptied `w:hyperlink` wrappers) are retired and
+   removed. Kept runs keep their original `w:rPr`.
+
+The same routine runs for cloned table rows (`replace_in_table_rows`) and for cloned
+paragraph-loop rows (inside `process_sibling_range`) with the row scope, before the row
+fields are substituted. For non-cloned paragraphs it runs in the paragraph-block phase
+(phase 2 of `render_document_report`).
+
+### 19.2 Scoped nested loops
+
+Loop execution uses an explicit scope chain (`ScopeNode { flat_fields | record, parent }`)
+instead of a single row map:
+
+* `analyze_range()` parses block markers for one sibling range in a single linear pass
+  and pairs `if`/`else`/`/if` and loop opens/closes with explicit stacks (the `{{/each}}`
+  alias closes the most recently opened loop; `{{/name}}` matches the per-name stack).
+* `process_sibling_range()` resolves `OpenIf` (removes rejected branch nodes) and
+  `OpenLoop` (`resolve_loop_collection`):
+  1. `children[name]` of the nearest enclosing `TemplateRecord` scope, when present
+     (even an empty vector means "no iterations" — no fallback);
+  2. `TemplateContext::nested_blocks[name]`;
+  3. `TemplateContext::paragraph_blocks[name]`.
+  Each record is wrapped in a child scope whose parent is the enclosing scope. For every
+  record, the loop body element nodes are cloned before the opening marker, IDs are
+  regenerated, template texts are snapshotted, and the cloned range is processed
+  recursively with `substitute_scope = true`.
+* `collect_scope_substitution_pairs()` merges fields from outer to inner scope (inner
+  shadows outer) and then adds global replacements that are not shadowed. Substitution
+  of the cloned range runs after nested constructs are resolved, so outer rows are
+  substituted only into surviving outer text and inner clones keep their own scope.
+* `loop_name_is_known()` accepts `{{#name}}` markers when the name exists in
+  `paragraph_blocks`, `nested_blocks`, or any enclosing record's `children`.
+
+### 19.3 Fragments and sub-templates
+
+Phase 5 of `render_document_report()` expands paragraphs whose **template text** was a
+single `{{markdown:key}}`, `{{html:key}}`, or `{{include:key}}` token
+(`parse_insert_placeholder`):
+
+* Trusted placeholder records are captured before any data substitution: non-cloned
+  paragraphs are parsed right after phase 2 into `template_insert_placeholders`; cloned
+  paragraphs (paragraph loops, table rows) are checked against their `template_texts`
+  snapshot (original template text taken before substitution). Only a paragraph that was a
+  single insertion placeholder in the template and whose current text is still that same
+  placeholder is expanded — a placeholder that appeared from substituted data
+  (`replacements`, loop or table-row fields) is never executed, and inserted content is
+  never re-expanded. Stale snapshot entries of removed placeholder paragraphs are erased
+  before their addresses can be reused.
+* All candidates are collected in one pass, then processed: Markdown/HTML fragments build
+  a temporary `Document` with `append_markdown` / `append_html`; sub-templates open
+  `TemplateSubDocument::data` or `path` and render it recursively with the same
+  `TemplateContext` (the nested report's missing keys are merged into the outer report).
+* A thread-local include stack stores `key|path` (or `key|mem:size`) signatures: repeated
+  signatures or depth >= 8 skip the include (the paragraph is left unchanged). The stack is
+  popped by a scope guard, so a failed include never leaves stale entries for the thread.
+* `DocumentToolkit::insert_document_before()` copies the fragment body before the
+  placeholder paragraph (importing resources), then the placeholder paragraph is retired
+  and removed.
+* `render_document_report` phase 2 runs when `conditions`, `paragraph_blocks`,
+  `nested_blocks`, or `replacements` are non-empty.
+
+### 19.4 Assembly (`DocumentToolkit`)
+
+`DocumentToolkit` is a friend of `Document` and reaches `Document::Impl` without exposing
+pugixml in public headers:
+
+* `copy_nodes_into(dst, src, blocks, position, options)` copies the given block elements
+  before `position` (or before the trailing `w:sectPr`). Before copying it imports the
+  source stylesheet's missing `w:style` definitions (`import_styles`) and used list
+  definitions (`import_numbering`, source `numId`s processed in ascending order so the
+  generated `numbering.xml` is deterministic): `w:abstractNum` elements are copied with a
+  fresh `abstractNumId` before the first `w:num`, `w:num` elements are appended with a
+  fresh `numId`, and `w:numId/@w:val` in copied blocks is remapped. Imported styles are
+  scanned for their own `w:pPr/w:numPr/w:numId` references: the referenced definitions are
+  imported as well and the copied style references are remapped to the new destination ids
+  (a style-only list keeps working after `append_document`/`clone`/`split_by_sections`).
+* `CopyState` caches the numbering state for the whole copy pass: the source
+  `w:abstractNum`/`w:num` nodes are indexed once (instead of rescanning the source
+  `numbering.xml` for every block) and the destination max ids and first `w:num` position
+  are tracked incrementally, so appending many unique restarted/multilevel lists is linear
+  instead of quadratic.
+* One `CopyState` is shared by all blocks of the call. It is filled **before any copy is
+  inserted**: bookmark names from the destination body and headers/footers, relationship
+  ids from `document.xml.rels` and the media/chart/hyperlink/header-footer records, used
+  media/chart/workbook archive paths, and the bookmark names of all source blocks. The
+  source -> destination bookmark-name, bookmark-id and relationship maps persist across
+  blocks, so a bookmark spanning several paragraphs keeps one id pair, anchors of internal
+  hyperlinks refer to the renamed names even when the bookmark is in a later block, and a
+  media/chart/hyperlink referenced by several blocks is imported once.
+* Each copy is rewritten with those maps: `wp:docPr/@id`, `pic:cNvPr/@id`,
+  `w:sdtPr/w:id`, `w:ins`/`w:del`/`w:moveFrom`/`w:moveTo`/`w:rPrChange`/`w:pPrChange`
+  `w:id` (fresh revision id, so copied tracked changes never collide with ids generated
+  later), bookmark ids and names (deduplicated, never renamed without a collision), internal
+  hyperlink `w:anchor`, external hyperlink `r:id`, image `a:blip`/`v:imagedata`
+  relationships (media bytes copied once with a new `word/media/image_ooN.ext` path), chart
+  `c:chart` relationships (chart XML and embedded workbook copied to fresh paths).
+  Dangling `w:bookmarkEnd` markers whose start was not copied, footnote/endnote/comment
+  anchors and header/footer references in copied section properties are removed. When a
+  relationship is not imported (`AppendOptions` disabled it, or the source has no such
+  relationship), the attribute is removed (`r:id`, `r:embed`, `r:link`, `o:relid`) instead
+  of being left empty; unhandled elements that still carry a relationship attribute (OLE
+  objects, media, VML fills ...) have that attribute dropped, so a copy can never point at
+  a foreign or missing relationship of the destination.
+* `prepare_copy_state()` / `register_copy_bookmarks()` / `copy_block_into()` split the pass into
+  reusable steps: `compare()` prepares one `CopyState` for the whole result document, registers
+  the bookmark names of all original blocks once and copies every deleted block with that shared
+  state (styles and destination identifiers are scanned once per call, and list definitions are
+  imported on demand into the shared `num_remap`).
+* `Document::append_document`, `clone()` and `split_by_sections()` are thin wrappers:
+  `split_by_sections()` walks body children, groups them up to each paragraph carrying
+  `w:pPr/w:sectPr` (or the trailing body `w:sectPr`), copies each group into a fresh
+  document with the group's section properties (inline `w:sectPr` removed from the last
+  paragraph of the part), and strips header/footer references.
+
+### 19.5 Markdown / HTML import
+
+`document_markup.cpp` uses an intermediate block model (`MarkupBlock`: paragraph,
+heading, list item, table, code block, quote, rule; inline spans with bold/italic/
+underline/strike/code/link/tooltip):
+
+* The Markdown parser handles fenced code blocks, ATX headings, horizontal rules,
+  GFM pipe tables (header + delimiter row, escaped pipes), bullets/ordered lists with
+  indentation-based levels and continuation lines, paragraphs with hard breaks (two
+  trailing spaces or a trailing backslash: the flag is tracked for the previous line, so
+  the next line is joined with a line break instead of a space); the
+  inline parser handles `**`/`__`, `*`/`_`, `***`, `~~`, `` `code` ``, `[label](url)`,
+  images (kept as alt text), backslash escapes, HTML entities, and inline HTML tags.
+  Inline parsing runs with a scan budget proportional to the text length (32x + 256
+  characters, charged by delimiter/bracket/HTML-tag searches and the single-delimiter scan);
+  when exhausted, the remaining text is emitted literally, so pathological chains of unmatched
+  delimiters stay linear. Entity references inspect only a 12-character window, both in
+  `decode_entities()` and in the inline parser. If the HTML tokenizer finds no `>` in the
+  rest of the input, the remainder is appended as text in one step instead of retrying the
+  search for every following `<`.
+* The HTML parser tokenizes tags/comments/attributes into a tree (`HtmlNode` with
+  `unique_ptr` children), then walks block elements (`h1..h6`, `p`, `ul/ol/li`, `table`,
+  `pre`, `blockquote`, `hr`, `div`) and inline elements (`b/strong`, `i/em`, `u`, `s/del`,
+  `code`, `a`, `br`, `img`), decoding entities. Element nesting is capped at
+  `kMaxHtmlNesting` (60 including the synthetic root): deeper elements are flattened into
+  the deepest allowed parent, so their content is preserved while the tree stays shallow
+  enough for the recursive block walker and the recursive node destructor. In Markdown
+  headings only a closing `#` sequence preceded by whitespace is stripped, so `# C#` keeps
+  its text. A list item containing a nested table or `pre` walks that nested block directly
+  (the item text is not emitted twice).
+* Rendering goes through the public API: headings call `set_heading_level`, lists call
+  `set_list(type, level)`, tables call `add_table`, `set_header_row`, `set_borders`,
+  `set_column_widths` and header-cell `set_background_color`, code blocks get monospace
+  runs with paragraph shading/border, quotes get italic runs, left border and indent,
+  links call `add_hyperlink` / `add_internal_hyperlink`.
+
+### 19.6 Export
+
+`document_export.cpp` walks top-level body blocks (`w:p`, `w:tbl`, collected by
+`collect_export_blocks`, which descends into block-level `w:sdt` / `w:sdtContent` content
+controls) and extracts inline runs
+from `w:r`/`w:hyperlink`/`w:ins`/`w:sdt` (skipping `w:del`/`w:moveFrom`) with run
+properties (bold/italic/underline/strike/monospace) and hyperlink targets resolved from
+`m_hyperlinks`. `to_markdown` emits GFM paragraphs, `#` headings (`heading_offset` is
+always added and the result clamped to 1..6), `-`/`1.` list items with two-space
+indentation per level, pipe tables; text is escaped for a lossless round trip: inline
+specials (backslash, backtick, `*`, `_`, `[`, `]`, `<`, `>`, `~`, `&`) everywhere and block
+markers at the start of a line (`#`, `-`, `+`, `1.` / `1)` followed by whitespace) are
+backslash-escaped (an escaped `\&` is not decoded as an entity on import, so literal
+`&amp;`/`&lt;`/`&#...;` text survives the round trip); table cells are escaped the same way
+(`|` becomes `\|`, line breaks become `<br>`). `to_html` emits a full document or fragment (`html_full_document`),
+`<ul>/<ol>/<li>` tracked with a per-level stack of open list types (tags stay balanced even
+when the first item is nested), `<table>` with `<thead>` when the first row is marked as a
+header (`w:tblHeader` toggle semantics), and inline tags; `to_json` writes `title`,
+`blocks` (heading / paragraph / list_item / table, each paragraph with `runs`), `headings`,
+`links`, and `lists`, with optional 2-space pretty printing. JSON strings escape quotes,
+backslashes and control characters.
+
+### 19.7 Comments 2.0
+
+* `Document::Impl` keeps `m_comments_extended_doc` (`word/commentsExtended.xml`,
+  `w15:commentsEx`). Each comment paragraph gets a unique `w14:paraId` (8 hex digits,
+  collision-checked against a cached registry of known paraIds); the `w15:commentEx` entry
+  stores `w15:paraId`, optional `w15:paraIdParent` (thread root) and `w15:done`.
+* A lazy threading index (`CommentCache`: comment node by id, paraId -> comment id, parent
+  and done maps, commentEx by paraId, anchor paragraph per comment reference) is built once
+  on first use and updated incrementally by `add_comment`, `add_comment_reply`,
+  `set_comment_resolved` and `ensure_comment_para_id`; it is invalidated on load, pruning
+  during save, comment stripping, template rendering, revision resolution inside the
+  comments part, and every body/DOM structural mutation (`invalidate_dom_caches()` and the
+  `invalidate_comment_cache()` bridge: `remove_paragraph`, `remove_table`, `clear`,
+  table row removal/merge, `TableCell::set_text`, `Paragraph::set_text`,
+  `Paragraph::remove_run`, header/footer clearing, assembly/template removals), so cached
+  anchor paragraph handles never outlive the DOM nodes or comment reference markers they
+  point to.
+  Replies, resolution and `comments()` are therefore O(1) amortized instead of rescanning
+  all comments and the body per call.
+* `add_comment_reply(parent_id, ...)` resolves the thread root through the `paraIdParent`
+  map, anchors the reply at the end of the parent comment's reference paragraph
+  (`commentRangeStart`/`commentRangeEnd`/`commentReference` with a new id), creates the
+  `w:comment`, ensures the root entry and appends the reply entry with `paraIdParent`.
+  Before mutating the DOM it verifies that the anchor paragraph still belongs to a live
+  part of this document (body, header/footer, footnote or endnote); a removed anchor makes
+  the call fail with `-1` and `InvalidArgument` instead of attaching the reply to a
+  detached node (where it would disappear on save).
+* `set_comment_resolved(id, bool)` writes `w15:done` on the thread root's entry;
+  `is_comment_resolved(id)` reads it. `comments()` fills `CommentInfo::parent_id`
+  (`-1` for top-level, thread root id for replies) and `resolved` from
+  `commentsExtended`; attributes are matched by local name to tolerate foreign prefixes.
+* Saving writes the part with relationship
+  `http://schemas.microsoft.com/office/2011/relationships/commentsExtended` and content
+  type `application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml`;
+  loading reads the optional part; save snapshots capture it for rollback; pruning and
+  `accept_all_revisions_and_strip_comments()` drop orphaned entries/parts.
+* The part is a Word 2013+ extension (`w14`/`w15`); the `w14:paraId` attribute in
+  `comments.xml` is intentionally outside strict ECMA-376 XSD (Word's own threaded files
+  fail strict XSD for the same reason; the deep validator treats it as an extension part).
+
+### 19.8 `Document::compare`
+
+1. The result starts as `DocumentToolkit::full_clone(modified)`: a complete copy of the
+   package state (body, headers/footers, footnotes/endnotes, comments + commentsExtended,
+   styles, numbering, media with lazy source entries materialized, charts, hyperlinks,
+   relationships, content types, properties and ID counters). The diff touches only the
+   body; the rest of the package stays as in `modified`. Direct body blocks of `original`
+   and `modified` are collected and signed (`P|heading|list_type|list_level|text|structure`
+   for paragraphs, `T|...` cell text plus per-paragraph structure for tables, flattened
+   text for other elements). The inline structure fingerprint (`append_inline_structure`)
+   records element names/attributes of everything that is not plain text or formatting:
+   hyperlinks with their relationship target resolved to the URL (or internal anchor),
+   simple fields (`w:instr`), complex fields (`w:fldChar`/`w:instrText`), bookmark names,
+   comment anchors, drawings/images/charts with resolved relationship targets, and
+   tracked-change wrappers (without id/author/date). Run boundaries and run properties are
+   ignored, so formatting-only differences still take the equal-pair `rPrChange` path,
+   while the same visible text with a different inline structure (e.g. plain text vs
+   hyperlink, or a hyperlink whose URL changed) gets different signatures and takes the
+   structural replacement path — rejecting all revisions then restores the original.
+2. `diff_signatures` aligns blocks with an LCS DP (prefix/suffix trimming; O(N*M) cell
+   cap 4,000,000, linear delete+insert fallback beyond it).
+   For every equal pair (`=`, same text and paragraph layout) formatting is compared:
+   `FormattingCompare` builds cached, order-independent canonical serializations of
+   `w:rPr` (excluding `w:rPrChange`) and `w:pPr` (excluding `w:rPr`, `w:sectPr`,
+   `w:pPrChange`). A differing `w:pPr` adds `<w:pPrChange>` to the modified paragraph
+   (`attach_ppr_change`, old snapshot without rPr/sectPr); for plain paragraphs differing
+   run properties rebuild the modified runs with `<w:rPrChange>` holding the original run
+   properties (`diff_paragraph_formatting`); equal tables run the same comparison per
+   cell/paragraph when row/cell/paragraph structure matches
+   (`diff_equal_table_formatting`). Paragraphs containing an inline `w:sectPr` are left
+   untouched by formatting comparison.
+3. In each non-equal hunk, deleted and inserted blocks are paired:
+   * `paragraph_is_plain_text()` accepts paragraphs whose direct content is only `w:r`
+     runs with `w:t`/`w:tab`/`w:cr`/line-break `w:br` (and `w:proofErr`); property
+     subtrees (`w:pPr`, `w:rPr`, any styles/alignment/spacing/character formatting) are
+     allowed and preserved. Paired paragraphs (and table cell paragraph pairs) must also
+     share the same paragraph layout (`same_paragraph_layout`: heading level, list type,
+     list level) - a layout difference takes the structural delete+insert path, so
+     rejecting all revisions restores the original heading/list properties. Hyperlinks,
+     fields, drawings, tracked-change wrappers, bookmarks, comment anchors, page/column
+     breaks and inline `w:sectPr` make a paragraph non-plain (structural replacement path). Plain paragraphs go through
+     `rebuild_paragraph_with_diff`: word tokens (`isalnum`/non-ASCII runs, whitespace runs,
+     single punctuation) are diffed with an LCS; each equal/insert/delete token is emitted
+     as runs split along the styled `rPr` segments it covers (`append_diff_token`), so
+     formatting of equal text across differently formatted runs is preserved. The run
+     properties of the modified segments are snapshotted into a temporary document before
+     the old content is freed (the segments reference runs removed by the rebuild). Equal
+     tokens whose canonical original/modified run properties differ get `<w:rPrChange>`
+     with the original properties; insertions are wrapped in `w:ins`, deletions in `w:del`
+     with `w:delText`; a differing `w:pPr` adds `<w:pPrChange>` to the modified paragraph.
+   * tables with equal row/cell structure are diffed cell by cell with the paragraph
+     algorithm; structural mismatches fall back to a tracked deleted copy of the original
+     table plus tracked inserted content of the modified table. Table insertions/deletions
+     mark every row with `w:trPr/w:ins` or `w:trPr/w:del` in addition to the paragraph
+     content wrappers: accepting/rejecting a row revision removes the whole row (and the
+     table once it has no rows).
+   * unmatched deletions copy the original block before the hunk cursor
+     (`DocumentToolkit::copy_nodes_into`) and mark it with `delete_paragraph_tracked` /
+     tracked row/cell deletions; unmatched insertions wrap content in `w:ins`, mark the
+     paragraph mark (`w:pPr/w:rPr/w:ins`) and rows of inserted tables.
+   * content wrapping (`wrap_paragraph_content`) keeps `w:hyperlink`, `w:fldSimple` and
+     `w:subDoc` containers outside the revision wrapper and wraps their run content
+     recursively inside the container (`<w:hyperlink><w:ins>…</w:ins></w:hyperlink>`):
+     `CT_RunTrackChange` does not allow `w:hyperlink`/`w:fldSimple` as direct children, so
+     the result stays XSD-valid; several wrappers preserve the original content order.
+4. Revision ids come from `Document::next_revision_id()` (blocks copied from `original`
+   get fresh ids through the shared copy pass); author/date come from
+   `CompareOptions::tracked`. Accepting all revisions yields `modified`, rejecting all
+   restores `original` (including formatting restored from `w:rPrChange`/`w:pPrChange`);
+   trailing removed/added paragraphs and inserted/deleted tables are removed entirely in
+   the corresponding resolution. The result carries the full package of `modified`
+   (headers/footers, footnotes/endnotes, comments, styles, numbering, media, charts,
+   properties). Limitations: run formatting changes inside non-plain paragraphs
+   (hyperlinks, fields, drawings) and the paragraph-mark `w:pPr/w:rPr` are not tracked;
+   formatting of tables whose row/cell structure differs is not compared.
